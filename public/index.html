@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Session Breakdown</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 720px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+      }
+      textarea,
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        margin: 0.25rem 0;
+      }
+      textarea {
+        min-height: 8rem;
+      }
+      .session {
+        border: 1px solid #ccc;
+        border-radius: 8px;
+        padding: 0.75rem 1rem;
+        margin: 0.75rem 0;
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+      }
+      .session .meta {
+        flex: 1;
+        min-width: 0;
+      }
+      .session h3 {
+        margin: 0;
+      }
+      .session small {
+        color: #666;
+      }
+      button {
+        cursor: pointer;
+      }
+      #status {
+        margin: 1rem 0;
+        font-weight: 600;
+      }
+      #log {
+        white-space: pre-wrap;
+        font-size: 0.85rem;
+        color: #444;
+        border-top: 1px solid #eee;
+        padding-top: 0.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Talk through your sessions</h1>
+
+    <details>
+      <summary>Add a session</summary>
+      <input id="title" placeholder="Session title" />
+      <textarea id="text" placeholder="Paste the long text here"></textarea>
+      <button id="add">Save session</button>
+    </details>
+
+    <div id="status"></div>
+    <button id="end" hidden>End conversation</button>
+
+    <div id="sessions"></div>
+    <div id="log"></div>
+
+    <script type="module">
+      import { Conversation } from "https://esm.sh/@elevenlabs/client";
+
+      const statusEl = document.getElementById("status");
+      const logEl = document.getElementById("log");
+      const endBtn = document.getElementById("end");
+      let conversation = null;
+
+      const log = (who, msg) => {
+        logEl.textContent += `${who}: ${msg}\n`;
+      };
+
+      async function loadSessions() {
+        const sessions = await (await fetch("/api/sessions")).json();
+        const el = document.getElementById("sessions");
+        el.innerHTML = "";
+        for (const s of sessions) {
+          const div = document.createElement("div");
+          div.className = "session";
+          div.innerHTML = `<div class="meta"><h3></h3><small>${s.text.length.toLocaleString()} chars - ${new Date(s.createdAt).toLocaleString()}</small></div>`;
+          div.querySelector("h3").textContent = s.title;
+          const talk = document.createElement("button");
+          talk.textContent = "Discuss";
+          talk.onclick = () => startConversation(s);
+          const del = document.createElement("button");
+          del.textContent = "Delete";
+          del.onclick = async () => {
+            await fetch(`/api/sessions/${s.id}`, { method: "DELETE" });
+            loadSessions();
+          };
+          div.append(talk, del);
+          el.append(div);
+        }
+      }
+
+      async function startConversation(session) {
+        if (conversation) await conversation.endSession();
+        statusEl.textContent = "Connecting...";
+        const { agentId } = await (await fetch("/api/agent")).json();
+        conversation = await Conversation.startSession({
+          agentId,
+          dynamicVariables: {
+            session_title: session.title,
+            session_content: session.text,
+          },
+          onMessage: (m) => log("Agent", m.message),
+          onUserTranscript: (t) => log("You", t.message),
+          onStatusChange: (s) => {
+            statusEl.textContent = `Status: ${s.status}`;
+          },
+          onError: (e) => {
+            statusEl.textContent = `Error: ${e}`;
+          },
+        });
+        endBtn.hidden = false;
+      }
+
+      endBtn.onclick = async () => {
+        if (conversation) await conversation.endSession();
+        conversation = null;
+        endBtn.hidden = true;
+        statusEl.textContent = "Ended";
+      };
+
+      document.getElementById("add").onclick = async () => {
+        const title = document.getElementById("title").value.trim();
+        const text = document.getElementById("text").value.trim();
+        if (!title || !text) return;
+        await fetch("/api/sessions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, text }),
+        });
+        document.getElementById("title").value = "";
+        document.getElementById("text").value = "";
+        loadSessions();
+      };
+
+      loadSessions();
+    </script>
+  </body>
+</html>

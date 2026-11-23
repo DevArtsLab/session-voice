@@ -1,0 +1,7 @@
+# Local secrets written by `elevenlabs onboard`
+/.env.local
+data/
+node_modules/
+__pycache__/
+*.pyc
+.venv/

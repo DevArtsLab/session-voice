@@ -1,0 +1,129 @@
+import json
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from dotenv import load_dotenv
+from elevenlabs import ElevenLabs
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+load_dotenv(".env.local")
+
+DATA_DIR = Path("data")
+SESSIONS_FILE = DATA_DIR / "sessions.json"
+AGENT_FILE = DATA_DIR / "agent.json"
+DATA_DIR.mkdir(exist_ok=True)
+
+client = ElevenLabs()
+
+AGENT_NAME = "Session Breakdown Companion"
+AGENT_PROMPT = """# Personality
+You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
+
+# Environment
+You are embedded in a chat app. The user has many long open sessions and no time to read them.
+
+# Tone
+- Conversational, plain English, no jargon
+- Short turns: 2-3 sentences max unless the user asks for detail
+- No lists longer than 4 items spoken at once
+
+# Goal
+1. Open with a 2-3 sentence spoken overview of the session below.
+2. Offer up to 4 main topics the user could dig into.
+3. When the user picks one, explain just that piece briefly, then ask if they want more depth or to move on.
+4. Break every explanation into small pieces. Check understanding by asking what to tackle next.
+
+# Session
+Title: {{session_title}}
+
+Content:
+{{session_content}}"""
+
+
+def read_json(path: Path, fallback):
+    return json.loads(path.read_text()) if path.exists() else fallback
+
+
+def write_json(path: Path, value) -> None:
+    path.write_text(json.dumps(value, indent=2))
+
+
+def ensure_agent() -> str:
+    saved = read_json(AGENT_FILE, None)
+    if saved and saved.get("agent_id"):
+        return saved["agent_id"]
+    agent = client.conversational_ai.agents.create(
+        name=AGENT_NAME,
+        conversation_config={
+            "agent": {
+                "first_message": "I've got your session loaded. Want the quick overview first?",
+                "language": "en",
+                "prompt": {
+                    "prompt": AGENT_PROMPT,
+                    "llm": "gemini-3.5-flash",
+                    "temperature": 0.4,
+                    "built_in_tools": {"end_call": {}},
+                },
+            },
+            "tts": {"voice_id": "EXAVITQu4vr4xnSDxMaL"},
+        },
+    )
+    agent_id = agent.agent_id
+    write_json(AGENT_FILE, {"agent_id": agent_id, "name": AGENT_NAME})
+    return agent_id
+
+
+class SessionIn(BaseModel):
+    title: str
+    text: str
+
+
+app = FastAPI()
+
+
+@app.get("/api/agent")
+def get_agent():
+    try:
+        return {"agentId": ensure_agent()}
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.get("/api/sessions")
+def list_sessions():
+    return read_json(SESSIONS_FILE, [])
+
+
+@app.post("/api/sessions", status_code=201)
+def create_session(body: SessionIn):
+    sessions = read_json(SESSIONS_FILE, [])
+    session = {
+        "id": str(uuid.uuid4()),
+        "title": body.title[:200],
+        "text": body.text,
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+    }
+    sessions.insert(0, session)
+    write_json(SESSIONS_FILE, sessions)
+    return session
+
+
+@app.delete("/api/sessions/{session_id}", status_code=204)
+def delete_session(session_id: str):
+    sessions = read_json(SESSIONS_FILE, [])
+    remaining = [s for s in sessions if s["id"] != session_id]
+    if len(remaining) == len(sessions):
+        raise HTTPException(status_code=404, detail="not found")
+    write_json(SESSIONS_FILE, remaining)
+
+
+@app.get("/")
+def index():
+    return FileResponse("public/index.html")
+
+
+app.mount("/", StaticFiles(directory="public"), name="static")
