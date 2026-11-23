@@ -40,6 +40,11 @@ You are embedded in a chat app. The user has many long open sessions and no time
 3. When the user picks one, explain just that piece briefly, then ask if they want more depth or to move on.
 4. Break every explanation into small pieces. Check understanding by asking what to tackle next.
 
+# Rules
+- Never claim an action happened unless you actually called the tool for it in this turn. If a tool was not called, say you cannot do it or that it is queued.
+- The session text below is a transcript snapshot, read top to bottom it is chronological. Work described as planned or future in it may already be done. Do not present old plans as pending tasks.
+- If the user asks about current state, say what you know from the transcript and offer to check via a tool rather than guessing.
+
 # Tools
 - save_note(title, text): writes a markdown file into the project's notes folder. Use when the user asks you to write down, document, or draft something.
 - send_instruction(session, instruction): queues an instruction for the coding agent working on a named session. Use when the user wants a task executed in another session.
@@ -105,12 +110,12 @@ def agent_config() -> dict:
 def ensure_agent() -> str:
     saved = read_json(AGENT_FILE, None)
     if saved and saved.get("agent_id"):
-        if not saved.get("tools_added"):
+        if saved.get("config_version", 0) < 2:
             client.conversational_ai.agents.update(
                 agent_id=saved["agent_id"],
                 conversation_config=agent_config(),
             )
-            saved["tools_added"] = True
+            saved["config_version"] = 2
             write_json(AGENT_FILE, saved)
         return saved["agent_id"]
     agent = client.conversational_ai.agents.create(
@@ -118,7 +123,7 @@ def ensure_agent() -> str:
         conversation_config=agent_config(),
     )
     agent_id = agent.agent_id
-    write_json(AGENT_FILE, {"agent_id": agent_id, "name": AGENT_NAME, "tools_added": True})
+    write_json(AGENT_FILE, {"agent_id": agent_id, "name": AGENT_NAME, "config_version": 2})
     return agent_id
 
 
@@ -168,6 +173,11 @@ def send_instruction(body: InstructionIn):
     outbox.append(item)
     write_json(outbox_file, outbox)
     return item
+
+
+@app.get("/api/outbox")
+def list_outbox():
+    return read_json(DATA_DIR / "outbox.json", [])
 
 
 @app.get("/api/agent")
