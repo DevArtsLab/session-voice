@@ -35,6 +35,13 @@ Telegraphic log of the working sequence, start to finish. Failed attempts omitte
 - Agent public by default -> browser can start session with agentId alone
 - Talk/edit links: `https://elevenlabs.io/app/talk-to?agent_id=<id>` / `https://elevenlabs.io/app/agents/agents/<id>`
 
+## Speech-to-text (transcribe.html)
+
+- Mint token server-side: `client.tokens.single_use.create("realtime_scribe")` -> `token.token`, 15-min expiry
+- Browser: `Scribe.connect` from `@elevenlabs/client` esm, `commitStrategy: CommitStrategy.VAD`
+- Audio: getDisplayMedia or getUserMedia -> AudioContext -> ScriptProcessor -> downsample to 16k Int16 -> base64 -> `connection.sendAudio`
+- macOS system audio: only via tab/window share in browser; native apps need virtual audio device (BlackHole)
+
 ## Git hygiene
 
 - `.gitignore`: `/.env.local`, `data/`, `node_modules/`, `__pycache__/`, `*.pyc`, `.venv/`

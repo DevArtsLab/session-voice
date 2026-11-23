@@ -180,6 +180,30 @@ def list_outbox():
     return read_json(DATA_DIR / "outbox.json", [])
 
 
+@app.get("/api/scribe-token")
+def scribe_token():
+    try:
+        token = client.tokens.single_use.create("realtime_scribe")
+        return {"token": token.token}
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+class TranscriptIn(BaseModel):
+    title: str
+    text: str
+
+
+@app.post("/api/transcripts", status_code=201)
+def save_transcript(body: TranscriptIn):
+    transcripts_dir = Path("transcripts")
+    transcripts_dir.mkdir(exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = transcripts_dir / f"{ts}-{slugify(body.title)}.md"
+    path.write_text(f"# {body.title}\n\n{body.text}\n")
+    return {"path": str(path)}
+
+
 @app.get("/api/agent")
 def get_agent():
     try:

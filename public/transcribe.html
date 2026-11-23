@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Live Transcript</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+  button { cursor: pointer; margin-right: .5rem; }
+  #status { margin: 1rem 0; font-weight: 600; }
+  #partial { color: #888; font-style: italic; min-height: 1.5em; }
+  #transcript { white-space: pre-wrap; border-top: 1px solid #eee; padding-top: .5rem; line-height: 1.6; }
+  .hint { color: #666; font-size: .85rem; }
+</style>
+</head>
+<body>
+<h1>Live transcript</h1>
+<p class="hint">
+  <strong>Online meeting in a browser tab:</strong> use "Share meeting audio" and pick the tab with "Also share tab audio" checked.<br/>
+  <strong>Meeting app (Zoom/Teams) or in-person:</strong> use "Use microphone", or share system audio if your browser offers it.<br/>
+  <strong>Phone call:</strong> route the call through this device first, then use either option.
+</p>
+
+<button id="shareBtn">Share meeting audio</button>
+<button id="micBtn">Use microphone</button>
+<button id="stopBtn" disabled>Stop</button>
+<button id="saveBtn" disabled>Save transcript</button>
+<input id="title" placeholder="Transcript title" style="margin-top:.5rem;width:100%;box-sizing:border-box" />
+
+<div id="status"></div>
+<div id="partial"></div>
+<div id="transcript"></div>
+
+<script type="module">
+  import { Scribe, RealtimeEvents, CommitStrategy } from "https://esm.sh/@elevenlabs/client";
+
+  const statusEl = document.getElementById("status");
+  const partialEl = document.getElementById("partial");
+  const transcriptEl = document.getElementById("transcript");
+  const stopBtn = document.getElementById("stopBtn");
+  const saveBtn = document.getElementById("saveBtn");
+
+  const TARGET_RATE = 16000;
+  let connection = null, audioCtx = null, mediaStream = null, workletNode = null;
+
+  function downsample(float32, fromRate, toRate) {
+    const ratio = fromRate / toRate;
+    const out = new Int16Array(Math.floor(float32.length / ratio));
+    for (let i = 0; i < out.length; i++) {
+      const s = float32[Math.floor(i * ratio)];
+      out[i] = Math.max(-32768, Math.min(32767, Math.round(s * 32767)));
+    }
+    return out;
+  }
+
+  function b64(int16) {
+    const bytes = new Uint8Array(int16.buffer);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  async function start(getStream) {
+    stopAll();
+    statusEl.textContent = "Connecting...";
+    const { token } = await (await fetch("/api/scribe-token")).json();
+
+    connection = Scribe.connect({
+      token,
+      modelId: "scribe_v3_live",
+      commitStrategy: CommitStrategy?.VAD ?? "vad",
+      includeTimestamps: true,
+      includeLanguageDetection: true,
+      noVerbatim: true,
+    });
+
+    connection.on(RealtimeEvents.OPEN, () => { statusEl.textContent = "Listening"; });
+    connection.on(RealtimeEvents.PARTIAL_TRANSCRIPT, (d) => { partialEl.textContent = d.text || ""; });
+    connection.on(RealtimeEvents.COMMITTED_TRANSCRIPT, (d) => {
+      if (d.text) transcriptEl.textContent += d.text + " ";
+      partialEl.textContent = "";
+      saveBtn.disabled = false;
+    });
+    connection.on(RealtimeEvents.COMMITTED_TRANSCRIPT_WITH_TIMESTAMPS, () => {});
+    connection.on(RealtimeEvents.ERROR, (e) => { statusEl.textContent = `Error: ${JSON.stringify(e)}`; });
+    connection.on(RealtimeEvents.CLOSE, () => { statusEl.textContent = "Disconnected"; });
+
+    mediaStream = await getStream();
+    const audioTracks = mediaStream.getAudioTracks();
+    if (!audioTracks.length) {
+      statusEl.textContent = "No audio shared. Re-share with audio checked, or use the microphone.";
+      mediaStream.getTracks().forEach(t => t.stop());
+      return;
+    }
+
+    audioCtx = new AudioContext();
+    const source = audioCtx.createMediaStreamSource(new MediaStream(audioTracks));
+    workletNode = audioCtx.createScriptProcessor(4096, 1, 1);
+    workletNode.onaudioprocess = (e) => {
+      const pcm = downsample(e.inputBuffer.getChannelData(0), audioCtx.sampleRate, TARGET_RATE);
+      if (pcm.length) connection.sendAudio(b64(pcm));
+    };
+    source.connect(workletNode);
+    workletNode.connect(audioCtx.destination);
+    stopBtn.disabled = false;
+  }
+
+  function stopAll() {
+    if (workletNode) { workletNode.disconnect(); workletNode = null; }
+    if (audioCtx) { audioCtx.close(); audioCtx = null; }
+    if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
+    if (connection) { try { connection.commit(); } catch {} try { connection.close(); } catch {} connection = null; }
+    stopBtn.disabled = true;
+  }
+
+  document.getElementById("shareBtn").onclick = () =>
+    start(() => navigator.mediaDevices.getDisplayMedia({ video: true, audio: true }));
+
+  document.getElementById("micBtn").onclick = () =>
+    start(() => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }));
+
+  stopBtn.onclick = () => { stopAll(); statusEl.textContent = "Stopped"; };
+
+  saveBtn.onclick = async () => {
+    const title = document.getElementById("title").value.trim() || "live transcript";
+    const text = transcriptEl.textContent.trim();
+    if (!text) return;
+    const res = await fetch("/api/transcripts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, text }),
+    });
+    const { path } = await res.json();
+    statusEl.textContent = `Saved to ${path}`;
+  };
+</script>
+</body>
+</html>
