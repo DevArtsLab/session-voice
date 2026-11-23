@@ -3,14 +3,17 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+import truststore
 from dotenv import load_dotenv
+
+truststore.inject_into_ssl()
+load_dotenv(".env.local")
+
 from elevenlabs import ElevenLabs
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-
-load_dotenv(".env.local")
 
 DATA_DIR = Path("data")
 SESSIONS_FILE = DATA_DIR / "sessions.json"
@@ -37,6 +40,10 @@ You are embedded in a chat app. The user has many long open sessions and no time
 3. When the user picks one, explain just that piece briefly, then ask if they want more depth or to move on.
 4. Break every explanation into small pieces. Check understanding by asking what to tackle next.
 
+# Tools
+- save_note(title, text): writes a markdown file into the project's notes folder. Use when the user asks you to write down, document, or draft something.
+- send_instruction(session, instruction): queues an instruction for the coding agent working on a named session. Use when the user wants a task executed in another session.
+
 # Session
 Title: {{session_title}}
 
@@ -52,28 +59,66 @@ def write_json(path: Path, value) -> None:
     path.write_text(json.dumps(value, indent=2))
 
 
+def agent_config() -> dict:
+    return {
+        "agent": {
+            "first_message": "I've got your session loaded. Want the quick overview first?",
+            "language": "en",
+            "prompt": {
+                "prompt": AGENT_PROMPT,
+                "llm": "gemini-3.5-flash",
+                "temperature": 0.4,
+                "tools": [
+                    {
+                        "type": "client",
+                        "name": "save_note",
+                        "description": "Write a markdown note file into the project's notes folder",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string", "description": "Short note title"},
+                                "text": {"type": "string", "description": "Markdown body of the note"},
+                            },
+                            "required": ["title", "text"],
+                        },
+                    },
+                    {
+                        "type": "client",
+                        "name": "send_instruction",
+                        "description": "Queue an instruction for the coding agent working on a named session",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "session": {"type": "string", "description": "Name of the session or agent to instruct"},
+                                "instruction": {"type": "string", "description": "The task or instruction to send"},
+                            },
+                            "required": ["instruction"],
+                        },
+                    },
+                ],
+            },
+        },
+        "tts": {"voice_id": "EXAVITQu4vr4xnSDxMaL"},
+    }
+
+
 def ensure_agent() -> str:
     saved = read_json(AGENT_FILE, None)
     if saved and saved.get("agent_id"):
+        if not saved.get("tools_added"):
+            client.conversational_ai.agents.update(
+                agent_id=saved["agent_id"],
+                conversation_config=agent_config(),
+            )
+            saved["tools_added"] = True
+            write_json(AGENT_FILE, saved)
         return saved["agent_id"]
     agent = client.conversational_ai.agents.create(
         name=AGENT_NAME,
-        conversation_config={
-            "agent": {
-                "first_message": "I've got your session loaded. Want the quick overview first?",
-                "language": "en",
-                "prompt": {
-                    "prompt": AGENT_PROMPT,
-                    "llm": "gemini-3.5-flash",
-                    "temperature": 0.4,
-                    "built_in_tools": {"end_call": {}},
-                },
-            },
-            "tts": {"voice_id": "EXAVITQu4vr4xnSDxMaL"},
-        },
+        conversation_config=agent_config(),
     )
     agent_id = agent.agent_id
-    write_json(AGENT_FILE, {"agent_id": agent_id, "name": AGENT_NAME})
+    write_json(AGENT_FILE, {"agent_id": agent_id, "name": AGENT_NAME, "tools_added": True})
     return agent_id
 
 
@@ -82,7 +127,47 @@ class SessionIn(BaseModel):
     text: str
 
 
+class NoteIn(BaseModel):
+    title: str
+    text: str
+
+
+class InstructionIn(BaseModel):
+    instruction: str
+    session: str | None = None
+
+
+def slugify(title: str) -> str:
+    slug = "".join(c.lower() if c.isalnum() else "-" for c in title).strip("-")
+    return "-".join(s for s in slug.split("-") if s)[:60] or "note"
+
+
 app = FastAPI()
+
+
+@app.post("/api/notes", status_code=201)
+def save_note(body: NoteIn):
+    notes_dir = Path("notes")
+    notes_dir.mkdir(exist_ok=True)
+    path = notes_dir / f"{slugify(body.title)}.md"
+    path.write_text(f"# {body.title}\n\n{body.text}\n")
+    return {"path": str(path)}
+
+
+@app.post("/api/instructions", status_code=201)
+def send_instruction(body: InstructionIn):
+    outbox_file = DATA_DIR / "outbox.json"
+    outbox = read_json(outbox_file, [])
+    item = {
+        "id": str(uuid.uuid4()),
+        "session": body.session,
+        "instruction": body.instruction,
+        "status": "queued",
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+    }
+    outbox.append(item)
+    write_json(outbox_file, outbox)
+    return item
 
 
 @app.get("/api/agent")

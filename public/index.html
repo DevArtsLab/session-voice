@@ -116,6 +116,28 @@
             session_title: session.title,
             session_content: session.text,
           },
+          clientTools: {
+            save_note: async ({ title, text }) => {
+              const res = await fetch("/api/notes", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ title, text }),
+              });
+              const { path } = await res.json();
+              log("Tool", `saved note -> ${path}`);
+              return { path };
+            },
+            send_instruction: async ({ session, instruction }) => {
+              const res = await fetch("/api/instructions", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ session, instruction }),
+              });
+              const item = await res.json();
+              log("Tool", `queued instruction ${item.id}`);
+              return { status: item.status, id: item.id };
+            },
+          },
           onMessage: (m) => log("Agent", m.message),
           onUserTranscript: (t) => log("You", t.message),
           onStatusChange: (s) => {
