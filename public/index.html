@@ -46,6 +46,10 @@
       const logEl = document.getElementById("log");
       const endBtn = document.getElementById("end");
       let conversation = null;
+      let localRunning = false;
+      let recognition = null;
+      const SpeechRecognition =
+        window.SpeechRecognition || window.webkitSpeechRecognition;
 
       const log = (who, msg) => {
         logEl.textContent += `${who}: ${msg}\n`;
@@ -65,6 +69,10 @@
           talk.className = "btn btn-default btn-sm";
           talk.textContent = "Discuss";
           talk.onclick = () => startConversation(s);
+          const freeTalk = document.createElement("button");
+          freeTalk.className = "btn btn-outline btn-sm";
+          freeTalk.textContent = "Discuss free";
+          freeTalk.onclick = () => startLocalConversation(s);
           const del = document.createElement("button");
           del.className = "btn btn-outline btn-sm";
           del.textContent = "Delete";
@@ -72,13 +80,128 @@
             await fetch(`/api/sessions/${s.id}`, { method: "DELETE" });
             loadSessions();
           };
-          div.append(talk, del);
+          div.append(talk, freeTalk, del);
           el.append(div);
         }
       }
 
+      function stopLocal() {
+        localRunning = false;
+        if (recognition) {
+          try {
+            recognition.abort();
+          } catch {}
+          recognition = null;
+        }
+        speechSynthesis.cancel();
+      }
+
+      const speak = (text) =>
+        new Promise((res) => {
+          const u = new SpeechSynthesisUtterance(text);
+          u.onend = res;
+          u.onerror = res;
+          speechSynthesis.speak(u);
+        });
+
+      const listen = () =>
+        new Promise((resolve, reject) => {
+          const r = new SpeechRecognition();
+          recognition = r;
+          r.lang = "en-US";
+          r.interimResults = false;
+          r.maxAlternatives = 1;
+          let heard = false;
+          r.onresult = (e) => {
+            heard = true;
+            resolve(e.results[0][0].transcript);
+          };
+          r.onerror = (e) => reject(e.error);
+          r.onend = () => {
+            if (!heard) reject("no-speech");
+          };
+          r.start();
+        });
+
+      const ask = async (system, messages) => {
+        const res = await fetch("/api/llm/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ system, messages }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+        return d.reply;
+      };
+
+      const localSystem = (
+        s,
+      ) => `You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
+
+Tone: conversational, plain English, no jargon. Short turns: 2-3 sentences max unless the user asks for detail. No lists longer than 4 items spoken at once.
+
+Goal: open with a 2-3 sentence spoken overview of the session below, then offer up to 4 main topics. When the user picks one, explain just that piece briefly, then ask if they want more depth or to move on.
+
+Rules: the session text is a transcript snapshot, chronological top to bottom. Work described as planned or future may already be done; do not present old plans as pending tasks. If asked about current state, say what you know rather than guessing.
+
+Session title: ${s.title}
+
+Session content:
+${s.text}`;
+
+      async function startLocalConversation(session) {
+        if (conversation) await conversation.endSession();
+        stopLocal();
+        if (!SpeechRecognition || !window.speechSynthesis) {
+          statusEl.textContent =
+            "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).";
+          return;
+        }
+        localRunning = true;
+        endBtn.hidden = false;
+        const system = localSystem(session);
+        const messages = [];
+        statusEl.textContent = "Thinking...";
+        try {
+          let reply = await ask(system, [
+            {
+              role: "user",
+              content:
+                "Give your 2-3 sentence spoken overview of this session, then offer up to 4 main topics I could dig into.",
+            },
+          ]);
+          while (localRunning) {
+            messages.push({ role: "assistant", content: reply });
+            log("Agent", reply);
+            statusEl.textContent = "Speaking...";
+            await speak(reply);
+            let heard = null;
+            while (localRunning && !heard) {
+              statusEl.textContent = "Listening...";
+              try {
+                heard = await listen();
+              } catch (e) {
+                if (e !== "no-speech" && e !== "aborted")
+                  statusEl.textContent = `Mic error: ${e}, retrying...`;
+              }
+            }
+            if (!localRunning) break;
+            log("You", heard);
+            messages.push({ role: "user", content: heard });
+            statusEl.textContent = "Thinking...";
+            reply = await ask(system, messages);
+          }
+          statusEl.textContent = "Ended";
+        } catch (e) {
+          statusEl.textContent = `Error: ${e?.message || e}`;
+        }
+        localRunning = false;
+        endBtn.hidden = true;
+      }
+
       async function startConversation(session) {
         if (conversation) await conversation.endSession();
+        stopLocal();
         statusEl.textContent = "Connecting...";
         try {
           await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -146,6 +269,7 @@
       }
 
       endBtn.onclick = async () => {
+        stopLocal();
         if (conversation) await conversation.endSession();
         conversation = null;
         endBtn.hidden = true;

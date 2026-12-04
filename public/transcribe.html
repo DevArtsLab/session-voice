@@ -29,6 +29,7 @@
       <div class="row">
         <button id="shareBtn" class="btn btn-outline">Share meeting audio</button>
         <button id="micBtn" class="btn btn-default">Use microphone</button>
+        <button id="browserBtn" class="btn btn-outline">Browser STT (free)</button>
         <button id="stopBtn" class="btn btn-secondary" disabled>Stop</button>
         <button id="saveBtn" class="btn btn-outline" disabled>Save transcript</button>
       </div>
@@ -58,10 +59,13 @@
       const saveBtn = document.getElementById("saveBtn");
 
       const TARGET_RATE = 16000;
+      const SpeechRecognition =
+        window.SpeechRecognition || window.webkitSpeechRecognition;
       let connection = null,
         audioCtx = null,
         mediaStream = null,
-        workletNode = null;
+        workletNode = null,
+        browserRec = null;
 
       function downsample(float32, fromRate, toRate) {
         const ratio = fromRate / toRate;
@@ -168,6 +172,12 @@
       }
 
       function stopAll() {
+        if (browserRec) {
+          try {
+            browserRec.abort();
+          } catch {}
+          browserRec = null;
+        }
         if (workletNode) {
           workletNode.disconnect();
           workletNode = null;
@@ -203,6 +213,42 @@
             audio: { echoCancellation: true, noiseSuppression: true },
           }),
         );
+
+      document.getElementById("browserBtn").onclick = () => {
+        stopAll();
+        if (!SpeechRecognition) {
+          statusEl.textContent = "Browser STT needs Chrome or Edge.";
+          return;
+        }
+        const r = new SpeechRecognition();
+        browserRec = r;
+        r.continuous = true;
+        r.interimResults = true;
+        r.lang = "en-US";
+        r.onresult = (e) => {
+          for (let i = e.resultIndex; i < e.results.length; i++) {
+            if (e.results[i].isFinal) {
+              transcriptEl.textContent += e.results[i][0].transcript + " ";
+              partialEl.textContent = "";
+              saveBtn.disabled = false;
+            } else {
+              partialEl.textContent = e.results[i][0].transcript;
+            }
+          }
+        };
+        r.onerror = (e) => {
+          if (e.error !== "aborted") statusEl.textContent = `Mic error: ${e.error}`;
+        };
+        r.onend = () => {
+          if (browserRec === r) {
+            statusEl.textContent = "Stopped";
+            stopBtn.disabled = true;
+          }
+        };
+        r.start();
+        statusEl.textContent = "Listening (browser STT)";
+        stopBtn.disabled = false;
+      };
 
       stopBtn.onclick = () => {
         stopAll();

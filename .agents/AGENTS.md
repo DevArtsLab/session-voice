@@ -5,7 +5,8 @@ Voice companion for long sessions: FastAPI backend, static HTML frontend, Eleven
 ## Verify
 
 - `curl localhost:8000/api/sessions` returns JSON
-- `curl localhost:8000/api/quota` returns credits remaining; 0 blocks both features
+- `curl localhost:8000/api/quota` returns credits remaining; 0 blocks ElevenLabs paths only
+- `curl -X POST localhost:8000/api/llm/chat -H 'Content-Type: application/json' -d '{"system":"t","messages":[{"role":"user","content":"hi"}]}'` returns `{"reply": ...}`; 503 means `LLM_API_KEY` unset
 
 ## Non-obvious
 
@@ -14,3 +15,4 @@ Voice companion for long sessions: FastAPI backend, static HTML frontend, Eleven
 - `.env.local` is a symlink into the workspace config store; real key lives in `config/env/projects/session-voice/`
 - Agent id cached in `data/agent.json`; bump `config_version` in `app.py` to force a config update
 - `notes/`, `data/`, `transcripts/` are agent/user runtime output, all gitignored; tracked docs live in `docs/`
+- Free paths (no ElevenLabs credits): "Discuss free" on `/` and "Browser STT" on `/transcribe.html` use Web Speech API + `/api/llm/chat` (defaults to OpenRouter via `LLM_*` env vars)

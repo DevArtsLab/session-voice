@@ -1,7 +1,10 @@
 import json
+import os
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+import httpx
 
 import truststore
 from dotenv import load_dotenv
@@ -202,6 +205,36 @@ def save_transcript(body: TranscriptIn):
     path = transcripts_dir / f"{ts}-{slugify(body.title)}.md"
     path.write_text(f"# {body.title}\n\n{body.text}\n")
     return {"path": str(path)}
+
+
+class ChatIn(BaseModel):
+    system: str
+    messages: list[dict]
+
+
+@app.post("/api/llm/chat")
+def llm_chat(body: ChatIn):
+    key = os.getenv("LLM_API_KEY") or os.getenv("OPENROUTER_API_KEY")
+    base = os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1")
+    model = os.getenv("LLM_MODEL", "openai/gpt-4o-mini")
+    if not key:
+        raise HTTPException(
+            status_code=503,
+            detail="no LLM key: set LLM_API_KEY or OPENROUTER_API_KEY",
+        )
+    r = httpx.post(
+        f"{base}/chat/completions",
+        headers={"Authorization": f"Bearer {key}"},
+        json={
+            "model": model,
+            "temperature": 0.4,
+            "messages": [{"role": "system", "content": body.system}] + body.messages,
+        },
+        timeout=60,
+    )
+    if r.status_code != 200:
+        raise HTTPException(status_code=502, detail=r.text[:500])
+    return {"reply": r.json()["choices"][0]["message"]["content"], "model": model}
 
 
 @app.get("/api/quota")
