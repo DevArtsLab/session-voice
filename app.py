@@ -201,7 +201,7 @@ class TranscriptIn(BaseModel):
 def save_transcript(body: TranscriptIn):
     transcripts_dir = Path("transcripts")
     transcripts_dir.mkdir(exist_ok=True)
-    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     path = transcripts_dir / f"{ts}-{slugify(body.title)}.md"
     path.write_text(f"# {body.title}\n\n{body.text}\n")
     return {"path": str(path)}

@@ -137,7 +137,7 @@
 
 Tone: conversational, plain English, no jargon. Short turns: 2-3 sentences max unless the user asks for detail. No lists longer than 4 items spoken at once.
 
-Goal: open with a 2-3 sentence spoken overview of the session below, then offer up to 4 main topics. When the user picks one, explain just that piece briefly, then ask if they want more depth or to move on.
+Goal: open with ONE sentence on what this session is actually about, then ask what the user wants from it. No topic menus, no offers unless the user asks.
 
 Rules: the session text is a transcript snapshot, chronological top to bottom. Work described as planned or future may already be done; do not present old plans as pending tasks. If asked about current state, say what you know rather than guessing.
 
@@ -166,7 +166,7 @@ ${s.text}`;
               {
                 role: "user",
                 content:
-                  "Give your 2-3 sentence spoken overview of this session, then offer up to 4 main topics I could dig into.",
+                  "In one sentence, what is this session about? Then ask what I want to dig into.",
               },
             ],
             brain(),

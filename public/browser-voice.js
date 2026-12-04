@@ -9,9 +9,37 @@ export const supported = !!(SpeechRecognition && window.speechSynthesis);
 
 let activeRecognition = null;
 
+// Pick the best available English voice once the list loads.
+const VOICE_PREFERENCES = [
+  "Google US English",
+  "Microsoft Aria",
+  "Samantha",
+  "Microsoft Zira",
+  "Karen",
+];
+let pickedVoice = null;
+function pickVoice() {
+  if (!window.speechSynthesis) return;
+  const en = speechSynthesis.getVoices().filter((v) => v.lang.startsWith("en"));
+  for (const name of VOICE_PREFERENCES) {
+    const v = en.find((v) => v.name.includes(name));
+    if (v) {
+      pickedVoice = v;
+      return;
+    }
+  }
+  pickedVoice = en.find((v) => v.localService) || en[0] || null;
+}
+if (window.speechSynthesis) {
+  pickVoice();
+  speechSynthesis.onvoiceschanged = pickVoice;
+}
+
 export function speak(text) {
   return new Promise((res) => {
     const u = new SpeechSynthesisUtterance(text);
+    if (pickedVoice) u.voice = pickedVoice;
+    u.rate = 1.05;
     u.onend = res;
     u.onerror = res;
     speechSynthesis.speak(u);
