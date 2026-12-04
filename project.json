@@ -1,0 +1,4 @@
+{
+  "slug": "session-voice",
+  "secrets": ["elevenlabs/local/ELEVENLABS_API_KEY"]
+}

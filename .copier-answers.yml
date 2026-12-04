@@ -1,0 +1,20 @@
+# Changes here will be overwritten by copier.
+_commit: 59b693f
+_src_path: https://github.com/DevArtsLab/project-blueprint.git
+contact_email: contact@devartslab.com
+foundation_repo: foundation
+github_org: DevArtsLab
+has_db: false
+has_docs: false
+has_media: false
+has_web: false
+has_worker: false
+license_holder: DevArts Lab
+one_line_description: "Voice companion for long sessions: ElevenLabs Conversational AI spoken breakdowns plus realtime Scribe transcription."
+org_domain: devartslab.com
+org_name: DevArts Lab
+secrets:
+- elevenlabs/local/ELEVENLABS_API_KEY
+security_email: security@devartslab.com
+slug: session-voice
+tracker: Linear
