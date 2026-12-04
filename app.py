@@ -204,6 +204,21 @@ def save_transcript(body: TranscriptIn):
     return {"path": str(path)}
 
 
+@app.get("/api/quota")
+def quota():
+    try:
+        s = client.user.subscription.get()
+        return {
+            "tier": s.tier,
+            "used": s.character_count,
+            "limit": s.character_limit,
+            "remaining": (s.character_limit or 0) - (s.character_count or 0),
+            "resetsAt": s.next_character_count_reset_unix,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
 @app.get("/api/agent")
 def get_agent():
     try:

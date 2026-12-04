@@ -110,45 +110,69 @@
       async function startConversation(session) {
         if (conversation) await conversation.endSession();
         statusEl.textContent = "Connecting...";
+        try {
+          await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch {
+          statusEl.textContent =
+            "Microphone blocked. Open http://localhost:8000 in Chrome or Safari and allow mic access.";
+          return;
+        }
+        const quota = await (await fetch("/api/quota")).json();
+        if (quota.remaining <= 0) {
+          const when = quota.resetsAt
+            ? new Date(quota.resetsAt * 1000).toLocaleDateString()
+            : "unknown";
+          statusEl.textContent = `ElevenLabs quota exhausted (${quota.used}/${quota.limit} credits, ${quota.tier} tier). Resets ${when}.`;
+          return;
+        }
         const { agentId } = await (await fetch("/api/agent")).json();
-        conversation = await Conversation.startSession({
-          agentId,
-          dynamicVariables: {
-            session_title: session.title,
-            session_content: session.text,
-          },
-          clientTools: {
-            save_note: async ({ title, text }) => {
-              const res = await fetch("/api/notes", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ title, text }),
-              });
-              const { path } = await res.json();
-              log("Tool", `saved note -> ${path}`);
-              return { path };
+        try {
+          conversation = await Conversation.startSession({
+            agentId,
+            dynamicVariables: {
+              session_title: session.title,
+              session_content: session.text,
             },
-            send_instruction: async ({ session, instruction }) => {
-              const res = await fetch("/api/instructions", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ session, instruction }),
-              });
-              const item = await res.json();
-              log("Tool", `queued instruction ${item.id}`);
-              return { status: item.status, id: item.id };
+            clientTools: {
+              save_note: async ({ title, text }) => {
+                const res = await fetch("/api/notes", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ title, text }),
+                });
+                const { path } = await res.json();
+                log("Tool", `saved note -> ${path}`);
+                return { path };
+              },
+              send_instruction: async ({ session, instruction }) => {
+                const res = await fetch("/api/instructions", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ session, instruction }),
+                });
+                const item = await res.json();
+                log("Tool", `queued instruction ${item.id}`);
+                return { status: item.status, id: item.id };
+              },
             },
-          },
-          onMessage: (m) => log("Agent", m.message),
-          onUserTranscript: (t) => log("You", t.message),
-          onStatusChange: (s) => {
-            statusEl.textContent = `Status: ${s.status}`;
-          },
-          onError: (e) => {
-            statusEl.textContent = `Error: ${e}`;
-          },
-        });
-        endBtn.hidden = false;
+            onMessage: (m) => log("Agent", m.message),
+            onUserTranscript: (t) => log("You", t.message),
+            onStatusChange: (s) => {
+              statusEl.textContent = `Status: ${s.status}`;
+            },
+            onDisconnect: (d) => {
+              if (d.reason === "error") {
+                statusEl.textContent = `Disconnected: ${d.closeReason || d.message || "server closed the connection"}`;
+              }
+            },
+            onError: (e) => {
+              statusEl.textContent = `Error: ${e}`;
+            },
+          });
+          endBtn.hidden = false;
+        } catch (e) {
+          statusEl.textContent = `Error: ${e?.message || e}`;
+        }
       }
 
       endBtn.onclick = async () => {
