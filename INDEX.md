@@ -23,6 +23,7 @@
 | `public/`             | Static UI: `index.html` (voice sessions), `transcribe.html` (live STT), `ui.css` (shadcn tokens) |
 | `requirements.txt`    | Python deps: fastapi, uvicorn, elevenlabs, python-dotenv, truststore                             |
 | `scripts/`            | `bootstrap.sh` env-store link                                                                    |
+| `docs/`               | Design/onboarding docs: `onboarding-runbook.md`, `agent-prompt-draft.md`                         |
 | `data/`               | Runtime state (sessions, agent id, outbox); gitignored                                           |
-| `notes/`              | Agent-written markdown notes; tracked, scrub before public push                                  |
+| `notes/`              | Agent-written markdown notes (save_note tool output); gitignored                                 |
 | `transcripts/`        | Saved live transcripts; gitignored                                                               |
