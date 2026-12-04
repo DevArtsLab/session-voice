@@ -15,4 +15,5 @@ Voice companion for long sessions: FastAPI backend, static HTML frontend, Eleven
 - `.env.local` is a symlink into the workspace config store; real key lives in `config/env/projects/session-voice/`
 - Agent id cached in `data/agent.json`; bump `config_version` in `app.py` to force a config update
 - `notes/`, `data/`, `transcripts/` are agent/user runtime output, all gitignored; tracked docs live in `docs/`
-- Free paths (no ElevenLabs credits): "Discuss free" on `/` and "Browser STT" on `/transcribe.html` use Web Speech API + `/api/llm/chat` (defaults to OpenRouter via `LLM_*` env vars)
+- Browser-speech paths (no ElevenLabs credits): "Discuss (browser)" on `/` and "Browser STT" on `/transcribe.html` use Web Speech API + `/api/llm/chat`; the shared engine is `public/browser-voice.js` (extract this file + the endpoint to reuse in another app)
+- LLM providers: `openrouter` (env keys) and `ollama`. Ollama calls native `/api/chat` with `think:false` — skips chain-of-thought; the `/v1` route is ~25x slower

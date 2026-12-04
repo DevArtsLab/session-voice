@@ -31,6 +31,12 @@
       </details>
 
       <div class="row">
+        <select
+          id="brain"
+          class="input"
+          style="width: auto"
+          title="Brain for Discuss (browser)"
+        ></select>
         <div id="status" class="text-sm grow"></div>
         <button id="end" class="btn btn-outline btn-sm" hidden>End conversation</button>
       </div>
@@ -41,15 +47,21 @@
 
     <script type="module">
       import { Conversation } from "https://esm.sh/@elevenlabs/client";
+      import {
+        SpeechRecognition,
+        speak,
+        listen,
+        stopAll,
+        ask,
+        llmProviders,
+      } from "/browser-voice.js";
 
       const statusEl = document.getElementById("status");
       const logEl = document.getElementById("log");
       const endBtn = document.getElementById("end");
+      const brainEl = document.getElementById("brain");
       let conversation = null;
-      let localRunning = false;
-      let recognition = null;
-      const SpeechRecognition =
-        window.SpeechRecognition || window.webkitSpeechRecognition;
+      let browserRunning = false;
 
       const log = (who, msg) => {
         logEl.textContent += `${who}: ${msg}\n`;
@@ -69,10 +81,10 @@
           talk.className = "btn btn-default btn-sm";
           talk.textContent = "Discuss";
           talk.onclick = () => startConversation(s);
-          const freeTalk = document.createElement("button");
-          freeTalk.className = "btn btn-outline btn-sm";
-          freeTalk.textContent = "Discuss free";
-          freeTalk.onclick = () => startLocalConversation(s);
+          const browserTalk = document.createElement("button");
+          browserTalk.className = "btn btn-outline btn-sm";
+          browserTalk.textContent = "Discuss (browser)";
+          browserTalk.onclick = () => startBrowserConversation(s);
           const del = document.createElement("button");
           del.className = "btn btn-outline btn-sm";
           del.textContent = "Delete";
@@ -80,61 +92,22 @@
             await fetch(`/api/sessions/${s.id}`, { method: "DELETE" });
             loadSessions();
           };
-          div.append(talk, freeTalk, del);
+          div.append(talk, browserTalk, del);
           el.append(div);
         }
       }
 
-      function stopLocal() {
-        localRunning = false;
-        if (recognition) {
-          try {
-            recognition.abort();
-          } catch {}
-          recognition = null;
-        }
-        speechSynthesis.cancel();
+      function stopBrowserVoice() {
+        browserRunning = false;
+        stopAll();
       }
 
-      const speak = (text) =>
-        new Promise((res) => {
-          const u = new SpeechSynthesisUtterance(text);
-          u.onend = res;
-          u.onerror = res;
-          speechSynthesis.speak(u);
-        });
-
-      const listen = () =>
-        new Promise((resolve, reject) => {
-          const r = new SpeechRecognition();
-          recognition = r;
-          r.lang = "en-US";
-          r.interimResults = false;
-          r.maxAlternatives = 1;
-          let heard = false;
-          r.onresult = (e) => {
-            heard = true;
-            resolve(e.results[0][0].transcript);
-          };
-          r.onerror = (e) => reject(e.error);
-          r.onend = () => {
-            if (!heard) reject("no-speech");
-          };
-          r.start();
-        });
-
-      const ask = async (system, messages) => {
-        const res = await fetch("/api/llm/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ system, messages }),
-        });
-        const d = await res.json();
-        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
-        return d.reply;
+      const brain = () => {
+        const [provider, model] = brainEl.value.split("|");
+        return { provider, model };
       };
 
-      const localSystem = (
+      const companionSystem = (
         s,
       ) => `You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
 
@@ -149,34 +122,38 @@ Session title: ${s.title}
 Session content:
 ${s.text}`;
 
-      async function startLocalConversation(session) {
+      async function startBrowserConversation(session) {
         if (conversation) await conversation.endSession();
-        stopLocal();
+        stopBrowserVoice();
         if (!SpeechRecognition || !window.speechSynthesis) {
           statusEl.textContent =
             "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).";
           return;
         }
-        localRunning = true;
+        browserRunning = true;
         endBtn.hidden = false;
-        const system = localSystem(session);
+        const system = companionSystem(session);
         const messages = [];
         statusEl.textContent = "Thinking...";
         try {
-          let reply = await ask(system, [
-            {
-              role: "user",
-              content:
-                "Give your 2-3 sentence spoken overview of this session, then offer up to 4 main topics I could dig into.",
-            },
-          ]);
-          while (localRunning) {
+          let reply = await ask(
+            system,
+            [
+              {
+                role: "user",
+                content:
+                  "Give your 2-3 sentence spoken overview of this session, then offer up to 4 main topics I could dig into.",
+              },
+            ],
+            brain(),
+          );
+          while (browserRunning) {
             messages.push({ role: "assistant", content: reply });
             log("Agent", reply);
             statusEl.textContent = "Speaking...";
             await speak(reply);
             let heard = null;
-            while (localRunning && !heard) {
+            while (browserRunning && !heard) {
               statusEl.textContent = "Listening...";
               try {
                 heard = await listen();
@@ -185,23 +162,23 @@ ${s.text}`;
                   statusEl.textContent = `Mic error: ${e}, retrying...`;
               }
             }
-            if (!localRunning) break;
+            if (!browserRunning) break;
             log("You", heard);
             messages.push({ role: "user", content: heard });
             statusEl.textContent = "Thinking...";
-            reply = await ask(system, messages);
+            reply = await ask(system, messages, brain());
           }
           statusEl.textContent = "Ended";
         } catch (e) {
           statusEl.textContent = `Error: ${e?.message || e}`;
         }
-        localRunning = false;
+        browserRunning = false;
         endBtn.hidden = true;
       }
 
       async function startConversation(session) {
         if (conversation) await conversation.endSession();
-        stopLocal();
+        stopBrowserVoice();
         statusEl.textContent = "Connecting...";
         try {
           await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -269,7 +246,7 @@ ${s.text}`;
       }
 
       endBtn.onclick = async () => {
-        stopLocal();
+        stopBrowserVoice();
         if (conversation) await conversation.endSession();
         conversation = null;
         endBtn.hidden = true;
@@ -291,6 +268,17 @@ ${s.text}`;
       };
 
       loadSessions();
+      llmProviders().then((ps) => {
+        for (const p of ps) {
+          const o = document.createElement("option");
+          o.value = `${p.provider}|${p.model}`;
+          o.textContent = p.available ? p.label : `${p.label} (unavailable)`;
+          o.disabled = !p.available;
+          brainEl.append(o);
+        }
+        const first = ps.find((p) => p.available);
+        if (first) brainEl.value = `${first.provider}|${first.model}`;
+      });
     </script>
   </body>
 </html>

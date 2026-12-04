@@ -210,31 +210,106 @@ def save_transcript(body: TranscriptIn):
 class ChatIn(BaseModel):
     system: str
     messages: list[dict]
+    provider: str | None = None
+    model: str | None = None
+
+
+def llm_providers_list():
+    """Resolve each provider's base/key/model."""
+    return {
+        "openrouter": {
+            "base": os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1"),
+            "key": os.getenv("LLM_API_KEY") or os.getenv("OPENROUTER_API_KEY"),
+            "model": os.getenv("LLM_MODEL", "openai/gpt-4o-mini"),
+        },
+        "ollama": {
+            "base": os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
+            "key": "ollama",
+            "model": os.getenv("OLLAMA_MODEL", "qwen3:8b-q4_K_M"),
+        },
+    }
+
+
+def ollama_models():
+    host = llm_providers_list()["ollama"]["base"].removesuffix("/v1")
+    try:
+        r = httpx.get(f"{host}/api/tags", timeout=2)
+        return [m["name"] for m in r.json().get("models", [])]
+    except Exception:
+        return []
+
+
+@app.get("/api/llm/providers")
+def llm_providers():
+    cfg = llm_providers_list()
+    out = [
+        {
+            "provider": "openrouter",
+            "model": cfg["openrouter"]["model"],
+            "label": f"OpenRouter: {cfg['openrouter']['model']}",
+            "available": bool(cfg["openrouter"]["key"]),
+        }
+    ]
+    running = ollama_models()
+    out += [
+        {
+            "provider": "ollama",
+            "model": m,
+            "label": f"Ollama: {m}",
+            "available": bool(running),
+        }
+        for m in (running or [cfg["ollama"]["model"]])
+    ]
+    return out
 
 
 @app.post("/api/llm/chat")
 def llm_chat(body: ChatIn):
-    key = os.getenv("LLM_API_KEY") or os.getenv("OPENROUTER_API_KEY")
-    base = os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1")
-    model = os.getenv("LLM_MODEL", "openai/gpt-4o-mini")
-    if not key:
+    pid = body.provider or "openrouter"
+    cfg = llm_providers_list().get(pid)
+    if not cfg:
+        raise HTTPException(status_code=400, detail=f"unknown provider {pid!r}")
+    model = body.model or cfg["model"]
+    if not cfg["key"]:
         raise HTTPException(
             status_code=503,
             detail="no LLM key: set LLM_API_KEY or OPENROUTER_API_KEY",
         )
-    r = httpx.post(
-        f"{base}/chat/completions",
-        headers={"Authorization": f"Bearer {key}"},
-        json={
-            "model": model,
-            "temperature": 0.4,
-            "messages": [{"role": "system", "content": body.system}] + body.messages,
-        },
-        timeout=60,
-    )
+    msgs = [{"role": "system", "content": body.system}] + body.messages
+    try:
+        if pid == "ollama":
+            # Native /api/chat + think:false skips chain-of-thought; /v1 keeps it (~25x slower)
+            host = cfg["base"].removesuffix("/v1")
+            r = httpx.post(
+                f"{host}/api/chat",
+                json={
+                    "model": model,
+                    "stream": False,
+                    "think": False,
+                    "messages": msgs,
+                },
+                timeout=120,
+            )
+        else:
+            r = httpx.post(
+                f"{cfg['base']}/chat/completions",
+                headers={"Authorization": f"Bearer {cfg['key']}"},
+                json={
+                    "model": model,
+                    "temperature": 0.4,
+                    "messages": msgs,
+                },
+                timeout=120,
+            )
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"{pid} unreachable: {e}")
     if r.status_code != 200:
         raise HTTPException(status_code=502, detail=r.text[:500])
-    return {"reply": r.json()["choices"][0]["message"]["content"], "model": model}
+    d = r.json()
+    content = (
+        d["message"]["content"] if pid == "ollama" else d["choices"][0]["message"]["content"]
+    )
+    return {"reply": content, "model": model}
 
 
 @app.get("/api/quota")

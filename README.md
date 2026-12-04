@@ -8,7 +8,7 @@ ElevenLabs voice app: talk through long text sessions instead of reading them, p
 - Frontend: static HTML in `public/`, `@elevenlabs/client` via esm.sh CDN, no bundler
 - UI: shadcn new-york tokens in `public/ui.css`
 - SDK key: `ELEVENLABS_API_KEY` in `.env.local` (symlink to `config/env/projects/session-voice/.env.local`)
-- Free-mode brain: OpenAI-compatible chat API, `LLM_API_KEY`/`LLM_BASE_URL`/`LLM_MODEL` (defaults: OpenRouter + `openai/gpt-4o-mini`)
+- Browser-mode brain: switchable per request in the UI. Providers: OpenRouter (`LLM_API_KEY`/`LLM_BASE_URL`/`LLM_MODEL` or shell `OPENROUTER_API_KEY`) and Ollama (`OLLAMA_BASE_URL`/`OLLAMA_MODEL`, default `http://localhost:11434/v1` + `qwen3:8b-q4_K_M`; installed models auto-listed)
 - State: `data/*.json` (sessions, cached agent id, instruction outbox), gitignored
 
 ## Setup
@@ -33,21 +33,22 @@ First line clears a stale listener if the port is busy. Requires a browser that 
 
 | Path               | Purpose                                                                                                                                                                                                                                                                                      |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/`                | Paste session text, start a spoken breakdown. "Discuss" uses the ElevenLabs agent (client tools: `save_note` writes to `notes/`, `send_instruction` queues to `data/outbox.json`); "Discuss free" uses browser SpeechRecognition + SpeechSynthesis + `/api/llm/chat`, no ElevenLabs credits. |
-| `/transcribe.html` | Realtime STT from mic or shared tab/system audio, via Scribe ("Share meeting audio"/"Use microphone") or browser SpeechRecognition ("Browser STT", free). Saves to `transcripts/`.                                                                                                           |
+| `/`                | Paste session text, start a spoken breakdown. "Discuss" uses the ElevenLabs agent (client tools: `save_note` writes to `notes/`, `send_instruction` queues to `data/outbox.json`); "Discuss (browser)" uses browser SpeechRecognition + SpeechSynthesis + `/api/llm/chat`, no ElevenLabs credits. |
+| `/transcribe.html` | Realtime STT from mic or shared tab/system audio, via Scribe ("Share meeting audio"/"Use microphone") or browser SpeechRecognition ("Browser STT"). Saves to `transcripts/`.                                                                                                           |
 
 ## API
 
-| Endpoint                                    | Purpose                                            |
-| ------------------------------------------- | -------------------------------------------------- |
-| `GET /api/agent`                            | Ensures the convai agent exists, returns `agentId` |
-| `GET/POST/DELETE /api/sessions`             | Session CRUD (`data/sessions.json`)                |
-| `GET /api/scribe-token`                     | Single-use realtime scribe token                   |
-| `POST /api/llm/chat`                        | OpenAI-compatible chat completion via `LLM_*` env  |
-| `GET /api/quota`                            | ElevenLabs credit usage, remaining, reset time     |
-| `POST /api/notes`                           | Write markdown to `notes/`                         |
-| `POST /api/instructions`, `GET /api/outbox` | Queue instructions for another agent session       |
-| `POST /api/transcripts`                     | Save transcript markdown to `transcripts/`         |
+| Endpoint                                    | Purpose                                               |
+| ------------------------------------------- | ----------------------------------------------------- |
+| `GET /api/agent`                            | Ensures the convai agent exists, returns `agentId`    |
+| `GET/POST/DELETE /api/sessions`             | Session CRUD (`data/sessions.json`)                   |
+| `GET /api/scribe-token`                     | Single-use realtime scribe token                      |
+| `GET /api/llm/providers`                    | Available LLM providers + models (OpenRouter, Ollama) |
+| `POST /api/llm/chat`                        | Chat completion; optional `provider` + `model`        |
+| `GET /api/quota`                            | ElevenLabs credit usage, remaining, reset time        |
+| `POST /api/notes`                           | Write markdown to `notes/`                            |
+| `POST /api/instructions`, `GET /api/outbox` | Queue instructions for another agent session          |
+| `POST /api/transcripts`                     | Save transcript markdown to `transcripts/`            |
 
 ## Quirks
 
