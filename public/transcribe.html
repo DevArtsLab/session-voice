@@ -32,6 +32,12 @@
         <button id="browserBtn" class="btn btn-outline">Browser STT</button>
         <button id="stopBtn" class="btn btn-secondary" disabled>Stop</button>
         <button id="saveBtn" class="btn btn-outline" disabled>Save transcript</button>
+        <select
+          id="brain"
+          class="input"
+          style="width: auto"
+          title="Model used by Discuss (browser) on the sessions page. STT itself is browser-native."
+        ></select>
       </div>
 
       <input id="title" class="input" placeholder="Transcript title" />
@@ -51,7 +57,11 @@
         RealtimeEvents,
         CommitStrategy,
       } from "https://esm.sh/@elevenlabs/client";
-      import { SpeechRecognition, createRecognizer } from "/browser-voice.js";
+      import {
+        SpeechRecognition,
+        createRecognizer,
+        initBrainSelect,
+      } from "/browser-voice.js";
 
       const statusEl = document.getElementById("status");
       const partialEl = document.getElementById("partial");
@@ -263,6 +273,8 @@
         const { path } = await res.json();
         statusEl.textContent = `Saved to ${path}`;
       };
+
+      initBrainSelect(document.getElementById("brain"));
     </script>
   </body>
 </html>

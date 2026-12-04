@@ -8,7 +8,7 @@ ElevenLabs voice app: talk through long text sessions instead of reading them, p
 - Frontend: static HTML in `public/`, `@elevenlabs/client` via esm.sh CDN, no bundler
 - UI: shadcn new-york tokens in `public/ui.css`
 - SDK key: `ELEVENLABS_API_KEY` in `.env.local` (symlink to `config/env/projects/session-voice/.env.local`)
-- Browser-mode brain: switchable per request in the UI. Providers: OpenRouter (`LLM_API_KEY`/`LLM_BASE_URL`, or shell `OPENROUTER_API_KEY`; models from comma-separated `LLM_MODELS`) and Ollama (installed models auto-detected; `OLLAMA_BASE_URL`/`OLLAMA_MODEL` overrides)
+- Browser-mode brain: pick once in the UI select (persisted in localStorage, shared by both pages). Providers: OpenRouter (`LLM_API_KEY`/`LLM_BASE_URL`, or shell `OPENROUTER_API_KEY`; models from comma-separated `LLM_MODELS`) and Ollama (installed models auto-detected; `OLLAMA_BASE_URL`/`OLLAMA_MODEL` overrides). "Discuss" (ElevenLabs) buttons disable when quota is exhausted
 - State: `data/*.json` (sessions, cached agent id, instruction outbox), gitignored
 
 ## Setup
@@ -30,10 +30,10 @@ First line clears a stale listener if the port is busy. Requires a browser that 
 
 ## Pages
 
-| Path               | Purpose                                                                                                                                                                                                                                                                                           |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/`                | Paste session text, start a spoken breakdown. "Discuss" uses the ElevenLabs agent (client tools: `save_note` writes to `notes/`, `send_instruction` queues to `data/outbox.json`); "Discuss (browser)" uses browser SpeechRecognition + SpeechSynthesis + `/api/llm/chat`, no ElevenLabs credits. |
-| `/transcribe.html` | Realtime STT from mic or shared tab/system audio, via Scribe ("Share meeting audio"/"Use microphone") or browser SpeechRecognition ("Browser STT"). Saves to `transcripts/`.                                                                                                                      |
+| Path               | Purpose                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                | Paste session text (title auto-generated as `YYYY-MM-DD <llm title>` when left blank), start a spoken breakdown. "Discuss" uses the ElevenLabs agent (client tools: `save_note` writes to `notes/`, `send_instruction` queues to `data/outbox.json`); "Discuss (browser)" uses browser SpeechRecognition + SpeechSynthesis + `/api/llm/chat`, no ElevenLabs credits. |
+| `/transcribe.html` | Realtime STT from mic or shared tab/system audio, via Scribe ("Share meeting audio"/"Use microphone") or browser SpeechRecognition ("Browser STT"). Saves to `transcripts/`.                                                                                                                                                                                         |
 
 ## API
 

@@ -18,7 +18,11 @@
       <details class="card">
         <summary>Add a session</summary>
         <div class="details-body">
-          <input id="title" class="input" placeholder="Session title" />
+          <input
+            id="title"
+            class="input"
+            placeholder="Title (empty = auto-generated)"
+          />
           <textarea
             id="text"
             class="textarea"
@@ -53,7 +57,8 @@
         listen,
         stopAll,
         ask,
-        llmProviders,
+        initBrainSelect,
+        currentBrain,
       } from "/browser-voice.js";
 
       const statusEl = document.getElementById("status");
@@ -62,6 +67,7 @@
       const brainEl = document.getElementById("brain");
       let conversation = null;
       let browserRunning = false;
+      let elevenBlocked = null;
 
       const log = (who, msg) => {
         logEl.textContent += `${who}: ${msg}\n`;
@@ -81,6 +87,10 @@
           talk.className = "btn btn-default btn-sm";
           talk.textContent = "Discuss";
           talk.onclick = () => startConversation(s);
+          if (elevenBlocked) {
+            talk.disabled = true;
+            talk.title = `ElevenLabs quota exhausted. ${elevenBlocked}`;
+          }
           const browserTalk = document.createElement("button");
           browserTalk.className = "btn btn-outline btn-sm";
           browserTalk.textContent = "Discuss (browser)";
@@ -102,9 +112,23 @@
         stopAll();
       }
 
-      const brain = () => {
-        const [provider, model] = brainEl.value.split("|");
-        return { provider, model };
+      const brain = () => currentBrain(brainEl);
+
+      const autoTitle = async (text) => {
+        const date = new Date().toISOString().slice(0, 10);
+        try {
+          const t = await ask(
+            "Return only a 3-6 word lowercase title for the text below. No punctuation, no quotes.",
+            [{ role: "user", content: text.slice(0, 4000) }],
+            brain(),
+          );
+          const clean = t
+            .trim()
+            .replace(/[^\w\s-]/g, "")
+            .slice(0, 60);
+          if (clean) return `${date} ${clean}`;
+        } catch {}
+        return `${date} ${text.trim().split(/\s+/).slice(0, 5).join(" ").toLowerCase()}`;
       };
 
       const companionSystem = (
@@ -134,7 +158,7 @@ ${s.text}`;
         endBtn.hidden = false;
         const system = companionSystem(session);
         const messages = [];
-        statusEl.textContent = "Thinking...";
+        statusEl.textContent = `Thinking... (${brainEl.selectedOptions[0]?.textContent || "?"})`;
         try {
           let reply = await ask(
             system,
@@ -254,9 +278,14 @@ ${s.text}`;
       };
 
       document.getElementById("add").onclick = async () => {
-        const title = document.getElementById("title").value.trim();
+        let title = document.getElementById("title").value.trim();
         const text = document.getElementById("text").value.trim();
-        if (!title || !text) return;
+        if (!text) return;
+        if (!title) {
+          statusEl.textContent = "Generating title...";
+          title = await autoTitle(text);
+          statusEl.textContent = "";
+        }
         await fetch("/api/sessions", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -267,18 +296,19 @@ ${s.text}`;
         loadSessions();
       };
 
-      loadSessions();
-      llmProviders().then((ps) => {
-        for (const p of ps) {
-          const o = document.createElement("option");
-          o.value = `${p.provider}|${p.model}`;
-          o.textContent = p.available ? p.label : `${p.label} (unavailable)`;
-          o.disabled = !p.available;
-          brainEl.append(o);
-        }
-        const first = ps.find((p) => p.available);
-        if (first) brainEl.value = `${first.provider}|${first.model}`;
-      });
+      (async () => {
+        try {
+          const q = await (await fetch("/api/quota")).json();
+          if (q.remaining <= 0) {
+            const when = q.resetsAt
+              ? `Resets ${new Date(q.resetsAt * 1000).toLocaleDateString()}.`
+              : "";
+            elevenBlocked = `(${q.used}/${q.limit} credits, ${q.tier} tier). ${when}`;
+          }
+        } catch {}
+        loadSessions();
+      })();
+      initBrainSelect(brainEl);
     </script>
   </body>
 </html>

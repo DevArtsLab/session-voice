@@ -87,3 +87,29 @@ export async function llmProviders() {
   const res = await fetch("/api/llm/providers");
   return res.json();
 }
+
+const BRAIN_KEY = "session-voice:brain";
+
+export function currentBrain(el) {
+  const [provider, model] = el.value.split("|");
+  return { provider, model };
+}
+
+// Fill a <select> with available providers, restore the saved choice,
+// and persist every change so both pages share one selection.
+export async function initBrainSelect(el) {
+  const ps = await llmProviders();
+  el.innerHTML = "";
+  for (const p of ps) {
+    const o = document.createElement("option");
+    o.value = `${p.provider}|${p.model}`;
+    o.textContent = p.available ? p.label : `${p.label} (unavailable)`;
+    o.disabled = !p.available;
+    el.append(o);
+  }
+  const saved = localStorage.getItem(BRAIN_KEY);
+  const usable = (v) => ps.some((p) => p.available && v === `${p.provider}|${p.model}`);
+  const first = ps.find((p) => p.available);
+  el.value = usable(saved) ? saved : `${first.provider}|${first.model}`;
+  el.onchange = () => localStorage.setItem(BRAIN_KEY, el.value);
+}
