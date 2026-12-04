@@ -8,33 +8,32 @@ ElevenLabs voice app: talk through long text sessions instead of reading them, p
 - Frontend: static HTML in `public/`, `@elevenlabs/client` via esm.sh CDN, no bundler
 - UI: shadcn new-york tokens in `public/ui.css`
 - SDK key: `ELEVENLABS_API_KEY` in `.env.local` (symlink to `config/env/projects/session-voice/.env.local`)
-- Browser-mode brain: switchable per request in the UI. Providers: OpenRouter (`LLM_API_KEY`/`LLM_BASE_URL`/`LLM_MODEL` or shell `OPENROUTER_API_KEY`) and Ollama (`OLLAMA_BASE_URL`/`OLLAMA_MODEL`, default `http://localhost:11434/v1` + `qwen3:8b-q4_K_M`; installed models auto-listed)
+- Browser-mode brain: switchable per request in the UI. Providers: OpenRouter (`LLM_API_KEY`/`LLM_BASE_URL`, or shell `OPENROUTER_API_KEY`; models from comma-separated `LLM_MODELS`) and Ollama (installed models auto-detected; `OLLAMA_BASE_URL`/`OLLAMA_MODEL` overrides)
 - State: `data/*.json` (sessions, cached agent id, instruction outbox), gitignored
 
 ## Setup
 
 ```sh
-pip install -r requirements.txt
 scripts/bootstrap.sh
 ```
 
-`bootstrap.sh` links `.env.local` to the workspace config store. On a fresh checkout, put the key in `config/env/projects/session-voice/.env.local` or run `npx -y @elevenlabs/cli@latest onboard connect --env-path .env.local` through the symlink.
+`bootstrap.sh` links `.env.local` to the workspace config store and creates `.venv` with deps installed. On a fresh checkout, put the key in `config/env/projects/session-voice/.env.local` or run `npx -y @elevenlabs/cli@latest onboard connect --env-path .env.local` through the symlink.
 
 ## Run
 
 ```sh
 lsof -ti:8000 | xargs kill
-uvicorn app:app --port 8000
+.venv/bin/uvicorn app:app --port 8000 --reload
 ```
 
 First line clears a stale listener if the port is busy. Requires a browser that can grant microphone access; open `http://localhost:8000` in Chrome or Safari.
 
 ## Pages
 
-| Path               | Purpose                                                                                                                                                                                                                                                                                      |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Path               | Purpose                                                                                                                                                                                                                                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/`                | Paste session text, start a spoken breakdown. "Discuss" uses the ElevenLabs agent (client tools: `save_note` writes to `notes/`, `send_instruction` queues to `data/outbox.json`); "Discuss (browser)" uses browser SpeechRecognition + SpeechSynthesis + `/api/llm/chat`, no ElevenLabs credits. |
-| `/transcribe.html` | Realtime STT from mic or shared tab/system audio, via Scribe ("Share meeting audio"/"Use microphone") or browser SpeechRecognition ("Browser STT"). Saves to `transcripts/`.                                                                                                           |
+| `/transcribe.html` | Realtime STT from mic or shared tab/system audio, via Scribe ("Share meeting audio"/"Use microphone") or browser SpeechRecognition ("Browser STT"). Saves to `transcripts/`.                                                                                                                      |
 
 ## API
 

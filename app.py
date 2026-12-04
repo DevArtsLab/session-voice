@@ -215,19 +215,22 @@ class ChatIn(BaseModel):
 
 
 def llm_providers_list():
-    """Resolve each provider's base/key/model."""
+    """Resolve each provider's base/key."""
     return {
         "openrouter": {
             "base": os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1"),
             "key": os.getenv("LLM_API_KEY") or os.getenv("OPENROUTER_API_KEY"),
-            "model": os.getenv("LLM_MODEL", "openai/gpt-4o-mini"),
         },
         "ollama": {
             "base": os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
             "key": "ollama",
-            "model": os.getenv("OLLAMA_MODEL", "qwen3:8b-q4_K_M"),
         },
     }
+
+
+def openrouter_models():
+    env = os.getenv("LLM_MODELS") or os.getenv("LLM_MODEL") or "openai/gpt-4o-mini"
+    return [m.strip() for m in env.split(",") if m.strip()]
 
 
 def ollama_models():
@@ -245,21 +248,27 @@ def llm_providers():
     out = [
         {
             "provider": "openrouter",
-            "model": cfg["openrouter"]["model"],
-            "label": f"OpenRouter: {cfg['openrouter']['model']}",
+            "model": m,
+            "label": f"OpenRouter: {m}",
             "available": bool(cfg["openrouter"]["key"]),
         }
+        for m in openrouter_models()
     ]
     running = ollama_models()
-    out += [
-        {
-            "provider": "ollama",
-            "model": m,
-            "label": f"Ollama: {m}",
-            "available": bool(running),
-        }
-        for m in (running or [cfg["ollama"]["model"]])
-    ]
+    if running:
+        out += [
+            {"provider": "ollama", "model": m, "label": f"Ollama: {m}", "available": True}
+            for m in running
+        ]
+    else:
+        out.append(
+            {
+                "provider": "ollama",
+                "model": "",
+                "label": "Ollama: not running",
+                "available": False,
+            }
+        )
     return out
 
 
@@ -269,7 +278,19 @@ def llm_chat(body: ChatIn):
     cfg = llm_providers_list().get(pid)
     if not cfg:
         raise HTTPException(status_code=400, detail=f"unknown provider {pid!r}")
-    model = body.model or cfg["model"]
+    if pid == "openrouter":
+        model = body.model or openrouter_models()[0]
+    else:
+        model = (
+            body.model
+            or os.getenv("OLLAMA_MODEL")
+            or (ollama_models() or [None])[0]
+        )
+        if not model:
+            raise HTTPException(
+                status_code=503,
+                detail="ollama not reachable and no OLLAMA_MODEL set",
+            )
     if not cfg["key"]:
         raise HTTPException(
             status_code=503,
