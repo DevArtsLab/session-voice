@@ -4,73 +4,40 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Session Breakdown</title>
-    <style>
-      body {
-        font-family: system-ui, sans-serif;
-        max-width: 720px;
-        margin: 2rem auto;
-        padding: 0 1rem;
-      }
-      textarea,
-      input {
-        width: 100%;
-        box-sizing: border-box;
-        margin: 0.25rem 0;
-      }
-      textarea {
-        min-height: 8rem;
-      }
-      .session {
-        border: 1px solid #ccc;
-        border-radius: 8px;
-        padding: 0.75rem 1rem;
-        margin: 0.75rem 0;
-        display: flex;
-        align-items: center;
-        gap: 0.75rem;
-      }
-      .session .meta {
-        flex: 1;
-        min-width: 0;
-      }
-      .session h3 {
-        margin: 0;
-      }
-      .session small {
-        color: #666;
-      }
-      button {
-        cursor: pointer;
-      }
-      #status {
-        margin: 1rem 0;
-        font-weight: 600;
-      }
-      #log {
-        white-space: pre-wrap;
-        font-size: 0.85rem;
-        color: #444;
-        border-top: 1px solid #eee;
-        padding-top: 0.5rem;
-      }
-    </style>
+    <link rel="stylesheet" href="/ui.css" />
   </head>
   <body>
-    <h1>Talk through your sessions</h1>
-    <p><a href="/transcribe.html">Live transcript (meetings / calls)</a></p>
+    <div class="container stack">
+      <div>
+        <h1>Talk through your sessions</h1>
+        <p class="muted text-sm">
+          <a href="/transcribe.html">Live transcript (meetings / calls)</a>
+        </p>
+      </div>
 
-    <details>
-      <summary>Add a session</summary>
-      <input id="title" placeholder="Session title" />
-      <textarea id="text" placeholder="Paste the long text here"></textarea>
-      <button id="add">Save session</button>
-    </details>
+      <details class="card">
+        <summary>Add a session</summary>
+        <div class="details-body">
+          <input id="title" class="input" placeholder="Session title" />
+          <textarea
+            id="text"
+            class="textarea"
+            placeholder="Paste the long text here"
+          ></textarea>
+          <div>
+            <button id="add" class="btn btn-default btn-sm">Save session</button>
+          </div>
+        </div>
+      </details>
 
-    <div id="status"></div>
-    <button id="end" hidden>End conversation</button>
+      <div class="row">
+        <div id="status" class="text-sm grow"></div>
+        <button id="end" class="btn btn-outline btn-sm" hidden>End conversation</button>
+      </div>
 
-    <div id="sessions"></div>
-    <div id="log"></div>
+      <div id="sessions" class="stack"></div>
+      <div id="log"></div>
+    </div>
 
     <script type="module">
       import { Conversation } from "https://esm.sh/@elevenlabs/client";
@@ -90,13 +57,16 @@
         el.innerHTML = "";
         for (const s of sessions) {
           const div = document.createElement("div");
-          div.className = "session";
-          div.innerHTML = `<div class="meta"><h3></h3><small>${s.text.length.toLocaleString()} chars - ${new Date(s.createdAt).toLocaleString()}</small></div>`;
+          div.className = "card row";
+          div.style.padding = "1rem 1.5rem";
+          div.innerHTML = `<div class="grow"><h3></h3><p class="muted text-xs" style="margin:.25rem 0 0">${s.text.length.toLocaleString()} chars - ${new Date(s.createdAt).toLocaleString()}</p></div>`;
           div.querySelector("h3").textContent = s.title;
           const talk = document.createElement("button");
+          talk.className = "btn btn-default btn-sm";
           talk.textContent = "Discuss";
           talk.onclick = () => startConversation(s);
           const del = document.createElement("button");
+          del.className = "btn btn-outline btn-sm";
           del.textContent = "Delete";
           del.onclick = async () => {
             await fetch(`/api/sessions/${s.id}`, { method: "DELETE" });
