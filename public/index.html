@@ -180,7 +180,11 @@ ${s.text}`;
             while (browserRunning && !heard) {
               statusEl.textContent = "Listening...";
               try {
-                heard = await listen();
+                heard = await listen({
+                  onInterim: (t) => {
+                    statusEl.textContent = `Heard: ${t}`;
+                  },
+                });
               } catch (e) {
                 if (e !== "no-speech" && e !== "aborted")
                   statusEl.textContent = `Mic error: ${e}, retrying...`;

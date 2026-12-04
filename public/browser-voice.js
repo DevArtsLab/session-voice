@@ -46,24 +46,53 @@ export function speak(text) {
   });
 }
 
-// One-shot listen: resolves with the transcript, rejects with
-// "no-speech" (ended silent), "aborted" (stopped via stopAll), or an error name.
-export function listen() {
+// One-turn listen: resolves with the full transcript after `silenceMs` of
+// quiet, rejects with "no-speech" (nothing heard), "aborted", or an error.
+// onInterim(runningText) fires as you speak so the UI can show live capture.
+export function listen({ silenceMs = 1600, maxMs = 60000, onInterim } = {}) {
   return new Promise((resolve, reject) => {
     const r = new SpeechRecognition();
     activeRecognition = r;
     r.lang = "en-US";
-    r.interimResults = false;
-    r.maxAlternatives = 1;
-    let heard = false;
-    r.onresult = (e) => {
-      heard = true;
-      resolve(e.results[0][0].transcript);
-    };
-    r.onerror = (e) => reject(e.error);
-    r.onend = () => {
+    r.continuous = true;
+    r.interimResults = true;
+    let final = "",
+      heard = false,
+      settled = false;
+    let silenceTimer = null;
+    const settle = (fn, v) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(silenceTimer);
+      clearTimeout(maxTimer);
+      clearTimeout(noSpeechTimer);
       if (activeRecognition === r) activeRecognition = null;
-      if (!heard) reject("no-speech");
+      try {
+        r.stop();
+      } catch {}
+      fn(v);
+    };
+    const arm = () => {
+      clearTimeout(silenceTimer);
+      silenceTimer = setTimeout(() => settle(resolve, final.trim()), silenceMs);
+    };
+    const maxTimer = setTimeout(() => settle(resolve, final.trim()), maxMs);
+    const noSpeechTimer = setTimeout(() => settle(reject, "no-speech"), 8000);
+    r.onresult = (e) => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) final += e.results[i][0].transcript + " ";
+        else interim += e.results[i][0].transcript;
+      }
+      heard = true;
+      clearTimeout(noSpeechTimer);
+      onInterim?.(final + interim);
+      arm();
+    };
+    r.onerror = (e) => settle(reject, e.error);
+    r.onend = () => {
+      if (!heard) settle(reject, "no-speech");
+      else settle(resolve, final.trim());
     };
     r.start();
   });
