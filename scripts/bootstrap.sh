@@ -4,7 +4,12 @@ set -euo pipefail
 WS="${WORKSPACE_CONFIG:-$(cd "$(dirname "$0")/../.." && pwd)/config}"
 SLUG="session-voice"
 ENV_DIR="$WS/env/projects/$SLUG"
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$ENV_DIR"
 [ -f "$ENV_DIR/.env.local" ] || touch "$ENV_DIR/.env.local"
-ln -sf "$ENV_DIR/.env.local" "$(dirname "$0")/../.env.local"
+ln -sf "$ENV_DIR/.env.local" "$REPO/.env.local"
 echo "linked env -> $ENV_DIR/.env.local"
+
+[ -d "$REPO/.venv" ] || python3 -m venv "$REPO/.venv"
+"$REPO/.venv/bin/pip" install -q -r "$REPO/requirements.txt"
+echo "venv ready -> $REPO/.venv"
