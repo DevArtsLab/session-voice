@@ -30,6 +30,8 @@ lsof -ti:8000 | xargs kill
 
 First line clears a stale listener if the port is busy. Requires a browser that can grant microphone access; open `http://localhost:8000` in Chrome or Safari.
 
+To also reach it from other devices on the same network: `scripts/serve-lan.sh` binds `0.0.0.0` and prints both URLs (local + LAN IP). Mic/voice only works over a secure context, so other devices get typed input unless the app is served over HTTPS.
+
 ## Pages
 
 | Path               | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
