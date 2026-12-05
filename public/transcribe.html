@@ -27,10 +27,21 @@
       </div>
 
       <div class="row">
+        <span class="muted text-sm" style="align-self: center">ElevenLabs Scribe:</span>
         <button id="shareBtn" class="btn btn-outline">Share meeting audio</button>
         <button id="micBtn" class="btn btn-default">Use microphone</button>
+      </div>
+      <div class="row">
+        <span class="muted text-sm" style="align-self: center">Browser:</span>
+        <button id="browserBtn" class="btn btn-outline">Browser STT</button>
         <button id="stopBtn" class="btn btn-secondary" disabled>Stop</button>
         <button id="saveBtn" class="btn btn-outline" disabled>Save transcript</button>
+        <select
+          id="brain"
+          class="input"
+          style="width: auto"
+          title="Model used by Discuss (browser) on the sessions page. STT itself is browser-native."
+        ></select>
       </div>
 
       <input id="title" class="input" placeholder="Transcript title" />
@@ -50,6 +61,11 @@
         RealtimeEvents,
         CommitStrategy,
       } from "https://esm.sh/@elevenlabs/client";
+      import {
+        SpeechRecognition,
+        createRecognizer,
+        initBrainSelect,
+      } from "/browser-voice.js";
 
       const statusEl = document.getElementById("status");
       const partialEl = document.getElementById("partial");
@@ -61,7 +77,8 @@
       let connection = null,
         audioCtx = null,
         mediaStream = null,
-        workletNode = null;
+        workletNode = null,
+        browserRec = null;
 
       function downsample(float32, fromRate, toRate) {
         const ratio = fromRate / toRate;
@@ -168,6 +185,12 @@
       }
 
       function stopAll() {
+        if (browserRec) {
+          try {
+            browserRec.abort();
+          } catch {}
+          browserRec = null;
+        }
         if (workletNode) {
           workletNode.disconnect();
           workletNode = null;
@@ -204,6 +227,38 @@
           }),
         );
 
+      document.getElementById("browserBtn").onclick = () => {
+        stopAll();
+        if (!SpeechRecognition) {
+          statusEl.textContent = "Browser STT needs Chrome or Edge.";
+          return;
+        }
+        const r = createRecognizer({
+          onResult: ({ final, interim }) => {
+            if (final) {
+              transcriptEl.textContent += final;
+              partialEl.textContent = "";
+              saveBtn.disabled = false;
+            } else {
+              partialEl.textContent = interim;
+            }
+          },
+          onError: (err) => {
+            if (err !== "aborted") statusEl.textContent = `Mic error: ${err}`;
+          },
+          onEnd: () => {
+            if (browserRec === r) {
+              statusEl.textContent = "Stopped";
+              stopBtn.disabled = true;
+            }
+          },
+        });
+        browserRec = r;
+        r.start();
+        statusEl.textContent = "Listening (browser STT)";
+        stopBtn.disabled = false;
+      };
+
       stopBtn.onclick = () => {
         stopAll();
         statusEl.textContent = "Stopped";
@@ -222,6 +277,24 @@
         const { path } = await res.json();
         statusEl.textContent = `Saved to ${path}`;
       };
+
+      initBrainSelect(document.getElementById("brain"));
+
+      (async () => {
+        try {
+          const q = await (await fetch("/api/quota")).json();
+          if (q.remaining <= 0) {
+            const when = q.resetsAt
+              ? `Resets ${new Date(q.resetsAt * 1000).toLocaleDateString()}.`
+              : "";
+            for (const id of ["shareBtn", "micBtn"]) {
+              const b = document.getElementById(id);
+              b.disabled = true;
+              b.title = `ElevenLabs quota exhausted (${q.used}/${q.limit} credits). ${when}`;
+            }
+          }
+        } catch {}
+      })();
     </script>
   </body>
 </html>

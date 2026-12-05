@@ -18,7 +18,11 @@
       <details class="card">
         <summary>Add a session</summary>
         <div class="details-body">
-          <input id="title" class="input" placeholder="Session title" />
+          <input
+            id="title"
+            class="input"
+            placeholder="Title (empty = auto-generated)"
+          />
           <textarea
             id="text"
             class="textarea"
@@ -31,6 +35,12 @@
       </details>
 
       <div class="row">
+        <select
+          id="brain"
+          class="input"
+          style="width: auto"
+          title="Brain for Discuss (browser)"
+        ></select>
         <div id="status" class="text-sm grow"></div>
         <button id="end" class="btn btn-outline btn-sm" hidden>End conversation</button>
       </div>
@@ -41,11 +51,23 @@
 
     <script type="module">
       import { Conversation } from "https://esm.sh/@elevenlabs/client";
+      import {
+        SpeechRecognition,
+        speak,
+        listen,
+        stopAll,
+        ask,
+        initBrainSelect,
+        currentBrain,
+      } from "/browser-voice.js";
 
       const statusEl = document.getElementById("status");
       const logEl = document.getElementById("log");
       const endBtn = document.getElementById("end");
+      const brainEl = document.getElementById("brain");
       let conversation = null;
+      let browserRunning = false;
+      let elevenBlocked = null;
 
       const log = (who, msg) => {
         logEl.textContent += `${who}: ${msg}\n`;
@@ -65,6 +87,14 @@
           talk.className = "btn btn-default btn-sm";
           talk.textContent = "Discuss";
           talk.onclick = () => startConversation(s);
+          if (elevenBlocked) {
+            talk.disabled = true;
+            talk.title = `ElevenLabs quota exhausted. ${elevenBlocked}`;
+          }
+          const browserTalk = document.createElement("button");
+          browserTalk.className = "btn btn-outline btn-sm";
+          browserTalk.textContent = "Discuss (browser)";
+          browserTalk.onclick = () => startBrowserConversation(s);
           const del = document.createElement("button");
           del.className = "btn btn-outline btn-sm";
           del.textContent = "Delete";
@@ -72,13 +102,111 @@
             await fetch(`/api/sessions/${s.id}`, { method: "DELETE" });
             loadSessions();
           };
-          div.append(talk, del);
+          div.append(talk, browserTalk, del);
           el.append(div);
         }
       }
 
+      function stopBrowserVoice() {
+        browserRunning = false;
+        stopAll();
+      }
+
+      const brain = () => currentBrain(brainEl);
+
+      const autoTitle = async (text) => {
+        const date = new Date().toISOString().slice(0, 10);
+        try {
+          const t = await ask(
+            "Return only a 3-6 word lowercase title for the text below. No punctuation, no quotes.",
+            [{ role: "user", content: text.slice(0, 4000) }],
+            brain(),
+          );
+          const clean = t
+            .trim()
+            .replace(/[^\w\s-]/g, "")
+            .slice(0, 60);
+          if (clean) return `${date} ${clean}`;
+        } catch {}
+        return `${date} ${text.trim().split(/\s+/).slice(0, 5).join(" ").toLowerCase()}`;
+      };
+
+      const companionSystem = (
+        s,
+      ) => `You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
+
+Tone: conversational, plain English, no jargon. Short turns: 2-3 sentences max unless the user asks for detail. No lists longer than 4 items spoken at once.
+
+Goal: open with ONE sentence on what this session is actually about, then ask what the user wants from it. No topic menus, no offers unless the user asks.
+
+Rules: the session text is a transcript snapshot, chronological top to bottom. Work described as planned or future may already be done; do not present old plans as pending tasks. If asked about current state, say what you know rather than guessing.
+
+Session title: ${s.title}
+
+Session content:
+${s.text}`;
+
+      async function startBrowserConversation(session) {
+        if (conversation) await conversation.endSession();
+        stopBrowserVoice();
+        if (!SpeechRecognition || !window.speechSynthesis) {
+          statusEl.textContent =
+            "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).";
+          return;
+        }
+        browserRunning = true;
+        endBtn.hidden = false;
+        const system = companionSystem(session);
+        const messages = [];
+        statusEl.textContent = `Thinking... (${brainEl.selectedOptions[0]?.textContent || "?"})`;
+        try {
+          let reply = await ask(
+            system,
+            [
+              {
+                role: "user",
+                content:
+                  "In one sentence, what is this session about? Then ask what I want to dig into.",
+              },
+            ],
+            brain(),
+          );
+          while (browserRunning) {
+            messages.push({ role: "assistant", content: reply });
+            log("Agent", reply);
+            statusEl.textContent = "Speaking...";
+            await speak(reply);
+            let heard = null;
+            while (browserRunning && !heard) {
+              statusEl.textContent = "Listening...";
+              try {
+                heard = await listen({
+                  onInterim: (t) => {
+                    statusEl.textContent = `Heard: ${t}`;
+                  },
+                });
+              } catch (e) {
+                if (e !== "no-speech" && e !== "aborted")
+                  statusEl.textContent = `Mic error: ${e}, retrying...`;
+              }
+            }
+            if (!browserRunning) break;
+            log("You", heard);
+            messages.push({ role: "user", content: heard });
+            statusEl.textContent = "Thinking...";
+            reply = await ask(system, messages, brain());
+          }
+          statusEl.textContent = "Ended";
+        } catch (e) {
+          statusEl.textContent = `Error: ${e?.message || e}`;
+        }
+        browserRunning = false;
+        endBtn.hidden = true;
+      }
+
       async function startConversation(session) {
         if (conversation) await conversation.endSession();
+        stopBrowserVoice();
         statusEl.textContent = "Connecting...";
         try {
           await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -146,6 +274,7 @@
       }
 
       endBtn.onclick = async () => {
+        stopBrowserVoice();
         if (conversation) await conversation.endSession();
         conversation = null;
         endBtn.hidden = true;
@@ -153,9 +282,14 @@
       };
 
       document.getElementById("add").onclick = async () => {
-        const title = document.getElementById("title").value.trim();
+        let title = document.getElementById("title").value.trim();
         const text = document.getElementById("text").value.trim();
-        if (!title || !text) return;
+        if (!text) return;
+        if (!title) {
+          statusEl.textContent = "Generating title...";
+          title = await autoTitle(text);
+          statusEl.textContent = "";
+        }
         await fetch("/api/sessions", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -166,7 +300,19 @@
         loadSessions();
       };
 
-      loadSessions();
+      (async () => {
+        try {
+          const q = await (await fetch("/api/quota")).json();
+          if (q.remaining <= 0) {
+            const when = q.resetsAt
+              ? `Resets ${new Date(q.resetsAt * 1000).toLocaleDateString()}.`
+              : "";
+            elevenBlocked = `(${q.used}/${q.limit} credits, ${q.tier} tier). ${when}`;
+          }
+        } catch {}
+        loadSessions();
+      })();
+      initBrainSelect(brainEl);
     </script>
   </body>
 </html>

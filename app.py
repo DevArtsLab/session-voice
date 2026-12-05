@@ -1,7 +1,10 @@
 import json
+import os
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+import httpx
 
 import truststore
 from dotenv import load_dotenv
@@ -198,10 +201,143 @@ class TranscriptIn(BaseModel):
 def save_transcript(body: TranscriptIn):
     transcripts_dir = Path("transcripts")
     transcripts_dir.mkdir(exist_ok=True)
-    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     path = transcripts_dir / f"{ts}-{slugify(body.title)}.md"
     path.write_text(f"# {body.title}\n\n{body.text}\n")
     return {"path": str(path)}
+
+
+class ChatIn(BaseModel):
+    system: str
+    messages: list[dict]
+    provider: str | None = None
+    model: str | None = None
+
+
+def llm_providers_list():
+    """Resolve each provider's base/key."""
+    return {
+        "openrouter": {
+            "base": os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1"),
+            "key": os.getenv("LLM_API_KEY") or os.getenv("OPENROUTER_API_KEY"),
+        },
+        "ollama": {
+            "base": os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
+            "key": "ollama",
+        },
+    }
+
+
+def openrouter_models():
+    env = os.getenv("LLM_MODELS") or os.getenv("LLM_MODEL") or "openai/gpt-4o-mini"
+    return [m.strip() for m in env.split(",") if m.strip()]
+
+
+def ollama_models():
+    host = llm_providers_list()["ollama"]["base"].removesuffix("/v1")
+    try:
+        r = httpx.get(f"{host}/api/tags", timeout=2)
+        return [m["name"] for m in r.json().get("models", [])]
+    except Exception:
+        return []
+
+
+@app.get("/api/llm/providers")
+def llm_providers():
+    cfg = llm_providers_list()
+    out = [
+        {
+            "provider": "openrouter",
+            "model": m,
+            "label": f"OpenRouter: {m}",
+            "available": bool(cfg["openrouter"]["key"]),
+        }
+        for m in openrouter_models()
+    ]
+    running = ollama_models()
+    if running:
+        out += [
+            {"provider": "ollama", "model": m, "label": f"Ollama: {m}", "available": True}
+            for m in running
+        ]
+    else:
+        out.append(
+            {
+                "provider": "ollama",
+                "model": "",
+                "label": "Ollama: not running",
+                "available": False,
+            }
+        )
+    return out
+
+
+@app.post("/api/llm/chat")
+def llm_chat(body: ChatIn):
+    pid = body.provider or "openrouter"
+    cfg = llm_providers_list().get(pid)
+    if not cfg:
+        raise HTTPException(status_code=400, detail=f"unknown provider {pid!r}")
+    if pid == "openrouter":
+        model = body.model or openrouter_models()[0]
+    else:
+        model = (
+            body.model
+            or os.getenv("OLLAMA_MODEL")
+            or (ollama_models() or [None])[0]
+        )
+        if not model:
+            raise HTTPException(
+                status_code=503,
+                detail="ollama not reachable and no OLLAMA_MODEL set",
+            )
+    if not cfg["key"]:
+        raise HTTPException(
+            status_code=503,
+            detail="no LLM key: set LLM_API_KEY or OPENROUTER_API_KEY",
+        )
+    msgs = [{"role": "system", "content": body.system}] + body.messages
+    try:
+        if pid == "ollama":
+            # Native /api/chat + think:false skips chain-of-thought; /v1 keeps it (~25x slower)
+            host = cfg["base"].removesuffix("/v1")
+            r = httpx.post(
+                f"{host}/api/chat",
+                json={
+                    "model": model,
+                    "stream": False,
+                    "think": False,
+                    "messages": msgs,
+                },
+                timeout=120,
+            )
+        else:
+            r = httpx.post(
+                f"{cfg['base']}/chat/completions",
+                headers={"Authorization": f"Bearer {cfg['key']}"},
+                json={
+                    "model": model,
+                    "temperature": 0.4,
+                    "messages": msgs,
+                },
+                timeout=120,
+            )
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"{pid} unreachable: {e}")
+    if r.status_code != 200:
+        raise HTTPException(status_code=502, detail=r.text[:500])
+    try:
+        d = r.json()
+        content = (
+            d["message"]["content"]
+            if pid == "ollama"
+            else d["choices"][0]["message"]["content"]
+        )
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise HTTPException(
+            status_code=502, detail=f"malformed {pid} response: {r.text[:300]}"
+        )
+    return {"reply": content, "model": model}
 
 
 @app.get("/api/quota")
