@@ -257,7 +257,9 @@ def _outbox_target(item: dict) -> str | None:
     matches the item's session, else a sibling directory of the server cwd,
     else OUTBOX_TARGET_CWD, else the server cwd itself."""
     name = item.get("session")
-    if name:
+    # Only simple directory names may target a sibling repo; anything with
+    # a separator or dot-segment could escape the sibling allowlist.
+    if name and Path(name).name == name and name not in (".", ".."):
         with _bridges_lock:
             keys = list(_devin_bridges)
         for key in keys:
@@ -410,7 +412,7 @@ def devin_status():
 def devin_chat(body: DevinChatIn):
     with _bridges_lock:
         bridge = (
-            _devin_bridges.get(body.cwd)
+            _devin_bridges.get(str(Path(body.cwd).expanduser().resolve()))
             if body.cwd
             else next(iter(_devin_bridges.values()), None)
         )

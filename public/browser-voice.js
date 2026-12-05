@@ -131,9 +131,12 @@ export function stopAll() {
 
 // fetch() for /api/* that attaches the bearer token when the server runs
 // with SESSION_VOICE_TOKEN (serve-lan.sh prints it). Token comes from the
-// ?token= URL param, localStorage, or one shared prompt - opening
-// http://<lan-ip>:8000/?token=<token> once stores it on that device.
-const urlToken = new URLSearchParams(location.search).get("token");
+// #token= URL fragment (never sent to the server or its logs), a legacy
+// ?token= param, localStorage, or one shared prompt - opening
+// http://<lan-ip>:8000/#token=<token> once stores it on that device.
+const urlToken =
+  new URLSearchParams(location.hash.slice(1)).get("token") ||
+  new URLSearchParams(location.search).get("token");
 if (urlToken) {
   localStorage.setItem("session-voice:token", urlToken);
   history.replaceState(null, "", location.pathname);
