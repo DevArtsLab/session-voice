@@ -7,12 +7,19 @@
     <link rel="stylesheet" href="/ui.css" />
   </head>
   <body>
-    <div class="container stack">
-      <div>
-        <h1>Live transcript</h1>
-        <p class="muted text-sm"><a href="/">Back to sessions</a></p>
+    <header class="site-header">
+      <div class="container row" style="justify-content: space-between">
+        <div>
+          <h1>Live transcript</h1>
+          <p class="muted text-sm" style="margin: 0.15rem 0 0">
+            Realtime speech-to-text for meetings and calls.
+          </p>
+        </div>
+        <a class="btn btn-outline btn-sm" href="/">Back to sessions</a>
       </div>
+    </header>
 
+    <div class="container stack">
       <div class="card">
         <div class="card-content" style="padding-top: 1.5rem">
           <p class="muted text-sm" style="margin: 0">
@@ -40,7 +47,7 @@
           id="brain"
           class="input"
           style="width: auto"
-          title="Model used by Discuss (browser) on the sessions page. STT itself is browser-native."
+          title="Model used by 'Discuss free' on the sessions page. STT itself is browser-native."
         ></select>
       </div>
 
