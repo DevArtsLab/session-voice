@@ -24,21 +24,24 @@
           <input
             id="devinCwd"
             class="input grow"
-            placeholder="Working dir (empty = server cwd)"
+            list="repoDirs"
+            placeholder="Repo path for Devin (empty = this project)"
           />
-          <button id="devinConnect" class="btn btn-default btn-sm">Connect</button>
+          <datalist id="repoDirs"></datalist>
+          <button id="devinTalk" class="btn btn-default btn-sm">Talk to Devin</button>
         </div>
         <div class="row">
-          <button id="devinTalk" class="btn btn-default btn-sm" disabled>
-            Talk to Devin
-          </button>
           <input
             id="devinText"
             class="input grow"
             placeholder="or type an instruction and press Enter"
-            disabled
           />
         </div>
+      </div>
+
+      <div id="outboxCard" class="card stack" style="padding: 1rem 1.5rem" hidden>
+        <strong class="text-sm">Queued instructions</strong>
+        <div id="outbox" class="stack"></div>
       </div>
 
       <details class="card">
@@ -59,19 +62,6 @@
           </div>
         </div>
       </details>
-
-      <div class="card">
-        <div class="card-content" style="padding-top: 1rem">
-          <div class="row">
-            <input
-              id="devinCwd"
-              class="input grow"
-              placeholder="Repo path for Devin (empty = this project)"
-            />
-            <button id="devinTalk" class="btn btn-default btn-sm">Talk to Devin</button>
-          </div>
-        </div>
-      </div>
 
       <div class="row">
         <select
@@ -111,8 +101,6 @@
       let conversation = null;
       let browserRunning = false;
       let elevenBlocked = null;
-      let devinCwd = null;
-      let devinRunning = false;
       let convTitle = null;
       let convSaved = true;
       let convPath = null;
@@ -180,7 +168,6 @@
 
       function stopBrowserVoice() {
         browserRunning = false;
-        devinRunning = false;
         stopAll();
       }
 
@@ -311,35 +298,27 @@ ${s.text}`;
             "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).";
           return;
         }
-        const cwdInput = document.getElementById("devinCwd").value.trim();
         statusEl.textContent = "Starting Devin session (takes a few seconds)...";
-        let sess;
+        let cwd;
         try {
-          const res = await fetch("/api/devin/session", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ cwd: cwdInput || null }),
-          });
-          const d = await res.json();
-          if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
-          sess = d;
+          cwd = await ensureDevin();
         } catch (e) {
           statusEl.textContent = `Devin session failed: ${e.message}`;
           return;
         }
         browserRunning = true;
         endBtn.hidden = false;
-        convTitle = `devin ${sess.cwd.split("/").filter(Boolean).pop()}`;
+        convTitle = `devin ${cwd.split("/").filter(Boolean).pop()}`;
         convPath = null;
         try {
           statusEl.textContent = "Briefing Devin...";
-          await devinChat(VOICE_PREAMBLE, sess.cwd);
+          await devinChat(VOICE_PREAMBLE, cwd);
           const kickoff = await devinChat(
             "Say hi and ask what I want to work on. Keep it to one or two spoken sentences.",
-            sess.cwd,
+            cwd,
           );
           await voiceLoop(kickoff.reply, async (heard) => {
-            const out = await devinChat(heard, sess.cwd);
+            const out = await devinChat(heard, cwd);
             if (out.activity?.length) log("Tools", out.activity.join(" | "));
             return out;
           });
@@ -350,7 +329,117 @@ ${s.text}`;
         endBtn.hidden = true;
       }
 
+      const devinStatusEl = document.getElementById("devinStatus");
+      const devinTextInput = document.getElementById("devinText");
+      const devinCwdInput = document.getElementById("devinCwd");
+      const DEVIN_CWD_KEY = "session-voice:devin-cwd";
+
+      (async () => {
+        const dirs = await (await fetch("/api/devin/workdirs")).json();
+        const dl = document.getElementById("repoDirs");
+        for (const d of dirs) {
+          const o = document.createElement("option");
+          o.value = d;
+          dl.append(o);
+        }
+        const saved = localStorage.getItem(DEVIN_CWD_KEY);
+        devinCwdInput.value = saved || "";
+        devinCwdInput.placeholder = dirs[0] || "Repo path for Devin";
+      })();
+      devinCwdInput.onchange = () =>
+        localStorage.setItem(DEVIN_CWD_KEY, devinCwdInput.value.trim());
+
+      const ensureDevin = async () => {
+        const cwd = document.getElementById("devinCwd").value.trim();
+        const res = await fetch("/api/devin/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cwd: cwd || null }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+        showDevinStatus(d);
+        return d.cwd;
+      };
+
+      const showDevinStatus = (d) => {
+        devinStatusEl.textContent = d.model
+          ? `${d.sessionId} - ${d.model} - ${d.cwd}`
+          : `${d.sessionId} @ ${d.cwd}`;
+      };
+
+      async function loadDevinStatus() {
+        try {
+          const list = await (await fetch("/api/devin/status")).json();
+          const live = list.find((b) => b.alive);
+          if (live) showDevinStatus(live);
+        } catch {}
+      }
+
       document.getElementById("devinTalk").onclick = startDevinConversation;
+
+      devinTextInput.onkeydown = async (e) => {
+        if (e.key !== "Enter") return;
+        const text = devinTextInput.value.trim();
+        if (!text) return;
+        devinTextInput.value = "";
+        log("You", text);
+        try {
+          statusEl.textContent = "Devin is working...";
+          const out = await devinChat(text, await ensureDevin());
+          log("Devin", out.reply || "(done, no reply text)");
+          if (out.activity?.length) log("Tools", out.activity.join(" | "));
+        } catch (err) {
+          statusEl.textContent = `Error: ${err.message}`;
+          return;
+        }
+        statusEl.textContent = "";
+      };
+
+      async function loadOutbox() {
+        const items = await (await fetch("/api/outbox")).json();
+        document.getElementById("outboxCard").hidden = !items.length;
+        const el = document.getElementById("outbox");
+        el.innerHTML = "";
+        for (const i of items) {
+          const row = document.createElement("div");
+          row.className = "row";
+          const label = document.createElement("span");
+          label.className = "grow text-sm";
+          label.textContent =
+            i.status === "sent"
+              ? `${i.session}: ${i.instruction}  (sent -> ${i.sentTo})`
+              : i.status === "failed"
+                ? `${i.session}: ${i.instruction}  (failed: ${i.error || "?"})`
+                : i.status === "processing"
+                  ? `${i.session}: ${i.instruction}  (processing...)`
+                  : `${i.session}: ${i.instruction}`;
+          row.append(label);
+          if (i.status !== "sent" && i.status !== "processing") {
+            const btn = document.createElement("button");
+            btn.className = "btn btn-outline btn-sm";
+            btn.textContent = "Send to Devin";
+            btn.onclick = async () => {
+              btn.disabled = true;
+              btn.textContent = "Sending...";
+              const res = await fetch(`/api/outbox/${i.id}/send`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  cwd: document.getElementById("devinCwd").value.trim() || null,
+                }),
+              });
+              const d = await res.json();
+              statusEl.textContent = res.ok
+                ? `Dispatched -> ${d.sentTo}`
+                : `Dispatch failed: ${d.detail}`;
+              loadOutbox();
+            };
+            row.append(btn);
+          }
+          el.append(row);
+        }
+      }
 
       async function startConversation(session) {
         if (conversation) await conversation.endSession();
@@ -424,100 +513,6 @@ ${s.text}`;
         }
       }
 
-      const devinStatusEl = document.getElementById("devinStatus");
-      const devinTalkBtn = document.getElementById("devinTalk");
-      const devinTextInput = document.getElementById("devinText");
-
-      document.getElementById("devinConnect").onclick = async () => {
-        const cwd = document.getElementById("devinCwd").value.trim();
-        devinStatusEl.textContent = "connecting...";
-        const res = await fetch("/api/devin/session", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ cwd: cwd || null }),
-        });
-        const d = await res.json();
-        if (!res.ok) {
-          devinStatusEl.textContent = `Error: ${d.detail}`;
-          return;
-        }
-        devinCwd = d.cwd;
-        devinStatusEl.textContent = `${d.sessionId} @ ${d.cwd}`;
-        devinTalkBtn.disabled = false;
-        devinTextInput.disabled = false;
-      };
-
-      const sendDevin = async (text) => {
-        statusEl.textContent = "Devin is working...";
-        const res = await fetch("/api/devin/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, cwd: devinCwd }),
-        });
-        const d = await res.json();
-        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
-        const reply = d.reply || "(done, no reply text)";
-        log("Devin", reply);
-        for (const a of (d.activity || []).slice(0, 5)) log(" ·", a);
-        return reply;
-      };
-
-      devinTextInput.onkeydown = async (e) => {
-        if (e.key !== "Enter") return;
-        const text = devinTextInput.value.trim();
-        if (!text) return;
-        devinTextInput.value = "";
-        log("You", text);
-        try {
-          await sendDevin(text);
-        } catch (err) {
-          statusEl.textContent = `Error: ${err.message}`;
-        }
-        statusEl.textContent = "";
-      };
-
-      async function talkToDevin() {
-        if (conversation) await conversation.endSession();
-        stopBrowserVoice();
-        if (!SpeechRecognition || !window.speechSynthesis) {
-          statusEl.textContent =
-            "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).";
-          return;
-        }
-        devinRunning = true;
-        endBtn.hidden = false;
-        try {
-          while (devinRunning) {
-            let heard = null;
-            while (devinRunning && !heard) {
-              statusEl.textContent = "Listening...";
-              try {
-                heard = await listen({
-                  onInterim: (t) => {
-                    statusEl.textContent = `Heard: ${t}`;
-                  },
-                });
-              } catch (e) {
-                if (e !== "no-speech" && e !== "aborted")
-                  statusEl.textContent = `Mic error: ${e}, retrying...`;
-              }
-            }
-            if (!devinRunning) break;
-            log("You", heard);
-            const reply = await sendDevin(heard);
-            statusEl.textContent = "Speaking...";
-            await speak(reply);
-          }
-          statusEl.textContent = "Ended";
-        } catch (e) {
-          statusEl.textContent = `Error: ${e?.message || e}`;
-        }
-        devinRunning = false;
-        endBtn.hidden = true;
-      }
-
-      devinTalkBtn.onclick = talkToDevin;
-
       endBtn.onclick = async () => {
         stopBrowserVoice();
         if (conversation) await conversation.endSession();
@@ -557,6 +552,9 @@ ${s.text}`;
           }
         } catch {}
         loadSessions();
+        loadOutbox();
+        loadDevinStatus();
+        setInterval(loadOutbox, 5000);
       })();
       initBrainSelect(brainEl);
     </script>

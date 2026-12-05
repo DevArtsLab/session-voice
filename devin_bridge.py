@@ -40,9 +40,11 @@ class AcpBridge:
             cwd=cwd,
         )
         self.session_id: str | None = None
+        self.model: str | None = None
         self.alive = True
         self._ids = itertools.count(1)
         self._write_lock = threading.Lock()
+        self._prompt_lock = threading.Lock()
         self._pending: dict[int, queue.Queue] = {}
         self._events: queue.Queue = queue.Queue()
         threading.Thread(target=self._read_loop, daemon=True).start()
@@ -123,17 +125,28 @@ class AcpBridge:
             "session/new", {"cwd": self.cwd, "mcpServers": []}, timeout=60
         )
         self.session_id = result["sessionId"]
+        self._apply_config_options(result.get("configOptions", []))
         return result
+
+    def _apply_config_options(self, options: list) -> None:
+        for opt in options:
+            if opt.get("category") == "model":
+                cur = opt.get("currentValue")
+                self.model = next(
+                    (o.get("name") for o in opt.get("options", [])
+                     if o.get("value") == cur),
+                    cur,
+                )
 
     def prompt(self, text: str, timeout: float = 600) -> dict:
         """Send one user turn; return {reply, activity} when the turn ends."""
         if not self.session_id:
             raise AcpError("no session; call new_session() first")
-        while not self._events.empty():
-            try:
-                self._events.get_nowait()
-            except queue.Empty:
-                break
+        with self._prompt_lock:
+            return self._prompt_turn(text, timeout)
+
+    def _prompt_turn(self, text: str, timeout: float) -> dict:
+        self._drain_events([], [])
 
         rid = next(self._ids)
         q: queue.Queue = queue.Queue()
@@ -183,6 +196,8 @@ class AcpBridge:
                 text = update.get("content", {}).get("text", "")
                 if text:
                     chunks.append(text)
+            elif kind == "config_option_update":
+                self._apply_config_options(update.get("configOptions", []))
             elif kind in ("tool_call", "tool_call_update"):
                 title = update.get("title")
                 if title and title not in activity:

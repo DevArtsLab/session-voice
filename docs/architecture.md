@@ -8,7 +8,8 @@ live in `.agents/AGENTS.md`. This file does not repeat them.
 ## Topology
 
 One uvicorn process (`app.py`) is the whole backend. It has exactly one
-kind of child (`devin acp` subprocesses) and three kinds of upstream peers.
+kind of child (`devin acp` subprocesses), one daemon thread (the outbox
+worker), and three kinds of upstream peers.
 
 ```
                       +--------------------------------------------+
@@ -64,6 +65,7 @@ pasted text -> Conversation.startSession(dynamicVariables:
 mic <-> ElevenLabs convai websocket (agent prompt = AGENT_PROMPT in app.py)
 agent tool call -> clientTools.save_note        -> POST /api/notes
                 -> clientTools.send_instruction -> POST /api/instructions
+                                               -> outbox worker -> AcpBridge.prompt
 ```
 
 The session text is injected as dynamic variables into the prompt template,
@@ -103,7 +105,7 @@ own turns over the websocket.
 | ---------------------- | ------------------------ | ----------------------------------- |
 | Session library        | `data/sessions.json`     | `/api/sessions` POST/DELETE         |
 | Provisioned agent id   | `data/agent.json`        | `ensure_agent()` (versioned config) |
-| Instruction queue      | `data/outbox.json`       | `/api/instructions`                 |
+| Instruction queue      | `data/outbox.json`       | `/api/instructions`, outbox worker, `/api/outbox/{id}/send` |
 | Spoken artifacts       | `transcripts/`, `notes/` | `/api/transcripts`, `/api/notes`    |
 | Devin conversation     | Devin's own store        | `devin acp` (outside this repo)     |
 | Brain/provider choice  | browser localStorage     | UI select                           |

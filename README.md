@@ -10,6 +10,7 @@ Voice front-end for Devin plus an ElevenLabs session reader: talk to a real Devi
 - SDK key: `ELEVENLABS_API_KEY` in `.env.local` (symlink to `config/env/projects/session-voice/.env.local`)
 - Browser-mode brain: pick once in the UI select (persisted in localStorage, shared by both pages). Providers: OpenRouter (`LLM_API_KEY`/`LLM_BASE_URL`, or shell `OPENROUTER_API_KEY`; models from comma-separated `LLM_MODELS`) and Ollama (installed models auto-detected; `OLLAMA_BASE_URL`/`OLLAMA_MODEL` overrides). "Discuss" (ElevenLabs) buttons disable when quota is exhausted
 - State: `data/*.json` (sessions, cached agent id, instruction outbox), gitignored
+- Outbox worker: a daemon thread drains `queued` outbox items into a Devin session (`queued -> processing -> sent | failed`); target repo = live bridge named like the item's `session`, else sibling dir, else `OUTBOX_TARGET_CWD`, else server cwd. Poll: `OUTBOX_POLL_SECONDS` (3s default)
 - Runtime files (`notes/`, `transcripts/`) are named `YYYY-MM-DD_HH-MM-SS-<slug>.md` so they sort chronologically
 
 ## Setup
@@ -48,6 +49,7 @@ First line clears a stale listener if the port is busy. Requires a browser that 
 | `GET /api/quota`                            | ElevenLabs credit usage, remaining, reset time                                                |
 | `POST /api/notes`                           | Write markdown to `notes/`                                                                    |
 | `POST /api/instructions`, `GET /api/outbox` | Queue instructions for another agent session                                                  |
+| `POST /api/outbox/{id}/send`                | Manually dispatch (or retry) one queued/failed instruction to a Devin session                 |
 | `POST /api/transcripts`                     | Save transcript markdown to `transcripts/`                                                    |
 | `POST /api/devin/session`                   | Spawn `devin acp` + `session/new` for a repo path (empty = server cwd); returns `sessionId`   |
 | `POST /api/devin/chat`                      | One voice turn: sends user text to the Devin session, returns `{reply, activity, stopReason}` |

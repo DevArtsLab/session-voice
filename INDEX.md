@@ -19,7 +19,7 @@
 | `project.json`        | Lab project manifest: slug, declared secret ids                                                                                            |
 | `.copier-answers.yml` | project-blueprint render record; enables `copier update`                                                                                   |
 | `.env.local`          | Symlink to workspace config store env; never a real file                                                                                   |
-| `app.py`              | FastAPI app: sessions API, agent ensure, scribe tokens, quota, outbox                                                                      |
+| `app.py`              | FastAPI app: sessions API, agent ensure, scribe tokens, quota, outbox + queue worker                                                       |
 | `public/`             | Static UI: `index.html` (voice sessions), `transcribe.html` (live STT), `browser-voice.js` (shared voice engine), `ui.css` (shadcn tokens) |
 | `requirements.txt`    | Python deps: fastapi, uvicorn, elevenlabs, python-dotenv, truststore                                                                       |
 | `scripts/`            | `bootstrap.sh` env-store link                                                                                                              |
