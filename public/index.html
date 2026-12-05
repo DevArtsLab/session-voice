@@ -34,6 +34,19 @@
         </div>
       </details>
 
+      <div class="card">
+        <div class="card-content" style="padding-top: 1rem">
+          <div class="row">
+            <input
+              id="devinCwd"
+              class="input grow"
+              placeholder="Repo path for Devin (empty = this project)"
+            />
+            <button id="devinTalk" class="btn btn-default btn-sm">Talk to Devin</button>
+          </div>
+        </div>
+      </div>
+
       <div class="row">
         <select
           id="brain"
@@ -42,6 +55,9 @@
           title="Brain for Discuss (browser)"
         ></select>
         <div id="status" class="text-sm grow"></div>
+        <button id="saveConv" class="btn btn-outline btn-sm" disabled>
+          Save transcript
+        </button>
         <button id="end" class="btn btn-outline btn-sm" hidden>End conversation</button>
       </div>
 
@@ -64,14 +80,39 @@
       const statusEl = document.getElementById("status");
       const logEl = document.getElementById("log");
       const endBtn = document.getElementById("end");
+      const saveConvBtn = document.getElementById("saveConv");
       const brainEl = document.getElementById("brain");
       let conversation = null;
       let browserRunning = false;
       let elevenBlocked = null;
+      let convTitle = null;
+      let convSaved = true;
 
       const log = (who, msg) => {
         logEl.textContent += `${who}: ${msg}\n`;
+        convSaved = false;
+        saveConvBtn.disabled = false;
       };
+
+      async function saveConversation() {
+        const text = logEl.textContent.trim();
+        if (!text) return;
+        const title = convTitle ? `conversation ${convTitle}` : "conversation untitled";
+        const res = await fetch("/api/transcripts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, text }),
+        });
+        if (!res.ok) {
+          statusEl.textContent = `Transcript save failed: HTTP ${res.status}`;
+          return;
+        }
+        const { path } = await res.json();
+        convSaved = true;
+        statusEl.textContent = `Saved transcript to ${path}`;
+      }
+
+      saveConvBtn.onclick = saveConversation;
 
       async function loadSessions() {
         const sessions = await (await fetch("/api/sessions")).json();
@@ -146,6 +187,37 @@ Session title: ${s.title}
 Session content:
 ${s.text}`;
 
+      // Shared listen -> reply -> speak loop. `send(heard)` returns the agent's
+      // reply (string or {reply, activity}); runs until browserRunning flips.
+      async function voiceLoop(opening, send) {
+        let reply = opening;
+        while (browserRunning) {
+          log("Agent", reply);
+          statusEl.textContent = "Speaking...";
+          await speak(reply);
+          let heard = null;
+          while (browserRunning && !heard) {
+            statusEl.textContent = "Listening...";
+            try {
+              heard = await listen({
+                onInterim: (t) => {
+                  statusEl.textContent = `Heard: ${t}`;
+                },
+              });
+            } catch (e) {
+              if (e !== "no-speech" && e !== "aborted")
+                statusEl.textContent = `Mic error: ${e}, retrying...`;
+            }
+          }
+          if (!browserRunning) break;
+          log("You", heard);
+          statusEl.textContent = "Thinking...";
+          const out = await send(heard);
+          reply = typeof out === "string" ? out : out.reply;
+        }
+        statusEl.textContent = "Ended";
+      }
+
       async function startBrowserConversation(session) {
         if (conversation) await conversation.endSession();
         stopBrowserVoice();
@@ -156,11 +228,12 @@ ${s.text}`;
         }
         browserRunning = true;
         endBtn.hidden = false;
+        convTitle = session.title;
         const system = companionSystem(session);
         const messages = [];
         statusEl.textContent = `Thinking... (${brainEl.selectedOptions[0]?.textContent || "?"})`;
         try {
-          let reply = await ask(
+          const opening = await ask(
             system,
             [
               {
@@ -171,38 +244,80 @@ ${s.text}`;
             ],
             brain(),
           );
-          while (browserRunning) {
-            messages.push({ role: "assistant", content: reply });
-            log("Agent", reply);
-            statusEl.textContent = "Speaking...";
-            await speak(reply);
-            let heard = null;
-            while (browserRunning && !heard) {
-              statusEl.textContent = "Listening...";
-              try {
-                heard = await listen({
-                  onInterim: (t) => {
-                    statusEl.textContent = `Heard: ${t}`;
-                  },
-                });
-              } catch (e) {
-                if (e !== "no-speech" && e !== "aborted")
-                  statusEl.textContent = `Mic error: ${e}, retrying...`;
-              }
-            }
-            if (!browserRunning) break;
-            log("You", heard);
+          messages.push({ role: "assistant", content: opening });
+          await voiceLoop(opening, async (heard) => {
             messages.push({ role: "user", content: heard });
-            statusEl.textContent = "Thinking...";
-            reply = await ask(system, messages, brain());
-          }
-          statusEl.textContent = "Ended";
+            const r = await ask(system, messages, brain());
+            messages.push({ role: "assistant", content: r });
+            return r;
+          });
         } catch (e) {
           statusEl.textContent = `Error: ${e?.message || e}`;
         }
         browserRunning = false;
         endBtn.hidden = true;
       }
+
+      const VOICE_PREAMBLE = `This is a live voice conversation. Rules for every reply you give: plain spoken English, at most 3 sentences unless I ask for detail, no markdown or code blocks (describe code in words), one short line about what you are doing before starting long work, and if I ask you to change code actually do it with your tools. Reply "ready" to confirm.`;
+
+      async function devinChat(text, cwd) {
+        const res = await fetch("/api/devin/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, cwd }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+        return d;
+      }
+
+      async function startDevinConversation() {
+        if (conversation) await conversation.endSession();
+        stopBrowserVoice();
+        if (!SpeechRecognition || !window.speechSynthesis) {
+          statusEl.textContent =
+            "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).";
+          return;
+        }
+        const cwdInput = document.getElementById("devinCwd").value.trim();
+        statusEl.textContent = "Starting Devin session (takes a few seconds)...";
+        let sess;
+        try {
+          const res = await fetch("/api/devin/session", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ cwd: cwdInput || null }),
+          });
+          const d = await res.json();
+          if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+          sess = d;
+        } catch (e) {
+          statusEl.textContent = `Devin session failed: ${e.message}`;
+          return;
+        }
+        browserRunning = true;
+        endBtn.hidden = false;
+        convTitle = `devin ${sess.cwd.split("/").filter(Boolean).pop()}`;
+        try {
+          statusEl.textContent = "Briefing Devin...";
+          await devinChat(VOICE_PREAMBLE, sess.cwd);
+          const kickoff = await devinChat(
+            "Say hi and ask what I want to work on. Keep it to one or two spoken sentences.",
+            sess.cwd,
+          );
+          await voiceLoop(kickoff.reply, async (heard) => {
+            const out = await devinChat(heard, sess.cwd);
+            if (out.activity?.length) log("Tools", out.activity.join(" | "));
+            return out;
+          });
+        } catch (e) {
+          statusEl.textContent = `Error: ${e?.message || e}`;
+        }
+        browserRunning = false;
+        endBtn.hidden = true;
+      }
+
+      document.getElementById("devinTalk").onclick = startDevinConversation;
 
       async function startConversation(session) {
         if (conversation) await conversation.endSession();
@@ -224,6 +339,7 @@ ${s.text}`;
           return;
         }
         const { agentId } = await (await fetch("/api/agent")).json();
+        convTitle = session.title;
         try {
           conversation = await Conversation.startSession({
             agentId,
@@ -259,6 +375,7 @@ ${s.text}`;
               statusEl.textContent = `Status: ${s.status}`;
             },
             onDisconnect: (d) => {
+              if (!convSaved) saveConversation();
               if (d.reason === "error") {
                 statusEl.textContent = `Disconnected: ${d.closeReason || d.message || "server closed the connection"}`;
               }
@@ -278,7 +395,8 @@ ${s.text}`;
         if (conversation) await conversation.endSession();
         conversation = null;
         endBtn.hidden = true;
-        statusEl.textContent = "Ended";
+        if (!convSaved) await saveConversation();
+        else statusEl.textContent = "Ended";
       };
 
       document.getElementById("add").onclick = async () => {

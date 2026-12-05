@@ -18,6 +18,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from devin_bridge import AcpBridge, AcpError
+
 DATA_DIR = Path("data")
 SESSIONS_FILE = DATA_DIR / "sessions.json"
 AGENT_FILE = DATA_DIR / "agent.json"
@@ -157,7 +159,8 @@ app = FastAPI()
 def save_note(body: NoteIn):
     notes_dir = Path("notes")
     notes_dir.mkdir(exist_ok=True)
-    path = notes_dir / f"{slugify(body.title)}.md"
+    ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    path = notes_dir / f"{ts}-{slugify(body.title)}.md"
     path.write_text(f"# {body.title}\n\n{body.text}\n")
     return {"path": str(path)}
 
@@ -189,6 +192,60 @@ def scribe_token():
         token = client.tokens.single_use.create("realtime_scribe")
         return {"token": token.token}
     except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+class DevinStartIn(BaseModel):
+    cwd: str | None = None
+
+
+class DevinChatIn(BaseModel):
+    text: str
+    cwd: str | None = None
+
+
+_devin_bridges: dict[str, AcpBridge] = {}
+
+
+@app.post("/api/devin/session", status_code=201)
+def devin_session(body: DevinStartIn):
+    cwd = Path(body.cwd).expanduser().resolve() if body.cwd else Path.cwd()
+    if not cwd.is_dir():
+        raise HTTPException(status_code=400, detail=f"not a directory: {cwd}")
+    key = str(cwd)
+    bridge = _devin_bridges.get(key)
+    if not bridge or not bridge.alive:
+        try:
+            bridge = AcpBridge(key)
+            bridge.new_session()
+        except (AcpError, OSError) as e:
+            raise HTTPException(status_code=502, detail=f"devin acp failed: {e}")
+        _devin_bridges[key] = bridge
+    return {"sessionId": bridge.session_id, "cwd": key}
+
+
+@app.get("/api/devin/status")
+def devin_status():
+    return [
+        {"cwd": k, "sessionId": b.session_id, "alive": b.alive}
+        for k, b in _devin_bridges.items()
+    ]
+
+
+@app.post("/api/devin/chat")
+def devin_chat(body: DevinChatIn):
+    bridge = (
+        _devin_bridges.get(body.cwd)
+        if body.cwd
+        else next(iter(_devin_bridges.values()), None)
+    )
+    if not bridge or not bridge.alive:
+        raise HTTPException(
+            status_code=400, detail="no live devin session; POST /api/devin/session first"
+        )
+    try:
+        return bridge.prompt(body.text)
+    except AcpError as e:
         raise HTTPException(status_code=502, detail=str(e))
 
 

@@ -1,0 +1,195 @@
+"""Drive a persistent Devin session over ACP (Agent Client Protocol).
+
+Spawns `devin acp` as a subprocess and speaks newline-delimited JSON-RPC
+over stdio: initialize -> session/new -> session/prompt. Replies are
+reassembled from `agent_message_chunk` session/update notifications.
+
+Non-JSON log lines on stdout are ignored. Server->client requests
+(permission prompts, fs access) are answered automatically: permissions
+get the first allow option, everything else gets a JSON-RPC error.
+"""
+
+import itertools
+import json
+import queue
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+
+class AcpError(Exception):
+    pass
+
+
+def _devin_bin() -> str:
+    return shutil.which("devin") or str(Path.home() / ".local/bin/devin")
+
+
+class AcpBridge:
+    def __init__(self, cwd: str):
+        self.cwd = cwd
+        self.proc = subprocess.Popen(
+            [_devin_bin(), "acp"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            bufsize=1,
+            cwd=cwd,
+        )
+        self.session_id: str | None = None
+        self.alive = True
+        self._ids = itertools.count(1)
+        self._write_lock = threading.Lock()
+        self._pending: dict[int, queue.Queue] = {}
+        self._events: queue.Queue = queue.Queue()
+        threading.Thread(target=self._read_loop, daemon=True).start()
+        self._rpc("initialize", {
+            "protocolVersion": 1,
+            "clientCapabilities": {
+                "fs": {"readTextFile": False, "writeTextFile": False},
+                "terminal": False,
+            },
+            "clientInfo": {"name": "session-voice", "version": "1.0"},
+        }, timeout=30)
+
+    # --- plumbing -----------------------------------------------------
+
+    def _send(self, obj: dict) -> None:
+        with self._write_lock:
+            self.proc.stdin.write(json.dumps(obj) + "\n")
+            self.proc.stdin.flush()
+
+    def _rpc(self, method: str, params: dict, timeout: float = 120) -> dict:
+        rid = next(self._ids)
+        q: queue.Queue = queue.Queue()
+        self._pending[rid] = q
+        self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+        try:
+            msg = q.get(timeout=timeout)
+        except queue.Empty:
+            self._pending.pop(rid, None)
+            raise AcpError(f"{method}: no response in {timeout:.0f}s")
+        if "error" in msg:
+            raise AcpError(f"{method}: {msg['error'].get('message', msg['error'])}")
+        return msg.get("result", {})
+
+    def _read_loop(self) -> None:
+        for line in self.proc.stdout:
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if "method" in msg and "id" in msg:
+                self._handle_request(msg)
+            elif "id" in msg:
+                q = self._pending.pop(msg["id"], None)
+                if q:
+                    q.put(msg)
+            else:
+                self._events.put(msg)
+        self.alive = False
+
+    def _handle_request(self, msg: dict) -> None:
+        rid, method, params = msg["id"], msg["method"], msg.get("params", {})
+        if method == "session/request_permission":
+            options = params.get("options", [])
+            chosen = next(
+                (o for o in options if str(o.get("kind", "")).startswith("allow")),
+                options[0] if options else None,
+            )
+            result = (
+                {"outcome": {"outcome": "selected", "optionId": chosen["optionId"]}}
+                if chosen
+                else {"outcome": {"outcome": "cancelled"}}
+            )
+            self._send({"jsonrpc": "2.0", "id": rid, "result": result})
+        else:
+            self._send({
+                "jsonrpc": "2.0",
+                "id": rid,
+                "error": {"code": -32601, "message": f"{method} not supported"},
+            })
+
+    # --- API -----------------------------------------------------------
+
+    def new_session(self) -> dict:
+        result = self._rpc(
+            "session/new", {"cwd": self.cwd, "mcpServers": []}, timeout=60
+        )
+        self.session_id = result["sessionId"]
+        return result
+
+    def prompt(self, text: str, timeout: float = 600) -> dict:
+        """Send one user turn; return {reply, activity} when the turn ends."""
+        if not self.session_id:
+            raise AcpError("no session; call new_session() first")
+        while not self._events.empty():
+            try:
+                self._events.get_nowait()
+            except queue.Empty:
+                break
+
+        rid = next(self._ids)
+        q: queue.Queue = queue.Queue()
+        self._pending[rid] = q
+        self._send({
+            "jsonrpc": "2.0",
+            "id": rid,
+            "method": "session/prompt",
+            "params": {
+                "sessionId": self.session_id,
+                "prompt": [{"type": "text", "text": text}],
+            },
+        })
+
+        chunks: list[str] = []
+        activity: list[str] = []
+        deadline = time.time() + timeout
+        while True:
+            if time.time() > deadline:
+                raise AcpError(f"prompt: no response in {timeout:.0f}s")
+            self._drain_events(chunks, activity)
+            try:
+                msg = q.get(timeout=0.25)
+                self._drain_events(chunks, activity)
+                if "error" in msg:
+                    raise AcpError(f"prompt: {msg['error'].get('message', msg['error'])}")
+                return {
+                    "reply": "".join(chunks).strip(),
+                    "activity": activity[-8:],
+                    "stopReason": msg.get("result", {}).get("stopReason"),
+                }
+            except queue.Empty:
+                if not self.alive:
+                    raise AcpError("devin acp process exited")
+
+    def _drain_events(self, chunks: list, activity: list) -> None:
+        while True:
+            try:
+                msg = self._events.get_nowait()
+            except queue.Empty:
+                return
+            if msg.get("method") != "session/update":
+                continue
+            update = msg.get("params", {}).get("update", {})
+            kind = update.get("sessionUpdate")
+            if kind == "agent_message_chunk":
+                text = update.get("content", {}).get("text", "")
+                if text:
+                    chunks.append(text)
+            elif kind in ("tool_call", "tool_call_update"):
+                title = update.get("title")
+                if title and title not in activity:
+                    activity.append(title)
+
+    def close(self) -> None:
+        try:
+            self.proc.kill()
+        except Exception:
+            pass
