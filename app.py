@@ -410,16 +410,16 @@ def devin_status():
 
 @app.post("/api/devin/chat")
 def devin_chat(body: DevinChatIn):
-    with _bridges_lock:
-        bridge = (
-            _devin_bridges.get(str(Path(body.cwd).expanduser().resolve()))
-            if body.cwd
-            else next(iter(_devin_bridges.values()), None)
-        )
-    if not bridge or not bridge.alive:
-        raise HTTPException(
-            status_code=400, detail="no live devin session; POST /api/devin/session first"
-        )
+    if body.cwd:
+        bridge = _devin_bridge_for(body.cwd)
+    else:
+        with _bridges_lock:
+            bridge = next(iter(_devin_bridges.values()), None)
+        if not bridge or not bridge.alive:
+            raise HTTPException(
+                status_code=400,
+                detail="no live devin session; POST /api/devin/session first or pass cwd",
+            )
     try:
         r = bridge.prompt(body.text)
         r["model"] = bridge.model
