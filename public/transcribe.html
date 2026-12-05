@@ -20,46 +20,65 @@
     </header>
 
     <div class="container stack">
-      <div class="card">
-        <div class="card-content" style="padding-top: 1.5rem">
-          <p class="muted text-sm" style="margin: 0">
-            <strong>Online meeting in a browser tab:</strong> use "Share meeting audio"
-            and pick the tab with "Also share tab audio" checked.<br />
-            <strong>Meeting app (Zoom/Teams) or in-person:</strong> use "Use
-            microphone", or share system audio if your browser offers it.<br />
+      <!-- Start transcribing -->
+      <section class="card stack" style="padding: 1.25rem 1.5rem">
+        <div>
+          <h2>Start transcribing</h2>
+          <p class="muted text-sm" style="margin: 0.25rem 0 0">
+            Pick an audio source. Scribe is the most accurate and uses voice credits;
+            browser speech needs Chrome or Edge.
+          </p>
+        </div>
+        <div class="row">
+          <button id="micBtn" class="btn btn-default">Use microphone</button>
+          <button id="shareBtn" class="btn btn-outline">Share meeting audio</button>
+          <span class="muted text-xs">ElevenLabs Scribe</span>
+        </div>
+        <div class="row">
+          <button id="browserBtn" class="btn btn-outline">Browser speech</button>
+          <button id="stopBtn" class="btn btn-secondary" disabled>Stop</button>
+          <button id="saveBtn" class="btn btn-outline" disabled>Save transcript</button>
+        </div>
+        <input id="title" class="input" placeholder="Transcript title (optional)" />
+        <div id="status" class="text-sm"></div>
+      </section>
+
+      <details class="card">
+        <summary>Which source should I pick?</summary>
+        <div class="details-body muted text-sm">
+          <p style="margin: 0">
+            <strong>Online meeting in a browser tab:</strong> choose "Share meeting
+            audio" and pick the tab with "Also share tab audio" checked.
+          </p>
+          <p style="margin: 0">
+            <strong>Meeting app (Zoom/Teams) or in person:</strong> choose "Use
+            microphone", or share system audio if your browser offers it.
+          </p>
+          <p style="margin: 0">
             <strong>Phone call:</strong> route the call through this device first, then
             use either option.
           </p>
         </div>
-      </div>
+      </details>
 
-      <div class="row">
-        <span class="muted text-sm" style="align-self: center">ElevenLabs Scribe:</span>
-        <button id="shareBtn" class="btn btn-outline">Share meeting audio</button>
-        <button id="micBtn" class="btn btn-default">Use microphone</button>
-      </div>
-      <div class="row">
-        <span class="muted text-sm" style="align-self: center">Browser:</span>
-        <button id="browserBtn" class="btn btn-outline">Browser STT</button>
-        <button id="stopBtn" class="btn btn-secondary" disabled>Stop</button>
-        <button id="saveBtn" class="btn btn-outline" disabled>Save transcript</button>
+      <!-- Transcript output -->
+      <section class="card">
+        <div class="row" style="padding: 1rem 1.5rem 0">
+          <strong>Transcript</strong>
+          <span id="partial" class="text-sm grow"></span>
+        </div>
+        <div id="transcript" class="transcript-area"></div>
+      </section>
+
+      <div class="row muted text-xs">
+        <span>Shared voice model (also used by "Discuss (browser)"):</span>
         <select
           id="brain"
           class="input"
           style="width: auto"
-          title="Model used by 'Discuss free' on the sessions page. STT itself is browser-native."
+          title="Model used by 'Discuss (browser)' on the sessions page. STT itself is browser-native."
         ></select>
       </div>
-
-      <input id="title" class="input" placeholder="Transcript title" />
-
-      <div>
-        <div id="status" class="text-sm"></div>
-        <div id="partial" class="text-sm"></div>
-      </div>
-
-      <hr class="separator" />
-      <div id="transcript"></div>
     </div>
 
     <script type="module">
@@ -79,6 +98,15 @@
       const transcriptEl = document.getElementById("transcript");
       const stopBtn = document.getElementById("stopBtn");
       const saveBtn = document.getElementById("saveBtn");
+
+      // Status line with a colored dot that pulses while the app is busy.
+      const setStatus = (msg) => {
+        statusEl.textContent = msg;
+        if (msg.startsWith("Listening")) statusEl.dataset.state = "listening";
+        else if (/^(Connecting|Thinking|Saving)/.test(msg))
+          statusEl.dataset.state = "busy";
+        else delete statusEl.dataset.state;
+      };
 
       const TARGET_RATE = 16000;
       let connection = null,
@@ -106,13 +134,15 @@
 
       async function start(getStream) {
         stopAll();
-        statusEl.textContent = "Connecting...";
+        setStatus("Connecting...");
         const quota = await (await fetch("/api/quota")).json();
         if (quota.remaining <= 0) {
           const when = quota.resetsAt
             ? new Date(quota.resetsAt * 1000).toLocaleDateString()
             : "unknown";
-          statusEl.textContent = `ElevenLabs quota exhausted (${quota.used}/${quota.limit} credits, ${quota.tier} tier). Resets ${when}.`;
+          setStatus(
+            `ElevenLabs quota exhausted (${quota.used}/${quota.limit} credits, ${quota.tier} tier). Resets ${when}.`,
+          );
           return;
         }
         const { token } = await (await fetch("/api/scribe-token")).json();
@@ -129,7 +159,7 @@
         let wsOpen = false;
         connection.on(RealtimeEvents.OPEN, () => {
           wsOpen = true;
-          statusEl.textContent = "Listening";
+          setStatus("Listening");
         });
         connection.on(RealtimeEvents.PARTIAL_TRANSCRIPT, (d) => {
           partialEl.textContent = d.text || "";
@@ -141,25 +171,24 @@
         });
         connection.on(RealtimeEvents.COMMITTED_TRANSCRIPT_WITH_TIMESTAMPS, () => {});
         connection.on(RealtimeEvents.ERROR, (e) => {
-          statusEl.textContent = `Error: ${JSON.stringify(e)}`;
+          setStatus(`Error: ${JSON.stringify(e)}`);
         });
         connection.on(RealtimeEvents.CLOSE, (e) => {
           if (
             statusEl.textContent === "Connecting..." ||
             statusEl.textContent === "Listening"
           )
-            statusEl.textContent = e?.reason
-              ? `Disconnected: ${e.reason}`
-              : "Disconnected";
+            setStatus(e?.reason ? `Disconnected: ${e.reason}` : "Disconnected");
         });
 
         try {
           mediaStream = await getStream();
         } catch (e) {
-          statusEl.textContent =
+          setStatus(
             e?.name === "NotAllowedError"
               ? "Microphone/screen-audio blocked. Allow access and retry."
-              : `Error: ${e?.message || e}`;
+              : `Error: ${e?.message || e}`,
+          );
           try {
             connection.close();
           } catch {}
@@ -168,8 +197,9 @@
         }
         const audioTracks = mediaStream.getAudioTracks();
         if (!audioTracks.length) {
-          statusEl.textContent =
-            "No audio shared. Re-share with audio checked, or use the microphone.";
+          setStatus(
+            "No audio shared. Re-share with audio checked, or use the microphone.",
+          );
           mediaStream.getTracks().forEach((t) => t.stop());
           return;
         }
@@ -237,7 +267,7 @@
       document.getElementById("browserBtn").onclick = () => {
         stopAll();
         if (!SpeechRecognition) {
-          statusEl.textContent = "Browser STT needs Chrome or Edge.";
+          setStatus("Browser STT needs Chrome or Edge.");
           return;
         }
         const r = createRecognizer({
@@ -251,24 +281,24 @@
             }
           },
           onError: (err) => {
-            if (err !== "aborted") statusEl.textContent = `Mic error: ${err}`;
+            if (err !== "aborted") setStatus(`Mic error: ${err}`);
           },
           onEnd: () => {
             if (browserRec === r) {
-              statusEl.textContent = "Stopped";
+              setStatus("Stopped");
               stopBtn.disabled = true;
             }
           },
         });
         browserRec = r;
         r.start();
-        statusEl.textContent = "Listening (browser STT)";
+        setStatus("Listening (browser STT)");
         stopBtn.disabled = false;
       };
 
       stopBtn.onclick = () => {
         stopAll();
-        statusEl.textContent = "Stopped";
+        setStatus("Stopped");
       };
 
       saveBtn.onclick = async () => {
@@ -282,7 +312,7 @@
           body: JSON.stringify({ title, text }),
         });
         const { path } = await res.json();
-        statusEl.textContent = `Saved to ${path}`;
+        setStatus(`Saved to ${path}`);
       };
 
       initBrainSelect(document.getElementById("brain"));
