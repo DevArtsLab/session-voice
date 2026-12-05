@@ -167,6 +167,10 @@ export async function initBrainSelect(el) {
   const saved = localStorage.getItem(BRAIN_KEY);
   const usable = (v) => ps.some((p) => p.available && v === `${p.provider}|${p.model}`);
   const first = ps.find((p) => p.available);
+  if (!first) {
+    el.disabled = true;
+    return;
+  }
   el.value = usable(saved) ? saved : `${first.provider}|${first.model}`;
   el.onchange = () => localStorage.setItem(BRAIN_KEY, el.value);
 }

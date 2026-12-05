@@ -326,10 +326,17 @@ def llm_chat(body: ChatIn):
         raise HTTPException(status_code=502, detail=f"{pid} unreachable: {e}")
     if r.status_code != 200:
         raise HTTPException(status_code=502, detail=r.text[:500])
-    d = r.json()
-    content = (
-        d["message"]["content"] if pid == "ollama" else d["choices"][0]["message"]["content"]
-    )
+    try:
+        d = r.json()
+        content = (
+            d["message"]["content"]
+            if pid == "ollama"
+            else d["choices"][0]["message"]["content"]
+        )
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise HTTPException(
+            status_code=502, detail=f"malformed {pid} response: {r.text[:300]}"
+        )
     return {"reply": content, "model": model}
 
 
