@@ -3,56 +3,248 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Session Breakdown</title>
+    <title>Session Voice</title>
     <link rel="stylesheet" href="/ui.css" />
   </head>
   <body>
-    <div class="container stack">
-      <div>
-        <h1>Talk through your sessions</h1>
-        <p class="muted text-sm">
-          <a href="/transcribe.html">Live transcript (meetings / calls)</a>
-        </p>
-      </div>
-
-      <details class="card">
-        <summary>Add a session</summary>
-        <div class="details-body">
-          <input id="title" class="input" placeholder="Session title" />
-          <textarea
-            id="text"
-            class="textarea"
-            placeholder="Paste the long text here"
-          ></textarea>
-          <div>
-            <button id="add" class="btn btn-default btn-sm">Save session</button>
+    <header class="site-header">
+      <div class="container row" style="justify-content: space-between">
+        <div>
+          <div class="brand">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="9" y="2" width="6" height="12" rx="3" />
+              <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
+              <line x1="12" y1="18" x2="12" y2="22" />
+            </svg>
+            <h1>Session Voice</h1>
           </div>
+          <p class="muted text-sm" style="margin: 0.15rem 0 0">
+            Talk to Devin hands-free, or talk through long sessions.
+          </p>
         </div>
-      </details>
-
-      <div class="row">
-        <div id="status" class="text-sm grow"></div>
-        <button id="end" class="btn btn-outline btn-sm" hidden>End conversation</button>
+        <a class="btn btn-outline btn-sm" href="/transcribe.html"> Live transcript </a>
       </div>
+    </header>
 
-      <div id="sessions" class="stack"></div>
-      <div id="log"></div>
+    <div class="container stack">
+      <!-- Talk to Devin -->
+      <section class="card stack" style="padding: 1.25rem 1.5rem">
+        <div>
+          <h2>Talk to Devin</h2>
+          <p class="muted text-sm" style="margin: 0.25rem 0 0">
+            Start a voice conversation with a Devin coding session. It can read and edit
+            code in the repo you pick.
+          </p>
+        </div>
+        <div id="devinStatus" class="muted text-xs" hidden></div>
+        <div class="field">
+          <label class="label text-sm" for="devinCwd">Repo for Devin to work in</label>
+          <input
+            id="devinCwd"
+            class="input"
+            list="repoDirs"
+            placeholder="Leave empty for this project"
+          />
+          <datalist id="repoDirs"></datalist>
+        </div>
+        <div class="row">
+          <button id="devinTalk" class="btn btn-default">Start voice chat</button>
+          <input
+            id="devinText"
+            class="input grow"
+            placeholder="or type an instruction and press Enter"
+          />
+        </div>
+      </section>
+
+      <!-- Live conversation -->
+      <section class="card">
+        <div class="row" style="padding: 1rem 1.5rem 0">
+          <strong>Conversation</strong>
+          <span id="status" class="text-sm grow"></span>
+          <button id="saveConv" class="btn btn-outline btn-sm" disabled>
+            Save transcript
+          </button>
+          <button id="end" class="btn btn-secondary btn-sm" hidden>
+            End conversation
+          </button>
+        </div>
+        <div id="log" class="conv-log"></div>
+      </section>
+
+      <!-- Queued instructions (only when there are any) -->
+      <section id="outboxCard" class="card stack" style="padding: 1rem 1.5rem" hidden>
+        <div>
+          <h2 class="text-sm">Instructions queued for Devin</h2>
+          <p class="muted text-xs" style="margin: 0.25rem 0 0">
+            Instructions saved during a conversation get sent to a Devin session
+            automatically.
+          </p>
+        </div>
+        <div id="outbox" class="stack"></div>
+      </section>
+
+      <!-- Session reader -->
+      <section class="stack">
+        <div>
+          <h2>Session reader</h2>
+          <p class="muted text-sm" style="margin: 0.25rem 0 0">
+            Save a long text session, then discuss it by voice instead of reading it.
+          </p>
+        </div>
+
+        <details class="card">
+          <summary>Add a session</summary>
+          <div class="details-body">
+            <input
+              id="title"
+              class="input"
+              placeholder="Title (empty = auto-generated)"
+            />
+            <textarea
+              id="text"
+              class="textarea"
+              placeholder="Paste the long text here"
+            ></textarea>
+            <div>
+              <button id="add" class="btn btn-default btn-sm">Save session</button>
+            </div>
+          </div>
+        </details>
+
+        <div class="row muted text-sm">
+          <span>Model for "Discuss (browser)":</span>
+          <select
+            id="brain"
+            class="input"
+            style="width: auto"
+            title="Model used by Discuss (browser) - browser speech"
+          ></select>
+        </div>
+
+        <div id="sessions" class="stack"></div>
+      </section>
     </div>
 
     <script type="module">
       import { Conversation } from "https://esm.sh/@elevenlabs/client";
+      import {
+        SpeechRecognition,
+        speak,
+        listen,
+        stopAll,
+        ask,
+        apiFetch,
+        initBrainSelect,
+        currentBrain,
+      } from "/browser-voice.js";
 
       const statusEl = document.getElementById("status");
       const logEl = document.getElementById("log");
       const endBtn = document.getElementById("end");
+      const saveConvBtn = document.getElementById("saveConv");
+      const brainEl = document.getElementById("brain");
       let conversation = null;
+      let browserRunning = false;
+      let elevenBlocked = null;
+      let convTitle = null;
+      let convSaved = true;
+      let convPath = null;
 
-      const log = (who, msg) => {
-        logEl.textContent += `${who}: ${msg}\n`;
+      // Status line with a colored dot that pulses while the app is busy.
+      const setStatus = (msg) => {
+        statusEl.textContent = msg;
+        if (msg.startsWith("Listening")) statusEl.dataset.state = "listening";
+        else if (msg.startsWith("Speaking")) statusEl.dataset.state = "speaking";
+        else if (
+          /^(Thinking|Devin is working|Briefing|Connecting|Starting|Generating|Status:)/.test(
+            msg,
+          )
+        )
+          statusEl.dataset.state = "busy";
+        else delete statusEl.dataset.state;
       };
 
+      const log = (who, msg) => {
+        const div = document.createElement("div");
+        const kind = who.toLowerCase();
+        div.className = `msg msg-${kind}`;
+        div.dataset.line = `${who}: ${msg}`;
+        const whoEl = document.createElement("span");
+        whoEl.className = "msg-who";
+        whoEl.textContent = who;
+        const textEl = document.createElement("span");
+        textEl.className = "msg-text";
+        textEl.textContent = msg;
+        div.append(whoEl, textEl);
+        logEl.append(div);
+        logEl.scrollTop = logEl.scrollHeight;
+        convSaved = false;
+        saveConvBtn.disabled = false;
+      };
+
+      // Faded "live" bubble that updates in place while speech is being
+      // transcribed; cleared once the turn is final.
+      let liveEl = null;
+      const logLive = (who, msg) => {
+        if (!liveEl) {
+          liveEl = document.createElement("div");
+          liveEl.className = `msg msg-${who.toLowerCase()} msg-live`;
+          const whoEl = document.createElement("span");
+          whoEl.className = "msg-who";
+          whoEl.textContent = who;
+          const textEl = document.createElement("span");
+          textEl.className = "msg-text";
+          liveEl.append(whoEl, textEl);
+          logEl.append(liveEl);
+        }
+        liveEl.querySelector(".msg-text").textContent = msg;
+        logEl.scrollTop = logEl.scrollHeight;
+      };
+      const clearLive = () => {
+        liveEl?.remove();
+        liveEl = null;
+      };
+
+      async function saveConversation() {
+        const text = [...logEl.children]
+          .map((c) => {
+            if (c.dataset.line) return c.dataset.line;
+            const w = c.querySelector(".msg-who");
+            const t = c.querySelector(".msg-text");
+            return w && t ? `${w.textContent}: ${t.textContent}` : c.textContent;
+          })
+          .join("\n")
+          .trim();
+        if (!text) return;
+        const title = convTitle ? `conversation ${convTitle}` : "conversation untitled";
+        const res = await apiFetch("/api/transcripts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, text, path: convPath }),
+        });
+        if (!res.ok) {
+          setStatus(`Transcript save failed: HTTP ${res.status}`);
+          return;
+        }
+        const { path } = await res.json();
+        convPath = path;
+        convSaved = true;
+        setStatus(`Saved transcript to ${path}`);
+      }
+
+      saveConvBtn.onclick = saveConversation;
+
       async function loadSessions() {
-        const sessions = await (await fetch("/api/sessions")).json();
+        const sessions = await (await apiFetch("/api/sessions")).json();
         const el = document.getElementById("sessions");
         el.innerHTML = "";
         for (const s of sessions) {
@@ -64,38 +256,352 @@
           const talk = document.createElement("button");
           talk.className = "btn btn-default btn-sm";
           talk.textContent = "Discuss";
+          talk.title = "ElevenLabs voice agent - best quality, uses credits";
           talk.onclick = () => startConversation(s);
+          if (elevenBlocked) {
+            talk.disabled = true;
+            talk.title = `ElevenLabs quota exhausted. ${elevenBlocked}`;
+          }
+          const browserTalk = document.createElement("button");
+          browserTalk.className = "btn btn-outline btn-sm";
+          browserTalk.textContent = "Discuss (browser)";
+          browserTalk.title = "Browser speech + the model picked above";
+          browserTalk.onclick = () => startBrowserConversation(s);
           const del = document.createElement("button");
-          del.className = "btn btn-outline btn-sm";
+          del.className = "btn btn-ghost btn-sm";
           del.textContent = "Delete";
           del.onclick = async () => {
-            await fetch(`/api/sessions/${s.id}`, { method: "DELETE" });
+            if (!confirm(`Delete "${s.title}"?`)) return;
+            await apiFetch(`/api/sessions/${s.id}`, { method: "DELETE" });
             loadSessions();
           };
-          div.append(talk, del);
+          div.append(talk, browserTalk, del);
           el.append(div);
+        }
+      }
+
+      function stopBrowserVoice() {
+        browserRunning = false;
+        clearLive();
+        stopAll();
+      }
+
+      const brain = () => currentBrain(brainEl);
+
+      const autoTitle = async (text) => {
+        const date = new Date().toISOString().slice(0, 10);
+        try {
+          const t = await ask(
+            "Return only a 3-6 word lowercase title for the text below. No punctuation, no quotes.",
+            [{ role: "user", content: text.slice(0, 4000) }],
+            brain(),
+          );
+          const clean = t
+            .trim()
+            .replace(/[^\w\s-]/g, "")
+            .slice(0, 60);
+          if (clean) return `${date} ${clean}`;
+        } catch {}
+        return `${date} ${text.trim().split(/\s+/).slice(0, 5).join(" ").toLowerCase()}`;
+      };
+
+      const companionSystem = (
+        s,
+      ) => `You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
+
+Tone: conversational, plain English, no jargon. Short turns: 2-3 sentences max unless the user asks for detail. No lists longer than 4 items spoken at once.
+
+Goal: open with ONE sentence on what this session is actually about, then ask what the user wants from it. No topic menus, no offers unless the user asks.
+
+Rules: the session text is a transcript snapshot, chronological top to bottom. Work described as planned or future may already be done; do not present old plans as pending tasks. If asked about current state, say what you know rather than guessing.
+
+Session title: ${s.title}
+
+Session content:
+${s.text}`;
+
+      // Shared listen -> reply -> speak loop. `send(heard)` returns the agent's
+      // reply (string or {reply, activity}); runs until browserRunning flips.
+      async function voiceLoop(opening, send) {
+        let reply = opening;
+        while (browserRunning) {
+          log("Agent", reply);
+          setStatus("Speaking...");
+          await speak(reply);
+          let heard = null;
+          while (browserRunning && !heard) {
+            setStatus("Listening...");
+            try {
+              heard = await listen({
+                onInterim: (t) => {
+                  setStatus("Listening...");
+                  logLive("You", t);
+                },
+              });
+            } catch (e) {
+              if (e !== "no-speech" && e !== "aborted")
+                setStatus(`Mic error: ${e}, retrying...`);
+            }
+          }
+          clearLive();
+          if (!browserRunning) break;
+          log("You", heard);
+          setStatus("Thinking...");
+          const out = await send(heard);
+          reply = typeof out === "string" ? out : out.reply;
+        }
+        setStatus("Ended");
+      }
+
+      async function startBrowserConversation(session) {
+        if (conversation) await conversation.endSession();
+        stopBrowserVoice();
+        if (!SpeechRecognition || !window.speechSynthesis) {
+          setStatus(
+            "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).",
+          );
+          return;
+        }
+        browserRunning = true;
+        endBtn.hidden = false;
+        convTitle = session.title;
+        convPath = null;
+        const system = companionSystem(session);
+        const messages = [];
+        setStatus(`Thinking... (${brainEl.selectedOptions[0]?.textContent || "?"})`);
+        try {
+          const opening = await ask(
+            system,
+            [
+              {
+                role: "user",
+                content:
+                  "In one sentence, what is this session about? Then ask what I want to dig into.",
+              },
+            ],
+            brain(),
+          );
+          messages.push({ role: "assistant", content: opening });
+          await voiceLoop(opening, async (heard) => {
+            messages.push({ role: "user", content: heard });
+            const r = await ask(system, messages, brain());
+            messages.push({ role: "assistant", content: r });
+            return r;
+          });
+        } catch (e) {
+          setStatus(`Error: ${e?.message || e}`);
+        }
+        browserRunning = false;
+        endBtn.hidden = true;
+      }
+
+      const VOICE_PREAMBLE = `This is a live voice conversation. Rules for every reply you give: plain spoken English, at most 3 sentences unless I ask for detail, no markdown or code blocks (describe code in words), one short line about what you are doing before starting long work, and if I ask you to change code actually do it with your tools. Reply "ready" to confirm.`;
+
+      async function devinChat(text, cwd) {
+        const res = await apiFetch("/api/devin/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, cwd }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+        return d;
+      }
+
+      // While Devin voice runs, its own button becomes the stop control.
+      let devinVoiceActive = false;
+      const setDevinTalkActive = (on) => {
+        devinVoiceActive = on;
+        const b = document.getElementById("devinTalk");
+        b.textContent = on ? "Stop voice chat" : "Start voice chat";
+        b.classList.toggle("btn-default", !on);
+        b.classList.toggle("btn-secondary", on);
+      };
+
+      async function startDevinConversation() {
+        if (devinVoiceActive) {
+          stopBrowserVoice();
+          return;
+        }
+        if (conversation) await conversation.endSession();
+        stopBrowserVoice();
+        if (!SpeechRecognition || !window.speechSynthesis) {
+          setStatus(
+            "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).",
+          );
+          return;
+        }
+        setStatus("Starting Devin session (takes a few seconds)...");
+        let cwd;
+        try {
+          cwd = await ensureDevin();
+        } catch (e) {
+          setStatus(`Devin session failed: ${e.message}`);
+          return;
+        }
+        browserRunning = true;
+        setDevinTalkActive(true);
+        endBtn.hidden = false;
+        convTitle = `devin ${cwd.split("/").filter(Boolean).pop()}`;
+        convPath = null;
+        try {
+          setStatus("Briefing Devin...");
+          await devinChat(VOICE_PREAMBLE, cwd);
+          const kickoff = await devinChat(
+            "Say hi and ask what I want to work on. Keep it to one or two spoken sentences.",
+            cwd,
+          );
+          await voiceLoop(kickoff.reply, async (heard) => {
+            const out = await devinChat(heard, cwd);
+            if (out.activity?.length) log("Tools", out.activity.join(" | "));
+            return out;
+          });
+        } catch (e) {
+          setStatus(`Error: ${e?.message || e}`);
+        }
+        browserRunning = false;
+        setDevinTalkActive(false);
+        endBtn.hidden = true;
+      }
+
+      const devinStatusEl = document.getElementById("devinStatus");
+      const devinTextInput = document.getElementById("devinText");
+      const devinCwdInput = document.getElementById("devinCwd");
+      const DEVIN_CWD_KEY = "session-voice:devin-cwd";
+
+      (async () => {
+        const dirs = await (await apiFetch("/api/devin/workdirs")).json();
+        const dl = document.getElementById("repoDirs");
+        for (const d of dirs) {
+          const o = document.createElement("option");
+          o.value = d;
+          dl.append(o);
+        }
+        const saved = localStorage.getItem(DEVIN_CWD_KEY);
+        devinCwdInput.value = saved || "";
+        devinCwdInput.placeholder = dirs[0] || "Leave empty for this project";
+      })();
+      devinCwdInput.onchange = () =>
+        localStorage.setItem(DEVIN_CWD_KEY, devinCwdInput.value.trim());
+
+      const ensureDevin = async () => {
+        const cwd = document.getElementById("devinCwd").value.trim();
+        const res = await apiFetch("/api/devin/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cwd: cwd || null }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+        showDevinStatus(d);
+        return d.cwd;
+      };
+
+      const showDevinStatus = (d) => {
+        devinStatusEl.hidden = false;
+        devinStatusEl.textContent = d.model
+          ? `Connected: ${d.sessionId} - ${d.model} - ${d.cwd}`
+          : `Connected: ${d.sessionId} @ ${d.cwd}`;
+      };
+
+      async function loadDevinStatus() {
+        try {
+          const list = await (await apiFetch("/api/devin/status")).json();
+          const live = list.find((b) => b.alive);
+          if (live) showDevinStatus(live);
+        } catch {}
+      }
+
+      document.getElementById("devinTalk").onclick = startDevinConversation;
+
+      devinTextInput.onkeydown = async (e) => {
+        if (e.key !== "Enter") return;
+        const text = devinTextInput.value.trim();
+        if (!text) return;
+        devinTextInput.value = "";
+        log("You", text);
+        try {
+          setStatus("Devin is working...");
+          const out = await devinChat(text, await ensureDevin());
+          log("Agent", out.reply || "(done, no reply text)");
+          if (out.activity?.length) log("Tools", out.activity.join(" | "));
+        } catch (err) {
+          setStatus(`Error: ${err.message}`);
+          return;
+        }
+        setStatus("");
+      };
+
+      async function loadOutbox() {
+        const items = await (await apiFetch("/api/outbox")).json();
+        document.getElementById("outboxCard").hidden = !items.length;
+        const el = document.getElementById("outbox");
+        el.innerHTML = "";
+        for (const i of items) {
+          const row = document.createElement("div");
+          row.className = "row";
+          const label = document.createElement("span");
+          label.className = "grow text-sm";
+          label.textContent =
+            i.status === "sent"
+              ? `${i.session}: ${i.instruction}  (sent -> ${i.sentTo})`
+              : i.status === "failed"
+                ? `${i.session}: ${i.instruction}  (failed: ${i.error || "?"})`
+                : i.status === "processing"
+                  ? `${i.session}: ${i.instruction}  (processing...)`
+                  : `${i.session}: ${i.instruction}`;
+          row.append(label);
+          if (i.status !== "sent" && i.status !== "processing") {
+            const btn = document.createElement("button");
+            btn.className = "btn btn-outline btn-sm";
+            btn.textContent = "Send to Devin";
+            btn.onclick = async () => {
+              btn.disabled = true;
+              btn.textContent = "Sending...";
+              const res = await apiFetch(`/api/outbox/${i.id}/send`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  cwd: document.getElementById("devinCwd").value.trim() || null,
+                }),
+              });
+              const d = await res.json();
+              setStatus(
+                res.ok ? `Dispatched -> ${d.sentTo}` : `Dispatch failed: ${d.detail}`,
+              );
+              loadOutbox();
+            };
+            row.append(btn);
+          }
+          el.append(row);
         }
       }
 
       async function startConversation(session) {
         if (conversation) await conversation.endSession();
-        statusEl.textContent = "Connecting...";
+        stopBrowserVoice();
+        setStatus("Connecting...");
         try {
           await navigator.mediaDevices.getUserMedia({ audio: true });
         } catch {
-          statusEl.textContent =
-            "Microphone blocked. Open http://localhost:8000 in Chrome or Safari and allow mic access.";
+          setStatus(
+            "Microphone blocked. Open http://localhost:8000 in Chrome or Safari and allow mic access.",
+          );
           return;
         }
-        const quota = await (await fetch("/api/quota")).json();
+        const quota = await (await apiFetch("/api/quota")).json();
         if (quota.remaining <= 0) {
           const when = quota.resetsAt
             ? new Date(quota.resetsAt * 1000).toLocaleDateString()
             : "unknown";
-          statusEl.textContent = `ElevenLabs quota exhausted (${quota.used}/${quota.limit} credits, ${quota.tier} tier). Resets ${when}.`;
+          setStatus(
+            `ElevenLabs quota exhausted (${quota.used}/${quota.limit} credits, ${quota.tier} tier). Resets ${when}.`,
+          );
           return;
         }
-        const { agentId } = await (await fetch("/api/agent")).json();
+        const { agentId } = await (await apiFetch("/api/agent")).json();
+        convTitle = session.title;
+        convPath = null;
         try {
           conversation = await Conversation.startSession({
             agentId,
@@ -105,7 +611,7 @@
             },
             clientTools: {
               save_note: async ({ title, text }) => {
-                const res = await fetch("/api/notes", {
+                const res = await apiFetch("/api/notes", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ title, text }),
@@ -115,7 +621,7 @@
                 return { path };
               },
               send_instruction: async ({ session, instruction }) => {
-                const res = await fetch("/api/instructions", {
+                const res = await apiFetch("/api/instructions", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ session, instruction }),
@@ -128,35 +634,46 @@
             onMessage: (m) => log("Agent", m.message),
             onUserTranscript: (t) => log("You", t.message),
             onStatusChange: (s) => {
-              statusEl.textContent = `Status: ${s.status}`;
+              setStatus(`Status: ${s.status}`);
             },
             onDisconnect: (d) => {
+              if (!convSaved) saveConversation();
               if (d.reason === "error") {
-                statusEl.textContent = `Disconnected: ${d.closeReason || d.message || "server closed the connection"}`;
+                setStatus(
+                  `Disconnected: ${d.closeReason || d.message || "server closed the connection"}`,
+                );
               }
             },
             onError: (e) => {
-              statusEl.textContent = `Error: ${e}`;
+              setStatus(`Error: ${e}`);
             },
           });
           endBtn.hidden = false;
         } catch (e) {
-          statusEl.textContent = `Error: ${e?.message || e}`;
+          setStatus(`Error: ${e?.message || e}`);
         }
       }
 
       endBtn.onclick = async () => {
+        stopBrowserVoice();
+        setDevinTalkActive(false);
         if (conversation) await conversation.endSession();
         conversation = null;
         endBtn.hidden = true;
-        statusEl.textContent = "Ended";
+        if (!convSaved) await saveConversation();
+        else setStatus("Ended");
       };
 
       document.getElementById("add").onclick = async () => {
-        const title = document.getElementById("title").value.trim();
+        let title = document.getElementById("title").value.trim();
         const text = document.getElementById("text").value.trim();
-        if (!title || !text) return;
-        await fetch("/api/sessions", {
+        if (!text) return;
+        if (!title) {
+          setStatus("Generating title...");
+          title = await autoTitle(text);
+          setStatus("");
+        }
+        await apiFetch("/api/sessions", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ title, text }),
@@ -166,7 +683,22 @@
         loadSessions();
       };
 
-      loadSessions();
+      (async () => {
+        try {
+          const q = await (await apiFetch("/api/quota")).json();
+          if (q.remaining <= 0) {
+            const when = q.resetsAt
+              ? `Resets ${new Date(q.resetsAt * 1000).toLocaleDateString()}.`
+              : "";
+            elevenBlocked = `(${q.used}/${q.limit} credits, ${q.tier} tier). ${when}`;
+          }
+        } catch {}
+        loadSessions();
+        loadOutbox();
+        loadDevinStatus();
+        setInterval(loadOutbox, 5000);
+      })();
+      initBrainSelect(brainEl);
     </script>
   </body>
 </html>
