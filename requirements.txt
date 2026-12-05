@@ -3,3 +3,4 @@ uvicorn[standard]
 elevenlabs
 python-dotenv
 truststore
+httpx
