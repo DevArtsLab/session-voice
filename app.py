@@ -246,7 +246,9 @@ def _outbox_target(item: dict) -> str | None:
     else OUTBOX_TARGET_CWD, else the server cwd itself."""
     name = item.get("session")
     if name:
-        for key in _devin_bridges:
+        with _bridges_lock:
+            keys = list(_devin_bridges)
+        for key in keys:
             if Path(key).name == name:
                 return key
         sibling = Path.cwd().parent / name
@@ -265,6 +267,9 @@ def _outbox_deliver(item: dict) -> None:
     except AcpError as e:
         _outbox_update(item["id"], status="failed", error=str(e)[:300])
         return
+    except Exception as e:
+        _outbox_update(item["id"], status="failed", error=str(e)[:300])
+        return
     _outbox_update(
         item["id"],
         status="sent",
@@ -276,11 +281,17 @@ def _outbox_deliver(item: dict) -> None:
 
 def _outbox_worker() -> None:
     while True:
-        item = _outbox_claim()
-        if not item:
+        item = None
+        try:
+            item = _outbox_claim()
+            if not item:
+                time.sleep(OUTBOX_POLL_S)
+                continue
+            _outbox_deliver(item)
+        except Exception as e:
+            if item:
+                _outbox_update(item["id"], status="failed", error=str(e)[:300])
             time.sleep(OUTBOX_POLL_S)
-            continue
-        _outbox_deliver(item)
 
 
 @app.post("/api/outbox/{item_id}/send")
@@ -372,19 +383,22 @@ def devin_workdirs():
 
 @app.get("/api/devin/status")
 def devin_status():
+    with _bridges_lock:
+        bridges = list(_devin_bridges.items())
     return [
         {"cwd": k, "sessionId": b.session_id, "model": b.model, "alive": b.alive}
-        for k, b in _devin_bridges.items()
+        for k, b in bridges
     ]
 
 
 @app.post("/api/devin/chat")
 def devin_chat(body: DevinChatIn):
-    bridge = (
-        _devin_bridges.get(body.cwd)
-        if body.cwd
-        else next(iter(_devin_bridges.values()), None)
-    )
+    with _bridges_lock:
+        bridge = (
+            _devin_bridges.get(body.cwd)
+            if body.cwd
+            else next(iter(_devin_bridges.values()), None)
+        )
     if not bridge or not bridge.alive:
         raise HTTPException(
             status_code=400, detail="no live devin session; POST /api/devin/session first"
