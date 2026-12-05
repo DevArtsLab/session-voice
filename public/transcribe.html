@@ -15,7 +15,7 @@
             Realtime speech-to-text for meetings and calls.
           </p>
         </div>
-        <a class="btn btn-outline btn-sm" href="/">Back to sessions</a>
+        <a class="btn btn-outline btn-sm" href="/">Session Voice</a>
       </div>
     </header>
 
@@ -29,17 +29,40 @@
             browser speech needs Chrome or Edge.
           </p>
         </div>
-        <div class="row">
-          <button id="micBtn" class="btn btn-default">Use microphone</button>
-          <button id="shareBtn" class="btn btn-outline">Share meeting audio</button>
-          <span class="muted text-xs">ElevenLabs Scribe</span>
+        <div class="subcard stack">
+          <div>
+            <strong class="text-sm">ElevenLabs Scribe</strong>
+            <p class="muted text-xs" style="margin: 0.15rem 0 0">
+              Most accurate transcription. Uses voice credits.
+            </p>
+          </div>
+          <div class="row">
+            <button id="micBtn" class="btn btn-default">Use microphone</button>
+            <button id="shareBtn" class="btn btn-outline">Share meeting audio</button>
+          </div>
+        </div>
+        <div class="subcard stack">
+          <div>
+            <strong class="text-sm">Browser speech</strong>
+            <p class="muted text-xs" style="margin: 0.15rem 0 0">
+              Runs in Chrome or Edge. Uses no credits.
+            </p>
+          </div>
+          <div class="row">
+            <button id="browserBtn" class="btn btn-outline">
+              Start browser transcription
+            </button>
+          </div>
         </div>
         <div class="row">
-          <button id="browserBtn" class="btn btn-outline">Browser speech</button>
           <button id="stopBtn" class="btn btn-secondary" disabled>Stop</button>
           <button id="saveBtn" class="btn btn-outline" disabled>Save transcript</button>
+          <input
+            id="title"
+            class="input grow"
+            placeholder="Transcript title (optional)"
+          />
         </div>
-        <input id="title" class="input" placeholder="Transcript title (optional)" />
         <div id="status" class="text-sm"></div>
       </section>
 
