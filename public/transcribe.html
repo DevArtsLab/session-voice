@@ -113,6 +113,7 @@
       import {
         SpeechRecognition,
         createRecognizer,
+        apiFetch,
         initBrainSelect,
       } from "/browser-voice.js";
 
@@ -158,7 +159,7 @@
       async function start(getStream) {
         stopAll();
         setStatus("Connecting...");
-        const quota = await (await fetch("/api/quota")).json();
+        const quota = await (await apiFetch("/api/quota")).json();
         if (quota.remaining <= 0) {
           const when = quota.resetsAt
             ? new Date(quota.resetsAt * 1000).toLocaleDateString()
@@ -168,7 +169,7 @@
           );
           return;
         }
-        const { token } = await (await fetch("/api/scribe-token")).json();
+        const { token } = await (await apiFetch("/api/scribe-token")).json();
 
         connection = Scribe.connect({
           token,
@@ -329,7 +330,7 @@
           document.getElementById("title").value.trim() || "live transcript";
         const text = transcriptEl.textContent.trim();
         if (!text) return;
-        const res = await fetch("/api/transcripts", {
+        const res = await apiFetch("/api/transcripts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ title, text }),
@@ -342,7 +343,7 @@
 
       (async () => {
         try {
-          const q = await (await fetch("/api/quota")).json();
+          const q = await (await apiFetch("/api/quota")).json();
           if (q.remaining <= 0) {
             const when = q.resetsAt
               ? `Resets ${new Date(q.resetsAt * 1000).toLocaleDateString()}.`

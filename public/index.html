@@ -142,6 +142,7 @@
         listen,
         stopAll,
         ask,
+        apiFetch,
         initBrainSelect,
         currentBrain,
       } from "/browser-voice.js";
@@ -225,7 +226,7 @@
           .trim();
         if (!text) return;
         const title = convTitle ? `conversation ${convTitle}` : "conversation untitled";
-        const res = await fetch("/api/transcripts", {
+        const res = await apiFetch("/api/transcripts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ title, text, path: convPath }),
@@ -243,7 +244,7 @@
       saveConvBtn.onclick = saveConversation;
 
       async function loadSessions() {
-        const sessions = await (await fetch("/api/sessions")).json();
+        const sessions = await (await apiFetch("/api/sessions")).json();
         const el = document.getElementById("sessions");
         el.innerHTML = "";
         for (const s of sessions) {
@@ -271,7 +272,7 @@
           del.textContent = "Delete";
           del.onclick = async () => {
             if (!confirm(`Delete "${s.title}"?`)) return;
-            await fetch(`/api/sessions/${s.id}`, { method: "DELETE" });
+            await apiFetch(`/api/sessions/${s.id}`, { method: "DELETE" });
             loadSessions();
           };
           div.append(talk, browserTalk, del);
@@ -397,7 +398,7 @@ ${s.text}`;
       const VOICE_PREAMBLE = `This is a live voice conversation. Rules for every reply you give: plain spoken English, at most 3 sentences unless I ask for detail, no markdown or code blocks (describe code in words), one short line about what you are doing before starting long work, and if I ask you to change code actually do it with your tools. Reply "ready" to confirm.`;
 
       async function devinChat(text, cwd) {
-        const res = await fetch("/api/devin/chat", {
+        const res = await apiFetch("/api/devin/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text, cwd }),
@@ -469,7 +470,7 @@ ${s.text}`;
       const DEVIN_CWD_KEY = "session-voice:devin-cwd";
 
       (async () => {
-        const dirs = await (await fetch("/api/devin/workdirs")).json();
+        const dirs = await (await apiFetch("/api/devin/workdirs")).json();
         const dl = document.getElementById("repoDirs");
         for (const d of dirs) {
           const o = document.createElement("option");
@@ -485,7 +486,7 @@ ${s.text}`;
 
       const ensureDevin = async () => {
         const cwd = document.getElementById("devinCwd").value.trim();
-        const res = await fetch("/api/devin/session", {
+        const res = await apiFetch("/api/devin/session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ cwd: cwd || null }),
@@ -505,7 +506,7 @@ ${s.text}`;
 
       async function loadDevinStatus() {
         try {
-          const list = await (await fetch("/api/devin/status")).json();
+          const list = await (await apiFetch("/api/devin/status")).json();
           const live = list.find((b) => b.alive);
           if (live) showDevinStatus(live);
         } catch {}
@@ -532,7 +533,7 @@ ${s.text}`;
       };
 
       async function loadOutbox() {
-        const items = await (await fetch("/api/outbox")).json();
+        const items = await (await apiFetch("/api/outbox")).json();
         document.getElementById("outboxCard").hidden = !items.length;
         const el = document.getElementById("outbox");
         el.innerHTML = "";
@@ -557,7 +558,7 @@ ${s.text}`;
             btn.onclick = async () => {
               btn.disabled = true;
               btn.textContent = "Sending...";
-              const res = await fetch(`/api/outbox/${i.id}/send`, {
+              const res = await apiFetch(`/api/outbox/${i.id}/send`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -588,7 +589,7 @@ ${s.text}`;
           );
           return;
         }
-        const quota = await (await fetch("/api/quota")).json();
+        const quota = await (await apiFetch("/api/quota")).json();
         if (quota.remaining <= 0) {
           const when = quota.resetsAt
             ? new Date(quota.resetsAt * 1000).toLocaleDateString()
@@ -598,7 +599,7 @@ ${s.text}`;
           );
           return;
         }
-        const { agentId } = await (await fetch("/api/agent")).json();
+        const { agentId } = await (await apiFetch("/api/agent")).json();
         convTitle = session.title;
         convPath = null;
         try {
@@ -610,7 +611,7 @@ ${s.text}`;
             },
             clientTools: {
               save_note: async ({ title, text }) => {
-                const res = await fetch("/api/notes", {
+                const res = await apiFetch("/api/notes", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ title, text }),
@@ -620,7 +621,7 @@ ${s.text}`;
                 return { path };
               },
               send_instruction: async ({ session, instruction }) => {
-                const res = await fetch("/api/instructions", {
+                const res = await apiFetch("/api/instructions", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ session, instruction }),
@@ -672,7 +673,7 @@ ${s.text}`;
           title = await autoTitle(text);
           setStatus("");
         }
-        await fetch("/api/sessions", {
+        await apiFetch("/api/sessions", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ title, text }),
@@ -684,7 +685,7 @@ ${s.text}`;
 
       (async () => {
         try {
-          const q = await (await fetch("/api/quota")).json();
+          const q = await (await apiFetch("/api/quota")).json();
           if (q.remaining <= 0) {
             const when = q.resetsAt
               ? `Resets ${new Date(q.resetsAt * 1000).toLocaleDateString()}.`

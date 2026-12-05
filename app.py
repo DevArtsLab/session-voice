@@ -16,8 +16,8 @@ truststore.inject_into_ssl()
 load_dotenv(".env.local")
 
 from elevenlabs import ElevenLabs
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -171,6 +171,18 @@ async def lifespan(_app):
 
 
 app = FastAPI(lifespan=lifespan)
+
+# Optional bearer auth for every /api/* route. Set SESSION_VOICE_TOKEN (the
+# LAN script generates one) to require it; unset = open for localhost dev.
+AUTH_TOKEN = os.getenv("SESSION_VOICE_TOKEN")
+
+
+@app.middleware("http")
+async def _require_token(request: Request, call_next):
+    if AUTH_TOKEN and request.url.path.startswith("/api/"):
+        if request.headers.get("authorization") != f"Bearer {AUTH_TOKEN}":
+            return JSONResponse({"detail": "unauthorized"}, status_code=401)
+    return await call_next(request)
 
 
 @app.post("/api/notes", status_code=201)

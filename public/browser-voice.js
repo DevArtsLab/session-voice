@@ -129,8 +129,55 @@ export function stopAll() {
   speechSynthesis.cancel();
 }
 
+// fetch() for /api/* that attaches the bearer token when the server runs
+// with SESSION_VOICE_TOKEN (serve-lan.sh prints it). Token comes from the
+// ?token= URL param, localStorage, or one shared prompt - opening
+// http://<lan-ip>:8000/?token=<token> once stores it on that device.
+const urlToken = new URLSearchParams(location.search).get("token");
+if (urlToken) {
+  localStorage.setItem("session-voice:token", urlToken);
+  history.replaceState(null, "", location.pathname);
+}
+let apiToken = localStorage.getItem("session-voice:token") || "";
+
+// Page load fires several API calls at once; they must share a single
+// prompt instead of stacking dialogs (suppressed on mobile browsers).
+let pendingPrompt = null;
+const promptForToken = () => {
+  if (!pendingPrompt) {
+    pendingPrompt = Promise.resolve().then(() => {
+      pendingPrompt = null;
+      apiToken = prompt("Server requires a token (printed by serve-lan.sh):") || "";
+      localStorage.setItem("session-voice:token", apiToken);
+    });
+  }
+  return pendingPrompt;
+};
+
+export async function apiFetch(path, opts = {}) {
+  const send = () =>
+    fetch(path, {
+      ...opts,
+      headers: { ...opts.headers, Authorization: `Bearer ${apiToken}` },
+    });
+  let res = await send();
+  if (res.status === 401) {
+    if (apiToken) {
+      // This request went out before a token existed, or the stored token
+      // is wrong: retry once, then clear and ask again below.
+      res = await send();
+      if (res.status !== 401) return res;
+      apiToken = "";
+      localStorage.removeItem("session-voice:token");
+    }
+    await promptForToken();
+    res = await send();
+  }
+  return res;
+}
+
 export async function ask(system, messages, { provider, model } = {}) {
-  const res = await fetch("/api/llm/chat", {
+  const res = await apiFetch("/api/llm/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ system, messages, provider, model }),
@@ -141,7 +188,7 @@ export async function ask(system, messages, { provider, model } = {}) {
 }
 
 export async function llmProviders() {
-  const res = await fetch("/api/llm/providers");
+  const res = await apiFetch("/api/llm/providers");
   return res.json();
 }
 
