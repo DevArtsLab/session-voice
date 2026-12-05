@@ -290,7 +290,10 @@ def _outbox_worker() -> None:
             _outbox_deliver(item)
         except Exception as e:
             if item:
-                _outbox_update(item["id"], status="failed", error=str(e)[:300])
+                try:
+                    _outbox_update(item["id"], status="failed", error=str(e)[:300])
+                except Exception:
+                    pass
             time.sleep(OUTBOX_POLL_S)
 
 
