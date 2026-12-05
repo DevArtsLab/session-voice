@@ -55,4 +55,4 @@ First line clears a stale listener if the port is busy. Requires a browser that 
 
 ## Quirks
 
-Agent-facing operational notes (import ordering, TLS interception, quota gating, state layout): `.agents/AGENTS.md`.
+Pipeline diagrams and component roles: `docs/architecture.md`. Agent-facing operational notes (import ordering, TLS interception, quota gating, state layout): `.agents/AGENTS.md`.
