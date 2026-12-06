@@ -65,14 +65,11 @@ Title: {{session_title}}
 Content:
 {{session_content}}"""
 
-
 def read_json(path: Path, fallback):
     return json.loads(path.read_text()) if path.exists() else fallback
 
-
 def write_json(path: Path, value) -> None:
     path.write_text(json.dumps(value, indent=2))
-
 
 def agent_config() -> dict:
     return {
@@ -116,7 +113,6 @@ def agent_config() -> dict:
         "tts": {"voice_id": "EXAVITQu4vr4xnSDxMaL"},
     }
 
-
 def ensure_agent() -> str:
     saved = read_json(AGENT_FILE, None)
     if saved and saved.get("agent_id"):
@@ -136,32 +132,26 @@ def ensure_agent() -> str:
     write_json(AGENT_FILE, {"agent_id": agent_id, "name": AGENT_NAME, "config_version": AGENT_CONFIG_VERSION})
     return agent_id
 
-
 class SessionIn(BaseModel):
     title: str
     text: str
-
 
 class NoteIn(BaseModel):
     title: str
     text: str
 
-
 class InstructionIn(BaseModel):
     instruction: str
     session: str | None = None
-
 
 def slugify(title: str) -> str:
     slug = "".join(c.lower() if c.isalnum() else "-" for c in title).strip("-")
     return "-".join(s for s in slug.split("-") if s)[:60] or "note"
 
-
 _outbox_lock = threading.Lock()
 _bridges_lock = threading.Lock()
 OUTBOX_POLL_S = float(os.getenv("OUTBOX_POLL_SECONDS", "3"))
 OUTBOX_TARGET_CWD = os.getenv("OUTBOX_TARGET_CWD")
-
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -169,13 +159,9 @@ async def lifespan(_app):
     threading.Thread(target=_outbox_worker, daemon=True).start()
     yield
 
-
 app = FastAPI(lifespan=lifespan)
 
-# Optional bearer auth for every /api/* route. Set SESSION_VOICE_TOKEN (the
-# LAN script generates one) to require it; unset = open for localhost dev.
 AUTH_TOKEN = os.getenv("SESSION_VOICE_TOKEN")
-
 
 @app.middleware("http")
 async def _require_token(request: Request, call_next):
@@ -183,7 +169,6 @@ async def _require_token(request: Request, call_next):
         if request.headers.get("authorization") != f"Bearer {AUTH_TOKEN}":
             return JSONResponse({"detail": "unauthorized"}, status_code=401)
     return await call_next(request)
-
 
 @app.post("/api/notes", status_code=201)
 def save_note(body: NoteIn):
@@ -193,7 +178,6 @@ def save_note(body: NoteIn):
     path = notes_dir / f"{ts}-{slugify(body.title)}.md"
     path.write_text(f"# {body.title}\n\n{body.text}\n")
     return {"path": str(path)}
-
 
 @app.post("/api/instructions", status_code=201)
 def send_instruction(body: InstructionIn):
@@ -210,15 +194,12 @@ def send_instruction(body: InstructionIn):
         write_json(OUTBOX_FILE, outbox)
     return item
 
-
 @app.get("/api/outbox")
 def list_outbox():
     return read_json(OUTBOX_FILE, [])
 
-
 class OutboxSendIn(BaseModel):
     cwd: str | None = None
-
 
 def _outbox_update(item_id: str, **fields):
     with _outbox_lock:
@@ -229,9 +210,7 @@ def _outbox_update(item_id: str, **fields):
             write_json(OUTBOX_FILE, outbox)
     return item
 
-
 def _outbox_claim() -> dict | None:
-    """Take the oldest queued item into 'processing', or None."""
     with _outbox_lock:
         outbox = read_json(OUTBOX_FILE, [])
         item = next((i for i in outbox if i["status"] == "queued"), None)
@@ -240,9 +219,7 @@ def _outbox_claim() -> dict | None:
             write_json(OUTBOX_FILE, outbox)
     return item
 
-
 def _outbox_reset_stale() -> None:
-    """Requeue items left 'processing' by a previous run."""
     with _outbox_lock:
         outbox = read_json(OUTBOX_FILE, [])
         stale = [i for i in outbox if i["status"] == "processing"]
@@ -251,14 +228,8 @@ def _outbox_reset_stale() -> None:
         if stale:
             write_json(OUTBOX_FILE, outbox)
 
-
 def _outbox_target(item: dict) -> str | None:
-    """Repo the instruction runs in: a live bridge whose directory name
-    matches the item's session, else a sibling directory of the server cwd,
-    else OUTBOX_TARGET_CWD, else the server cwd itself."""
     name = item.get("session")
-    # Only simple directory names may target a sibling repo; anything with
-    # a separator or dot-segment could escape the sibling allowlist.
     if name and Path(name).name == name and name not in (".", ".."):
         with _bridges_lock:
             keys = list(_devin_bridges)
@@ -269,7 +240,6 @@ def _outbox_target(item: dict) -> str | None:
         if sibling.is_dir():
             return str(sibling)
     return OUTBOX_TARGET_CWD
-
 
 def _outbox_deliver(item: dict) -> None:
     try:
@@ -292,7 +262,6 @@ def _outbox_deliver(item: dict) -> None:
         reply=r.get("reply", "")[:300],
     )
 
-
 def _outbox_worker() -> None:
     while True:
         item = None
@@ -310,10 +279,8 @@ def _outbox_worker() -> None:
                     pass
             time.sleep(OUTBOX_POLL_S)
 
-
 @app.post("/api/outbox/{item_id}/send")
 def outbox_send(item_id: str, body: OutboxSendIn):
-    """Dispatch one queued or failed instruction to a Devin session the caller picks."""
     with _outbox_lock:
         outbox = read_json(OUTBOX_FILE, [])
         item = next((i for i in outbox if i["id"] == item_id), None)
@@ -341,7 +308,6 @@ def outbox_send(item_id: str, body: OutboxSendIn):
     )
     return {"status": "sent", "sentTo": bridge.cwd, "reply": r.get("reply", "")[:300]}
 
-
 @app.get("/api/scribe-token")
 def scribe_token():
     try:
@@ -350,18 +316,14 @@ def scribe_token():
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
-
 class DevinStartIn(BaseModel):
     cwd: str | None = None
-
 
 class DevinChatIn(BaseModel):
     text: str
     cwd: str | None = None
 
-
 _devin_bridges: dict[str, AcpBridge] = {}
-
 
 def _devin_bridge_for(cwd: str | None) -> AcpBridge:
     d = Path(cwd).expanduser().resolve() if cwd else Path.cwd()
@@ -379,16 +341,13 @@ def _devin_bridge_for(cwd: str | None) -> AcpBridge:
             _devin_bridges[key] = bridge
     return bridge
 
-
 @app.post("/api/devin/session", status_code=201)
 def devin_session(body: DevinStartIn):
     bridge = _devin_bridge_for(body.cwd)
     return {"sessionId": bridge.session_id, "cwd": bridge.cwd, "model": bridge.model}
 
-
 @app.get("/api/devin/workdirs")
 def devin_workdirs():
-    """Repo dirs the Devin session can run in: server cwd + its siblings."""
     cwd = Path.cwd()
     dirs = [str(cwd)] + sorted(
         str(p)
@@ -396,7 +355,6 @@ def devin_workdirs():
         if p.is_dir() and not p.name.startswith(".") and p != cwd
     )
     return dirs
-
 
 @app.get("/api/devin/status")
 def devin_status():
@@ -406,7 +364,6 @@ def devin_status():
         {"cwd": k, "sessionId": b.session_id, "model": b.model, "alive": b.alive}
         for k, b in bridges
     ]
-
 
 @app.post("/api/devin/chat")
 def devin_chat(body: DevinChatIn):
@@ -427,12 +384,10 @@ def devin_chat(body: DevinChatIn):
     except AcpError as e:
         raise HTTPException(status_code=502, detail=str(e))
 
-
 class TranscriptIn(BaseModel):
     title: str
     text: str
     path: str | None = None
-
 
 @app.post("/api/transcripts", status_code=201)
 def save_transcript(body: TranscriptIn):
@@ -448,16 +403,13 @@ def save_transcript(body: TranscriptIn):
     path.write_text(f"# {body.title}\n\n{body.text}\n")
     return {"path": str(path)}
 
-
 class ChatIn(BaseModel):
     system: str
     messages: list[dict]
     provider: str | None = None
     model: str | None = None
 
-
 def llm_providers_list():
-    """Resolve each provider's base/key."""
     return {
         "openrouter": {
             "base": os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1"),
@@ -469,11 +421,9 @@ def llm_providers_list():
         },
     }
 
-
 def openrouter_models():
     env = os.getenv("LLM_MODELS") or os.getenv("LLM_MODEL") or "openai/gpt-4o-mini"
     return [m.strip() for m in env.split(",") if m.strip()]
-
 
 def ollama_models():
     host = llm_providers_list()["ollama"]["base"].removesuffix("/v1")
@@ -482,7 +432,6 @@ def ollama_models():
         return [m["name"] for m in r.json().get("models", [])]
     except Exception:
         return []
-
 
 @app.get("/api/llm/providers")
 def llm_providers():
@@ -513,7 +462,6 @@ def llm_providers():
         )
     return out
 
-
 @app.post("/api/llm/chat")
 def llm_chat(body: ChatIn):
     pid = body.provider or "openrouter"
@@ -541,7 +489,6 @@ def llm_chat(body: ChatIn):
     msgs = [{"role": "system", "content": body.system}] + body.messages
     try:
         if pid == "ollama":
-            # Native /api/chat + think:false skips chain-of-thought; /v1 keeps it (~25x slower)
             host = cfg["base"].removesuffix("/v1")
             r = httpx.post(
                 f"{host}/api/chat",
@@ -581,7 +528,6 @@ def llm_chat(body: ChatIn):
         )
     return {"reply": content, "model": model}
 
-
 @app.get("/api/quota")
 def quota():
     try:
@@ -596,7 +542,6 @@ def quota():
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
-
 @app.get("/api/agent")
 def get_agent():
     try:
@@ -604,11 +549,9 @@ def get_agent():
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
-
 @app.get("/api/sessions")
 def list_sessions():
     return read_json(SESSIONS_FILE, [])
-
 
 @app.post("/api/sessions", status_code=201)
 def create_session(body: SessionIn):
@@ -623,7 +566,6 @@ def create_session(body: SessionIn):
     write_json(SESSIONS_FILE, sessions)
     return session
 
-
 @app.delete("/api/sessions/{session_id}", status_code=204)
 def delete_session(session_id: str):
     sessions = read_json(SESSIONS_FILE, [])
@@ -632,10 +574,8 @@ def delete_session(session_id: str):
         raise HTTPException(status_code=404, detail="not found")
     write_json(SESSIONS_FILE, remaining)
 
-
 @app.get("/")
 def index():
     return FileResponse("public/index.html")
-
 
 app.mount("/", StaticFiles(directory="public"), name="static")
