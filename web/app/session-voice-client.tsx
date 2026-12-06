@@ -7,6 +7,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
+import ModeToggle from "@/components/layout/mode-toggle";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -694,9 +695,12 @@ export default function SessionVoiceClient() {
               </p>
             </div>
           </div>
-          <Button variant="outline" size="sm" asChild>
-            <a href="/transcribe">Live transcript</a>
-          </Button>
+          <div className="flex items-center gap-1">
+            <Button variant="outline" size="sm" asChild>
+              <a href="/transcribe">Live transcript</a>
+            </Button>
+            <ModeToggle />
+          </div>
         </div>
       </header>
 
