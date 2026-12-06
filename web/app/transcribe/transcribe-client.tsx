@@ -9,13 +9,25 @@ import {
 } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 const TARGET_RATE = 16000;
-
-const selectCls =
-  "h-8 rounded-lg border border-input bg-card px-2.5 text-sm text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50";
 
 function downsample(float32: Float32Array, fromRate: number, toRate: number) {
   const ratio = fromRate / toRate;
@@ -69,7 +81,7 @@ export default function TranscribeClient() {
     stopAll();
     setStatus("Connecting...");
     const { apiFetch } = await bv();
-    const quota = await (await apiFetch("/api/quota")).json();
+    const quota: any = await (await apiFetch("/api/quota")).json();
     if (quota.remaining <= 0) {
       const when = quota.resetsAt
         ? new Date(quota.resetsAt * 1000).toLocaleDateString()
@@ -79,7 +91,9 @@ export default function TranscribeClient() {
       );
       return;
     }
-    const { token } = await (await apiFetch("/api/scribe-token")).json();
+    const { token }: any = await (
+      await apiFetch("/api/scribe-token")
+    ).json();
     const { Scribe, RealtimeEvents, CommitStrategy } = await el();
 
     const connection = (connectionRef.current = Scribe.connect({
@@ -231,7 +245,7 @@ export default function TranscribeClient() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title: title.trim() || "live transcript", text }),
     });
-    const { path } = await res.json();
+    const { path }: any = await res.json();
     setStatus(`Saved to ${path}`);
   }
 
@@ -250,7 +264,7 @@ export default function TranscribeClient() {
         usable(saved) ? saved! : first ? `${first.provider}|${first.model}` : "",
       );
       try {
-        const q = await (await apiFetch("/api/quota")).json();
+        const q: any = await (await apiFetch("/api/quota")).json();
         if (!mounted) return;
         if (q.remaining <= 0) {
           const when = q.resetsAt
@@ -273,13 +287,33 @@ export default function TranscribeClient() {
 
   return (
     <>
-      <header className="border-b border-border bg-card py-1.5">
-        <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-2">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">Live transcript</h1>
-            <p className="mt-0.5 text-sm text-muted-foreground">
-              Realtime speech-to-text for meetings and calls.
-            </p>
+      <header className="border-b bg-card">
+        <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-3">
+          <div className="flex items-center gap-3">
+            <div className="flex size-9 items-center justify-center rounded-lg border bg-muted/50">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                className="size-4.5 text-foreground"
+              >
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" y1="19" x2="12" y2="22" />
+              </svg>
+            </div>
+            <div>
+              <h1 className="text-base font-semibold tracking-tight">
+                Live transcript
+              </h1>
+              <p className="text-xs text-muted-foreground">
+                Realtime speech-to-text for meetings and calls.
+              </p>
+            </div>
           </div>
           <Button variant="outline" size="sm" render={<a href="/" />}>
             Session Voice
@@ -287,50 +321,58 @@ export default function TranscribeClient() {
         </div>
       </header>
 
-      <div className="mx-auto flex max-w-2xl flex-col gap-4 px-4 pt-4 pb-8">
+      <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
         <section className="flex flex-col gap-4">
           <div>
-            <h2 className="text-lg font-semibold tracking-tight">
+            <h2 className="text-base font-semibold tracking-tight">
               Pick a transcription source
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Scribe is more accurate and spends voice credits. Browser speech is free
-              and runs on-device.
+              Scribe is more accurate and spends voice credits. Browser speech
+              is free and runs on-device.
             </p>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Card className="gap-3 p-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold">ElevenLabs Scribe</span>
-                <Badge>Recommended</Badge>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Cloud transcription for calls, meetings, and noisy audio.
-              </p>
-              <dl className="flex flex-col gap-2 border-t border-border pt-3">
-                {[
-                  ["Accuracy", "Highest"],
-                  ["Cost", "Voice credits"],
-                  ["Needs", "Mic or tab audio"],
-                ].map(([dt, dd]) => (
-                  <div key={dt} className="flex items-baseline justify-between gap-3">
-                    <dt className="text-[0.6875rem] font-medium tracking-wide text-muted-foreground uppercase">
-                      {dt}
-                    </dt>
-                    <dd className="text-right text-[0.8125rem]">{dd}</dd>
-                  </div>
-                ))}
-              </dl>
-              <div className="flex gap-2 pt-1">
+            <Card size="sm">
+              <CardHeader>
+                <CardTitle className="text-sm">ElevenLabs Scribe</CardTitle>
+                <CardAction>
+                  <Badge>Recommended</Badge>
+                </CardAction>
+                <CardDescription className="text-xs">
+                  Cloud transcription for calls, meetings, and noisy audio.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <dl className="flex flex-col gap-2 border-t border-border pt-3">
+                  {[
+                    ["Accuracy", "Highest"],
+                    ["Cost", "Voice credits"],
+                    ["Needs", "Mic or tab audio"],
+                  ].map(([dt, dd]) => (
+                    <div
+                      key={dt}
+                      className="flex items-baseline justify-between gap-3"
+                    >
+                      <dt className="text-xs text-muted-foreground">{dt}</dt>
+                      <dd className="text-right text-xs font-medium">{dd}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </CardContent>
+              <CardFooter className="gap-2">
                 <Button
                   size="sm"
-                  className="grow"
+                  className="flex-1"
                   disabled={scribeDisabled}
                   title={scribeTitle || undefined}
                   onClick={() =>
                     start(() =>
                       navigator.mediaDevices.getUserMedia({
-                        audio: { echoCancellation: true, noiseSuppression: true },
+                        audio: {
+                          echoCancellation: true,
+                          noiseSuppression: true,
+                        },
                       }),
                     )
                   }
@@ -340,7 +382,7 @@ export default function TranscribeClient() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="grow"
+                  className="flex-1"
                   disabled={scribeDisabled}
                   title={scribeTitle || undefined}
                   onClick={() =>
@@ -354,43 +396,48 @@ export default function TranscribeClient() {
                 >
                   Share meeting audio
                 </Button>
-              </div>
+              </CardFooter>
             </Card>
-            <Card className="gap-3 p-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold">Browser speech</span>
-                <Badge variant="outline">Free</Badge>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                On-device recognition, no credits spent.
-              </p>
-              <dl className="flex flex-col gap-2 border-t border-border pt-3">
-                {[
-                  ["Accuracy", "Good"],
-                  ["Cost", "None"],
-                  ["Needs", "Chrome or Edge"],
-                ].map(([dt, dd]) => (
-                  <div key={dt} className="flex items-baseline justify-between gap-3">
-                    <dt className="text-[0.6875rem] font-medium tracking-wide text-muted-foreground uppercase">
-                      {dt}
-                    </dt>
-                    <dd className="text-right text-[0.8125rem]">{dd}</dd>
-                  </div>
-                ))}
-              </dl>
-              <div className="flex gap-2 pt-1">
+            <Card size="sm">
+              <CardHeader>
+                <CardTitle className="text-sm">Browser speech</CardTitle>
+                <CardAction>
+                  <Badge variant="outline">Free</Badge>
+                </CardAction>
+                <CardDescription className="text-xs">
+                  On-device recognition, no credits spent.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <dl className="flex flex-col gap-2 border-t border-border pt-3">
+                  {[
+                    ["Accuracy", "Good"],
+                    ["Cost", "None"],
+                    ["Needs", "Chrome or Edge"],
+                  ].map(([dt, dd]) => (
+                    <div
+                      key={dt}
+                      className="flex items-baseline justify-between gap-3"
+                    >
+                      <dt className="text-xs text-muted-foreground">{dt}</dt>
+                      <dd className="text-right text-xs font-medium">{dd}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </CardContent>
+              <CardFooter className="gap-2">
                 <Button
                   variant="outline"
                   size="sm"
-                  className="grow"
+                  className="flex-1"
                   onClick={startBrowser}
                 >
                   Start browser transcription
                 </Button>
-              </div>
+              </CardFooter>
             </Card>
           </div>
-          <div className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
+          <div className="flex min-h-5 items-center gap-1.5 text-sm text-muted-foreground">
             {statusState && (
               <span
                 className={`size-2 shrink-0 animate-pulse rounded-full ${
@@ -402,39 +449,36 @@ export default function TranscribeClient() {
           </div>
         </section>
 
-        <Card className="gap-0 p-0">
+        <Card size="sm">
           <Accordion>
             <AccordionItem value="help" className="border-b-0">
-              <div className="px-5 py-3">
-                <AccordionTrigger className="py-0">
-                  Which source should I pick?
-                </AccordionTrigger>
-              </div>
-              <AccordionContent className="flex flex-col gap-2 px-5 pb-4 text-sm text-muted-foreground">
+              <AccordionTrigger className="px-4 py-3 hover:no-underline">
+                Which source should I pick?
+              </AccordionTrigger>
+              <AccordionContent className="flex flex-col gap-2 px-4 pb-4 text-sm text-muted-foreground">
                 <p>
-                  <strong>Online meeting in a browser tab:</strong> choose &quot;Share
-                  meeting audio&quot; and pick the tab with &quot;Also share tab
-                  audio&quot; checked.
+                  <strong>Online meeting in a browser tab:</strong> choose
+                  &quot;Share meeting audio&quot; and pick the tab with
+                  &quot;Also share tab audio&quot; checked.
                 </p>
                 <p>
                   <strong>Meeting app (Zoom/Teams) or in person:</strong> choose
-                  &quot;Use microphone&quot;, or share system audio if your browser
-                  offers it.
+                  &quot;Use microphone&quot;, or share system audio if your
+                  browser offers it.
                 </p>
                 <p>
-                  <strong>Phone call:</strong> route the call through this device first,
-                  then use either option.
+                  <strong>Phone call:</strong> route the call through this
+                  device first, then use either option.
                 </p>
               </AccordionContent>
             </AccordionItem>
           </Accordion>
         </Card>
 
-        <section className="flex flex-col gap-4">
-          <Card className="gap-0 p-0">
-            <div className="flex items-center gap-3 px-5 pt-4">
-              <strong className="text-sm">Transcript</strong>
-              <span className="flex-1 text-sm text-muted-foreground">{partial}</span>
+        <Card>
+          <CardHeader>
+            <CardTitle>Transcript</CardTitle>
+            <CardAction>
               <Button
                 variant="secondary"
                 size="sm"
@@ -446,55 +490,77 @@ export default function TranscribeClient() {
               >
                 Stop
               </Button>
-            </div>
-            <div className="min-h-32 px-5 py-3 text-sm whitespace-pre-wrap">
-              {transcript || (
-                <span className="text-muted-foreground">
-                  Transcribed text will appear here.
-                </span>
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            <div className="flex min-h-32 flex-col gap-2 text-sm whitespace-pre-wrap">
+              {partial && (
+                <span className="text-muted-foreground">{partial}</span>
+              )}
+              {transcript ? (
+                transcript
+              ) : (
+                !partial && (
+                  <span className="text-muted-foreground">
+                    Transcribed text will appear here.
+                  </span>
+                )
               )}
             </div>
-            <div className="flex items-center gap-3 px-5 pb-4">
-              <Input
-                className="flex-1"
-                placeholder="Transcript title (optional)"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={saveDisabled}
-                onClick={saveTranscript}
-              >
-                Save transcript
-              </Button>
-            </div>
-          </Card>
-        </section>
+          </CardContent>
+          <CardFooter className="gap-2">
+            <Input
+              className="flex-1"
+              placeholder="Transcript title (optional)"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={saveDisabled}
+              onClick={saveTranscript}
+            >
+              Save transcript
+            </Button>
+          </CardFooter>
+        </Card>
 
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span>Shared voice model (also used by &quot;Discuss (browser)&quot;):</span>
-          <select
-            className={`${selectCls} w-auto`}
-            title="Model used by 'Discuss (browser)' on the sessions page. STT itself is browser-native."
+          <span>
+            Shared voice model (also used by &quot;Discuss (browser)&quot;):
+          </span>
+          <Select
+            items={providers.map((p) => ({
+              value: `${p.provider}|${p.model}`,
+              label: p.available ? p.label : `${p.label} (unavailable)`,
+            }))}
             value={brain}
-            disabled={brainDisabled}
-            onChange={(e) => {
-              setBrain(e.target.value);
-              localStorage.setItem("session-voice:brain", e.target.value);
+            onValueChange={(v) => {
+              if (!v) return;
+              setBrain(v);
+              localStorage.setItem("session-voice:brain", v);
             }}
+            disabled={brainDisabled}
           >
-            {providers.map((p) => (
-              <option
-                key={`${p.provider}|${p.model}`}
-                value={`${p.provider}|${p.model}`}
-                disabled={!p.available}
-              >
-                {p.available ? p.label : `${p.label} (unavailable)`}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              size="sm"
+              aria-label="Model used by Discuss (browser) on the sessions page. STT itself is browser-native."
+            >
+              <SelectValue placeholder="Model" />
+            </SelectTrigger>
+            <SelectContent>
+              {providers.map((p) => (
+                <SelectItem
+                  key={`${p.provider}|${p.model}`}
+                  value={`${p.provider}|${p.model}`}
+                  disabled={!p.available}
+                >
+                  {p.available ? p.label : `${p.label} (unavailable)`}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       </div>
     </>

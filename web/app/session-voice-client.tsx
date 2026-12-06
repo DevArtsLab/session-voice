@@ -8,9 +8,24 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 
 type Msg = { id: number; who: string; msg: string; live?: boolean };
@@ -32,9 +47,6 @@ type OutboxItem = {
 };
 
 let msgId = 0;
-
-const selectCls =
-  "h-8 rounded-lg border border-input bg-card px-2.5 text-sm text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50";
 
 const companionSystem = (s: SessionItem) =>
   `You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
@@ -605,7 +617,8 @@ export default function SessionVoiceClient() {
       if (!mounted) return;
       setWorkdirs(dirs);
       const savedCwd = localStorage.getItem(DEVIN_CWD_KEY);
-      if (dirs.some((d: Workdir) => d.path === savedCwd)) setDevinCwd(savedCwd!);
+      if (savedCwd && dirs.some((d: Workdir) => d.path === savedCwd))
+        setDevinCwd(savedCwd);
       else if (dirs[0]) setDevinCwd(dirs[0].path);
       loadSessions();
       loadOutbox();
@@ -624,7 +637,8 @@ export default function SessionVoiceClient() {
     localStorage.setItem(ENGINE_KEY, v);
     const saved = localStorage.getItem(BRAIN_KEY);
     const ok = providers.some(
-      (p) => p.available && `${p.provider}|${p.model}` === saved && p.provider === v,
+      (p) =>
+        p.available && `${p.provider}|${p.model}` === saved && p.provider === v,
     );
     const first = providers.find((p) => p.available && p.provider === v);
     setBrain(ok ? saved! : first ? `${first.provider}|${first.model}` : "");
@@ -650,12 +664,17 @@ export default function SessionVoiceClient() {
   const brainDisabled =
     engine === "elevenlabs" || !brainOptions.some((p) => p.available);
 
+  const devinCwdItems = workdirs.map((d, i) => ({
+    value: d.path,
+    label: `${d.name}${i === 0 ? " (this project)" : ""}${d.sessionId ? ` - resumes ${d.sessionId}` : ""}`,
+  }));
+
   return (
     <>
-      <header className="border-b border-border bg-card py-1.5">
-        <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-2">
-          <div>
-            <div className="flex items-center gap-2.5">
+      <header className="border-b bg-card">
+        <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-3">
+          <div className="flex items-center gap-3">
+            <div className="flex size-9 items-center justify-center rounded-lg border bg-muted/50">
               <svg
                 viewBox="0 0 24 24"
                 fill="none"
@@ -664,17 +683,21 @@ export default function SessionVoiceClient() {
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
-                className="size-5 shrink-0 text-primary"
+                className="size-4.5 text-foreground"
               >
                 <rect x="9" y="2" width="6" height="12" rx="3" />
                 <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
                 <line x1="12" y1="18" x2="12" y2="22" />
               </svg>
-              <h1 className="text-xl font-semibold tracking-tight">Session Voice</h1>
             </div>
-            <p className="mt-0.5 text-sm text-muted-foreground">
-              Talk to Devin hands-free, or talk through long sessions.
-            </p>
+            <div>
+              <h1 className="text-base font-semibold tracking-tight">
+                Session Voice
+              </h1>
+              <p className="text-xs text-muted-foreground">
+                Talk to Devin hands-free, or talk through long sessions.
+              </p>
+            </div>
           </div>
           <Button variant="outline" size="sm" render={<a href="/transcribe" />}>
             Live transcript
@@ -682,152 +705,164 @@ export default function SessionVoiceClient() {
         </div>
       </header>
 
-      <div className="mx-auto flex max-w-2xl flex-col gap-4 px-4 pt-4 pb-8">
-        <Card className="gap-4 p-5">
-          <div>
-            <h2 className="text-lg font-semibold tracking-tight">Talk to Devin</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Start a voice conversation with a Devin coding session. It can read and
-              edit code in the repo you pick.
-            </p>
-          </div>
+      <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
+        <Card>
+          <CardHeader>
+            <CardTitle>Talk to Devin</CardTitle>
+            <CardDescription>
+              Start a voice conversation with a Devin coding session. It can
+              read and edit code in the repo you pick.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1.5">
+              <Label id="repo-label">Repo for Devin to work in</Label>
+              <Select
+                items={devinCwdItems}
+                value={devinCwd}
+                onValueChange={(v) => {
+                  if (!v) return;
+                  setDevinCwd(v);
+                  localStorage.setItem(DEVIN_CWD_KEY, v);
+                  loadDevinStatus();
+                }}
+              >
+                <SelectTrigger
+                  className="w-full"
+                  aria-labelledby="repo-label"
+                >
+                  <SelectValue placeholder="Pick a repo" />
+                </SelectTrigger>
+                <SelectContent>
+                  {devinCwdItems.map((d) => (
+                    <SelectItem key={d.value} value={d.value}>
+                      {d.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                onClick={startDevinConversation}
+                variant={devinVoiceActive ? "secondary" : "default"}
+              >
+                {devinVoiceActive ? "Stop voice chat" : "Start voice chat"}
+              </Button>
+              <Input
+                className="min-w-40 flex-1"
+                placeholder="type or dictate, then Enter or Send"
+                value={devinText}
+                onChange={(e) => setDevinText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") sendDevinText();
+                }}
+              />
+              <Button variant="outline" size="sm" onClick={sendDevinText}>
+                Send
+              </Button>
+              <Button
+                variant={speakReplies ? "secondary" : "outline"}
+                size="sm"
+                onClick={toggleSpeakReplies}
+              >
+                Speak replies
+              </Button>
+            </div>
+          </CardContent>
           {devinStatus && (
-            <div className="text-xs text-muted-foreground">{devinStatus}</div>
+            <CardFooter className="text-xs text-muted-foreground">
+              {devinStatus}
+            </CardFooter>
           )}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="devinCwd" className="text-sm">
-              Repo for Devin to work in
-            </Label>
-            <select
-              id="devinCwd"
-              className={selectCls}
-              value={devinCwd}
-              onChange={(e) => {
-                setDevinCwd(e.target.value);
-                localStorage.setItem(DEVIN_CWD_KEY, e.target.value);
-                loadDevinStatus();
-              }}
-            >
-              {workdirs.map((d, i) => (
-                <option key={d.path} value={d.path} title={d.path}>
-                  {d.name}
-                  {i === 0 ? " (this project)" : ""}
-                  {d.sessionId ? ` - resumes ${d.sessionId}` : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              onClick={startDevinConversation}
-              variant={devinVoiceActive ? "secondary" : "default"}
-            >
-              {devinVoiceActive ? "Stop voice chat" : "Start voice chat"}
-            </Button>
-            <Input
-              className="min-w-0 flex-1"
-              placeholder="type or dictate, then Enter or Send"
-              value={devinText}
-              onChange={(e) => setDevinText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") sendDevinText();
-              }}
-            />
-            <Button variant="outline" size="sm" onClick={sendDevinText}>
-              Send
-            </Button>
-            <Button
-              variant={speakReplies ? "secondary" : "outline"}
-              size="sm"
-              onClick={toggleSpeakReplies}
-            >
-              Speak replies
-            </Button>
-          </div>
         </Card>
 
-        <Card className="gap-0 p-0">
-          <div className="flex items-center gap-3 px-5 pt-4">
-            <h2 className="text-lg font-semibold tracking-tight">Conversation</h2>
-            <span
-              className="flex min-h-6 flex-1 items-center gap-1.5 text-sm font-medium text-muted-foreground"
-              data-state={statusState ?? undefined}
-            >
-              {statusState && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Conversation</CardTitle>
+            <CardAction>
+              <div className="flex items-center gap-2">
                 <span
-                  className={`size-2 shrink-0 animate-pulse rounded-full ${
-                    statusState === "listening"
-                      ? "bg-emerald-500"
-                      : statusState === "speaking"
-                        ? "bg-primary"
-                        : "bg-amber-500"
-                  }`}
-                />
-              )}
-              {statusText}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={saveDisabled}
-              onClick={saveConversation}
-            >
-              Save transcript
-            </Button>
-            {endVisible && (
-              <Button variant="secondary" size="sm" onClick={onEnd}>
-                End conversation
-              </Button>
-            )}
-          </div>
-          <div
-            ref={logRef}
-            className="flex max-h-96 flex-col gap-2 overflow-y-auto px-5 pt-3 pb-5"
-          >
-            {msgs.length === 0 && (
-              <p className="px-4 py-7 text-center text-sm text-muted-foreground">
-                Nothing here yet. Start a voice chat above, or discuss a saved session
-                below.
-              </p>
-            )}
-            {msgs.map((m) => (
-              <div
-                key={m.id}
-                className={`max-w-[85%] rounded-xl px-3 py-1.5 text-sm leading-normal wrap-anywhere whitespace-pre-wrap ${
-                  m.who === "You"
-                    ? "self-end bg-primary text-primary-foreground"
-                    : m.who === "Tool" || m.who === "Tools"
-                      ? "self-center px-2 py-0.5 text-center text-xs text-muted-foreground"
-                      : "self-start bg-secondary"
-                } ${m.live ? "opacity-55" : ""}`}
-              >
-                <span
-                  className={`mb-0.5 block text-[0.65rem] font-semibold tracking-wide uppercase ${
-                    m.who === "You"
-                      ? "text-primary-foreground/70"
-                      : "text-muted-foreground"
-                  }`}
+                  className="mr-1 flex items-center gap-1.5 text-sm text-muted-foreground"
+                  data-state={statusState ?? undefined}
                 >
-                  {m.who}
+                  {statusState && (
+                    <span
+                      className={`size-2 animate-pulse rounded-full ${
+                        statusState === "listening"
+                          ? "bg-emerald-500"
+                          : statusState === "speaking"
+                            ? "bg-primary"
+                            : "bg-amber-500"
+                      }`}
+                    />
+                  )}
+                  {statusText}
                 </span>
-                <span>{m.msg}</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={saveDisabled}
+                  onClick={saveConversation}
+                >
+                  Save transcript
+                </Button>
+                {endVisible && (
+                  <Button variant="secondary" size="sm" onClick={onEnd}>
+                    End conversation
+                  </Button>
+                )}
               </div>
-            ))}
-          </div>
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            <div
+              ref={logRef}
+              className="flex max-h-96 min-h-32 flex-col gap-2 overflow-y-auto"
+            >
+              {msgs.length === 0 && (
+                <p className="flex flex-1 items-center justify-center py-8 text-center text-sm text-muted-foreground">
+                  Nothing here yet. Start a voice chat above, or discuss a saved
+                  session below.
+                </p>
+              )}
+              {msgs.map((m) => (
+                <div
+                  key={m.id}
+                  className={`max-w-[85%] rounded-xl px-3.5 py-2 text-sm leading-normal wrap-anywhere whitespace-pre-wrap ${
+                    m.who === "You"
+                      ? "self-end bg-primary text-primary-foreground"
+                      : m.who === "Tool" || m.who === "Tools"
+                        ? "self-center px-2 py-0.5 text-center text-xs text-muted-foreground"
+                        : "self-start bg-secondary"
+                  } ${m.live ? "opacity-55" : ""}`}
+                >
+                  <span
+                    className={`mb-0.5 block text-[0.65rem] font-semibold tracking-wide uppercase ${
+                      m.who === "You"
+                        ? "text-primary-foreground/70"
+                        : "text-muted-foreground"
+                    }`}
+                  >
+                    {m.who}
+                  </span>
+                  <span>{m.msg}</span>
+                </div>
+              ))}
+            </div>
+          </CardContent>
         </Card>
 
         {outbox.length > 0 && (
-          <Card className="gap-4 p-4">
-            <div>
-              <h2 className="text-[0.6875rem] font-semibold tracking-[0.1em] text-muted-foreground uppercase">
-                Instructions queued for Devin
-              </h2>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Instructions saved during a conversation get sent to a Devin session
-                automatically.
-              </p>
-            </div>
-            <div className="flex flex-col gap-2">
+          <Card size="sm">
+            <CardHeader>
+              <CardTitle>Instructions queued for Devin</CardTitle>
+              <CardDescription>
+                Instructions saved during a conversation get sent to a Devin
+                session automatically.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-2.5">
               {outbox.map((i) => (
                 <div key={i.id} className="flex items-center gap-3">
                   <span className="min-w-0 flex-1 text-sm">
@@ -851,25 +886,28 @@ export default function SessionVoiceClient() {
                   )}
                 </div>
               ))}
-            </div>
+            </CardContent>
           </Card>
         )}
 
         <section className="flex flex-col gap-4">
           <div>
-            <h2 className="text-lg font-semibold tracking-tight">Session reader</h2>
+            <h2 className="text-base font-semibold tracking-tight">
+              Session reader
+            </h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Save a long text session, then discuss it by voice instead of reading it.
+              Save a long text session, then discuss it by voice instead of
+              reading it.
             </p>
           </div>
 
-          <Card className="gap-0 p-0">
+          <Card size="sm">
             <Accordion>
               <AccordionItem value="add" className="border-b-0">
-                <div className="px-5 py-3">
-                  <AccordionTrigger className="py-0">Add a session</AccordionTrigger>
-                </div>
-                <AccordionContent className="flex flex-col gap-3 px-5 pb-4">
+                <AccordionTrigger className="px-4 py-3 hover:no-underline">
+                  Add a session
+                </AccordionTrigger>
+                <AccordionContent className="flex flex-col gap-3 px-4 pb-4">
                   <Input
                     placeholder="Title (empty = auto-generated)"
                     value={newTitle}
@@ -891,64 +929,93 @@ export default function SessionVoiceClient() {
           </Card>
 
           <div className="flex items-center gap-2">
-            <span className="text-[0.6875rem] font-semibold tracking-[0.1em] whitespace-nowrap text-muted-foreground uppercase">
+            <span className="text-xs font-medium whitespace-nowrap text-muted-foreground">
               Answered by
             </span>
-            <select
-              className={`${selectCls} w-44 max-w-[40vw]`}
-              title="Voice engine used by Discuss"
+            <Select
+              items={engineOptions}
               value={engine}
-              onChange={(e) => onEngineChange(e.target.value)}
+              onValueChange={(v) => v && onEngineChange(v)}
             >
-              {engineOptions.map((o) => (
-                <option key={o.value} value={o.value} disabled={o.disabled}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-            <select
-              className={`${selectCls} w-64 max-w-[55vw]`}
-              title="Model used when the engine is OpenRouter or Ollama"
+              <SelectTrigger
+                size="sm"
+                className="w-44"
+                aria-label="Voice engine used by Discuss"
+              >
+                <SelectValue placeholder="Engine" />
+              </SelectTrigger>
+              <SelectContent>
+                {engineOptions.map((o) => (
+                  <SelectItem
+                    key={o.value}
+                    value={o.value}
+                    disabled={o.disabled}
+                  >
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              items={brainOptions.map((p) => ({
+                value: `${p.provider}|${p.model}`,
+                label: p.available ? p.label : `${p.label} (unavailable)`,
+              }))}
               value={brain}
+              onValueChange={(v) => v && onBrainChange(v)}
               disabled={brainDisabled}
-              onChange={(e) => onBrainChange(e.target.value)}
             >
-              {brainOptions.map((p) => (
-                <option
-                  key={`${p.provider}|${p.model}`}
-                  value={`${p.provider}|${p.model}`}
-                  disabled={!p.available}
-                >
-                  {p.available ? p.label : `${p.label} (unavailable)`}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger
+                size="sm"
+                className="w-64"
+                aria-label="Model used when the engine is OpenRouter or Ollama"
+              >
+                <SelectValue placeholder="Model" />
+              </SelectTrigger>
+              <SelectContent>
+                {brainOptions.map((p) => (
+                  <SelectItem
+                    key={`${p.provider}|${p.model}`}
+                    value={`${p.provider}|${p.model}`}
+                    disabled={!p.available}
+                  >
+                    {p.available ? p.label : `${p.label} (unavailable)`}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-3">
             {sessions.map((s) => (
-              <Card key={s.id} className="flex-row items-center gap-3 p-4">
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-sm font-semibold">{s.title}</h3>
-                  <p className="mt-1 font-mono text-xs text-muted-foreground tabular-nums">
-                    {s.text.length.toLocaleString()} chars -{" "}
-                    {new Date(s.createdAt).toLocaleString()}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  title="Talk through this session with the engine picked above"
-                  onClick={() =>
-                    engine === "elevenlabs"
-                      ? startConversation(s)
-                      : startBrowserConversation(s)
-                  }
-                >
-                  Discuss
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => deleteSession(s)}>
-                  Delete
-                </Button>
+              <Card key={s.id} size="sm">
+                <CardContent className="flex items-center gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium">{s.title}</div>
+                    <div className="mt-0.5 font-mono text-xs text-muted-foreground tabular-nums">
+                      {s.text.length.toLocaleString()} chars -{" "}
+                      {new Date(s.createdAt).toLocaleString()}
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    title="Talk through this session with the engine picked above"
+                    onClick={() =>
+                      engine === "elevenlabs"
+                        ? startConversation(s)
+                        : startBrowserConversation(s)
+                    }
+                  >
+                    Discuss
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => deleteSession(s)}
+                  >
+                    Delete
+                  </Button>
+                </CardContent>
               </Card>
             ))}
           </div>
