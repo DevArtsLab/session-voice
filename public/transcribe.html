@@ -4,6 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Live Transcript</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="/ui.css" />
   </head>
   <body>
@@ -20,47 +26,74 @@
     </header>
 
     <div class="container stack">
-      <section class="card stack" style="padding: 1.25rem 1.5rem">
+      <section class="stack">
         <div>
-          <h2>Start transcribing</h2>
+          <h2>Pick a transcription source</h2>
           <p class="muted text-sm" style="margin: 0.25rem 0 0">
-            Pick an audio source. Scribe is the most accurate and uses voice credits;
-            browser speech needs Chrome or Edge.
+            Scribe is more accurate and spends voice credits. Browser speech is free and
+            runs on-device.
           </p>
         </div>
-        <div class="subcard stack">
-          <div>
-            <strong class="text-sm">ElevenLabs Scribe</strong>
-            <p class="muted text-xs" style="margin: 0.15rem 0 0">
-              Most accurate transcription. Uses voice credits.
+        <div class="plan-grid">
+          <div class="card plan">
+            <div class="plan-head">
+              <span class="plan-name">ElevenLabs Scribe</span>
+              <span class="badge badge-brand">Recommended</span>
+            </div>
+            <p class="muted text-xs plan-desc">
+              Cloud transcription for calls, meetings, and noisy audio.
             </p>
+            <dl class="plan-specs">
+              <div class="spec">
+                <dt>Accuracy</dt>
+                <dd>Highest</dd>
+              </div>
+              <div class="spec">
+                <dt>Cost</dt>
+                <dd>Voice credits</dd>
+              </div>
+              <div class="spec">
+                <dt>Needs</dt>
+                <dd>Mic or tab audio</dd>
+              </div>
+            </dl>
+            <div class="plan-actions">
+              <button id="micBtn" class="btn btn-default btn-sm grow">
+                Use microphone
+              </button>
+              <button id="shareBtn" class="btn btn-outline btn-sm grow">
+                Share meeting audio
+              </button>
+            </div>
           </div>
-          <div class="row">
-            <button id="micBtn" class="btn btn-default">Use microphone</button>
-            <button id="shareBtn" class="btn btn-outline">Share meeting audio</button>
-          </div>
-        </div>
-        <div class="subcard stack">
-          <div>
-            <strong class="text-sm">Browser speech</strong>
-            <p class="muted text-xs" style="margin: 0.15rem 0 0">
-              Runs in Chrome or Edge. Uses no credits.
+          <div class="card plan">
+            <div class="plan-head">
+              <span class="plan-name">Browser speech</span>
+              <span class="badge badge-outline">Free</span>
+            </div>
+            <p class="muted text-xs plan-desc">
+              On-device recognition, no credits spent.
             </p>
+            <dl class="plan-specs">
+              <div class="spec">
+                <dt>Accuracy</dt>
+                <dd>Good</dd>
+              </div>
+              <div class="spec">
+                <dt>Cost</dt>
+                <dd>None</dd>
+              </div>
+              <div class="spec">
+                <dt>Needs</dt>
+                <dd>Chrome or Edge</dd>
+              </div>
+            </dl>
+            <div class="plan-actions">
+              <button id="browserBtn" class="btn btn-outline btn-sm grow">
+                Start browser transcription
+              </button>
+            </div>
           </div>
-          <div class="row">
-            <button id="browserBtn" class="btn btn-outline">
-              Start browser transcription
-            </button>
-          </div>
-        </div>
-        <div class="row">
-          <button id="stopBtn" class="btn btn-secondary" disabled>Stop</button>
-          <button id="saveBtn" class="btn btn-outline" disabled>Save transcript</button>
-          <input
-            id="title"
-            class="input grow"
-            placeholder="Transcript title (optional)"
-          />
         </div>
         <div id="status" class="text-sm"></div>
       </section>
@@ -87,8 +120,19 @@
         <div class="row" style="padding: 1rem 1.5rem 0">
           <strong>Transcript</strong>
           <span id="partial" class="text-sm grow"></span>
+          <button id="stopBtn" class="btn btn-secondary btn-sm" disabled>Stop</button>
         </div>
         <div id="transcript" class="transcript-area"></div>
+        <div class="row" style="padding: 0 1.5rem 1rem">
+          <input
+            id="title"
+            class="input grow"
+            placeholder="Transcript title (optional)"
+          />
+          <button id="saveBtn" class="btn btn-outline btn-sm" disabled>
+            Save transcript
+          </button>
+        </div>
       </section>
 
       <div class="row muted text-xs">
