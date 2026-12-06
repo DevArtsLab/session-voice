@@ -4,6 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Session Voice</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="/ui.css" />
   </head>
   <body>
@@ -55,14 +61,14 @@
             class="input grow"
             placeholder="type or dictate, then Enter or Send"
           />
-          <button id="devinSend" class="btn btn-default btn-sm">Send</button>
+          <button id="devinSend" class="btn btn-outline btn-sm">Send</button>
           <button id="devinSpeak" class="btn btn-outline btn-sm">Speak replies</button>
         </div>
       </section>
 
       <section class="card">
         <div class="row" style="padding: 1rem 1.5rem 0">
-          <strong>Conversation</strong>
+          <h2>Conversation</h2>
           <span id="status" class="text-sm grow"></span>
           <button id="saveConv" class="btn btn-outline btn-sm" disabled>
             Save transcript
@@ -76,7 +82,7 @@
 
       <section id="outboxCard" class="card stack" style="padding: 1rem 1.5rem" hidden>
         <div>
-          <h2 class="text-sm">Instructions queued for Devin</h2>
+          <h2 class="label-caps">Instructions queued for Devin</h2>
           <p class="muted text-xs" style="margin: 0.25rem 0 0">
             Instructions saved during a conversation get sent to a Devin session
             automatically.
@@ -112,8 +118,8 @@
           </div>
         </details>
 
-        <div class="row muted text-sm" style="align-items: center; gap: 0.5rem">
-          <span style="white-space: nowrap">Answered by</span>
+        <div class="row" style="align-items: center; gap: 0.5rem">
+          <span class="label-caps" style="white-space: nowrap">Answered by</span>
           <select
             id="engine"
             class="input"
@@ -249,7 +255,7 @@
           const div = document.createElement("div");
           div.className = "card row";
           div.style.padding = "1rem 1.5rem";
-          div.innerHTML = `<div class="grow"><h3></h3><p class="muted text-xs" style="margin:.25rem 0 0">${s.text.length.toLocaleString()} chars - ${new Date(s.createdAt).toLocaleString()}</p></div>`;
+          div.innerHTML = `<div class="grow"><h3></h3><p class="muted text-xs mono" style="margin:.25rem 0 0">${s.text.length.toLocaleString()} chars - ${new Date(s.createdAt).toLocaleString()}</p></div>`;
           div.querySelector("h3").textContent = s.title;
           const talk = document.createElement("button");
           talk.className = "btn btn-default btn-sm";
