@@ -5,6 +5,10 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Theme tokens: the single place to customize the look. Colors, radius and
+   fonts live here and nowhere else; components only consume the vars. To ship a
+   variant theme, duplicate this block under [data-theme="name"] and set the
+   attribute on <html> (or expose it via the theme provider). */
 :root {
   --radius: 0.625rem;
   --card: oklch(1 0 0);
@@ -111,7 +115,8 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
   --font-heading: var(--font-sans);
-  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans:
+    "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);

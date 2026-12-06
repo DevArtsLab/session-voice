@@ -8,6 +8,7 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
+import ModeToggle from "@/components/layout/mode-toggle";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -315,9 +316,12 @@ export default function TranscribeClient() {
               </p>
             </div>
           </div>
-          <Button variant="outline" size="sm" asChild>
-            <a href="/">Session Voice</a>
-          </Button>
+          <div className="flex items-center gap-1">
+            <Button variant="outline" size="sm" asChild>
+              <a href="/">Session Voice</a>
+            </Button>
+            <ModeToggle />
+          </div>
         </div>
       </header>
 
