@@ -1,13 +1,3 @@
-"""Drive a persistent Devin session over ACP (Agent Client Protocol).
-
-Spawns `devin acp` as a subprocess and speaks newline-delimited JSON-RPC
-over stdio: initialize -> session/new -> session/prompt. Replies are
-reassembled from `agent_message_chunk` session/update notifications.
-
-Non-JSON log lines on stdout are ignored. Server->client requests
-(permission prompts, fs access) are answered automatically: permissions
-get the first allow option, everything else gets a JSON-RPC error.
-"""
 
 import itertools
 import json
@@ -18,14 +8,11 @@ import threading
 import time
 from pathlib import Path
 
-
 class AcpError(Exception):
     pass
 
-
 def _devin_bin() -> str:
     return shutil.which("devin") or str(Path.home() / ".local/bin/devin")
-
 
 class AcpBridge:
     def __init__(self, cwd: str):
@@ -56,8 +43,6 @@ class AcpBridge:
             },
             "clientInfo": {"name": "session-voice", "version": "1.0"},
         }, timeout=30)
-
-    # --- plumbing -----------------------------------------------------
 
     def _send(self, obj: dict) -> None:
         with self._write_lock:
@@ -118,8 +103,6 @@ class AcpBridge:
                 "error": {"code": -32601, "message": f"{method} not supported"},
             })
 
-    # --- API -----------------------------------------------------------
-
     def new_session(self) -> dict:
         result = self._rpc(
             "session/new", {"cwd": self.cwd, "mcpServers": []}, timeout=60
@@ -139,7 +122,6 @@ class AcpBridge:
                 )
 
     def prompt(self, text: str, timeout: float = 600) -> dict:
-        """Send one user turn; return {reply, activity} when the turn ends."""
         if not self.session_id:
             raise AcpError("no session; call new_session() first")
         with self._prompt_lock:

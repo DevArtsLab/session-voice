@@ -1,7 +1,3 @@
-// Shared browser voice engine: Web Speech API STT/TTS + /api/llm/chat brain.
-// Usage: import { supported, speak, listen, stopAll, ask, llmProviders } from "/browser-voice.js"
-// Requires Chrome or Edge. Ollama models work if the server sees localhost:11434.
-
 export const SpeechRecognition =
   window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -9,7 +5,6 @@ export const supported = !!(SpeechRecognition && window.speechSynthesis);
 
 let activeRecognition = null;
 
-// Pick the best available English voice once the list loads.
 const VOICE_PREFERENCES = [
   "Google US English",
   "Microsoft Aria",
@@ -35,9 +30,6 @@ if (window.speechSynthesis) {
   speechSynthesis.onvoiceschanged = pickVoice;
 }
 
-// Resolves null on success, or the error name (e.g. "not-allowed") so
-// callers can offer a tap-to-retry fallback. iOS Safari leaves the queue
-// paused after an interrupted utterance, hence resume() before speak().
 export function speak(text) {
   return new Promise((res) => {
     const u = new SpeechSynthesisUtterance(text);
@@ -50,9 +42,6 @@ export function speak(text) {
   });
 }
 
-// One-turn listen: resolves with the full transcript after `silenceMs` of
-// quiet, rejects with "no-speech" (nothing heard), "aborted", or an error.
-// onInterim(runningText) fires as you speak so the UI can show live capture.
 export function listen({ silenceMs = 1600, maxMs = 60000, onInterim } = {}) {
   return new Promise((resolve, reject) => {
     const r = new SpeechRecognition();
@@ -102,8 +91,6 @@ export function listen({ silenceMs = 1600, maxMs = 60000, onInterim } = {}) {
   });
 }
 
-// Continuous recognizer for transcript pages. Handlers:
-// onResult({final, interim}), onEnd(), onError(name).
 export function createRecognizer({ onResult, onEnd, onError, lang = "en-US" }) {
   const r = new SpeechRecognition();
   r.continuous = true;
@@ -133,11 +120,6 @@ export function stopAll() {
   speechSynthesis.cancel();
 }
 
-// fetch() for /api/* that attaches the bearer token when the server runs
-// with SESSION_VOICE_TOKEN (serve-lan.sh prints it). Token comes from the
-// #token= URL fragment (never sent to the server or its logs), a legacy
-// ?token= param, localStorage, or one shared prompt - opening
-// http://<lan-ip>:8000/#token=<token> once stores it on that device.
 const urlToken =
   new URLSearchParams(location.hash.slice(1)).get("token") ||
   new URLSearchParams(location.search).get("token");
@@ -147,10 +129,6 @@ if (urlToken) {
 }
 let apiToken = localStorage.getItem("session-voice:token") || "";
 
-// Page load fires several API calls at once; they share one gate instead
-// of stacking dialogs. The gate is a real password form so password
-// managers can save and autofill the token (iCloud Keychain syncs it to
-// other devices). Once shown it suppresses all further prompts.
 let pendingPrompt = null;
 const promptForToken = () => {
   if (document.getElementById("tokenGate")) return Promise.resolve();
@@ -163,9 +141,6 @@ const promptForToken = () => {
   return pendingPrompt;
 };
 
-// Sticky bar asking for the token, shaped like a login form (username +
-// password fields, real submit) so browsers offer to save it and can
-// autofill it later; saving reloads with the token in localStorage.
 function showTokenGate() {
   if (document.getElementById("tokenGate")) return;
   const bar = document.createElement("form");
@@ -205,8 +180,6 @@ export async function apiFetch(path, opts = {}) {
   let res = await send();
   if (res.status === 401) {
     if (apiToken) {
-      // This request went out before a token existed, or the stored token
-      // is wrong: retry once, then clear and ask again below.
       res = await send();
       if (res.status !== 401) return res;
       apiToken = "";
@@ -241,8 +214,6 @@ export function currentBrain(el) {
   return { provider, model };
 }
 
-// Fill a <select> with available providers, restore the saved choice,
-// and persist every change so both pages share one selection.
 export async function initBrainSelect(el) {
   const ps = await llmProviders();
   el.innerHTML = "";

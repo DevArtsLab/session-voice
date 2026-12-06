@@ -20,7 +20,6 @@
     </header>
 
     <div class="container stack">
-      <!-- Start transcribing -->
       <section class="card stack" style="padding: 1.25rem 1.5rem">
         <div>
           <h2>Start transcribing</h2>
@@ -84,7 +83,6 @@
         </div>
       </details>
 
-      <!-- Transcript output -->
       <section class="card">
         <div class="row" style="padding: 1rem 1.5rem 0">
           <strong>Transcript</strong>
@@ -123,7 +121,6 @@
       const stopBtn = document.getElementById("stopBtn");
       const saveBtn = document.getElementById("saveBtn");
 
-      // Status line with a colored dot that pulses while the app is busy.
       const setStatus = (msg) => {
         statusEl.textContent = msg;
         if (msg.startsWith("Listening")) statusEl.dataset.state = "listening";
