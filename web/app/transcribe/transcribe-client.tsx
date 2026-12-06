@@ -315,8 +315,8 @@ export default function TranscribeClient() {
               </p>
             </div>
           </div>
-          <Button variant="outline" size="sm" render={<a href="/" />}>
-            Session Voice
+          <Button variant="outline" size="sm" asChild>
+            <a href="/">Session Voice</a>
           </Button>
         </div>
       </header>
@@ -450,7 +450,7 @@ export default function TranscribeClient() {
         </section>
 
         <Card size="sm">
-          <Accordion>
+          <Accordion type="single" collapsible>
             <AccordionItem value="help" className="border-b-0">
               <AccordionTrigger className="px-4 py-3 hover:no-underline">
                 Which source should I pick?
@@ -531,10 +531,6 @@ export default function TranscribeClient() {
             Shared voice model (also used by &quot;Discuss (browser)&quot;):
           </span>
           <Select
-            items={providers.map((p) => ({
-              value: `${p.provider}|${p.model}`,
-              label: p.available ? p.label : `${p.label} (unavailable)`,
-            }))}
             value={brain}
             onValueChange={(v) => {
               if (!v) return;
