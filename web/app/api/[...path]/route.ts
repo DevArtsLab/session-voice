@@ -1,0 +1,64 @@
+import { env } from "cloudflare:workers";
+
+// Catch-all proxy for the FastAPI backend (app.py). In dev the vite server
+// proxy handles /api/* before this route; in the deployed Worker it forwards
+// to the API_ORIGIN binding (VM/container hosting app.py).
+
+type RouteContext = { params: Promise<{ path: string[] }> };
+
+const HOP_BY_HOP = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+]);
+
+async function proxy(req: Request, ctx: RouteContext) {
+  const { path } = await ctx.params;
+  const url = new URL(req.url);
+  const target = `${env.API_ORIGIN}/api/${path.join("/")}${url.search}`;
+
+  const headers = new Headers();
+  req.headers.forEach((value, key) => {
+    if (!HOP_BY_HOP.has(key.toLowerCase()) && key.toLowerCase() !== "host") {
+      headers.set(key, value);
+    }
+  });
+  headers.set("x-forwarded-host", url.host);
+
+  const res = await fetch(target, {
+    method: req.method,
+    headers,
+    body:
+      req.method === "GET" || req.method === "HEAD"
+        ? undefined
+        : req.body,
+    redirect: "manual",
+    // Required for streaming request bodies.
+    duplex: "half",
+  } as RequestInit);
+
+  const resHeaders = new Headers();
+  res.headers.forEach((value, key) => {
+    if (!HOP_BY_HOP.has(key.toLowerCase())) resHeaders.set(key, value);
+  });
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers: resHeaders,
+  });
+}
+
+export {
+  proxy as DELETE,
+  proxy as GET,
+  proxy as HEAD,
+  proxy as OPTIONS,
+  proxy as PATCH,
+  proxy as POST,
+  proxy as PUT,
+};
