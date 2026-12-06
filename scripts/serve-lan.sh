@@ -9,7 +9,11 @@ LAN_IP="$(ipconfig getifaddr en0 2>/dev/null || echo "<no-en0-ip>")"
 set -a
 [ -f "$REPO/.env.local" ] && . "$REPO/.env.local"
 set +a
-export SESSION_VOICE_TOKEN="${SESSION_VOICE_TOKEN:-$(openssl rand -hex 32)}"
+if ! SESSION_VOICE_TOKEN="$(security find-generic-password -s session-voice -w 2>/dev/null)"; then
+  export SESSION_VOICE_TOKEN="${SESSION_VOICE_TOKEN:-$(openssl rand -hex 32)}"
+  security add-generic-password -s session-voice -a "$USER" -w "$SESSION_VOICE_TOKEN" -U >/dev/null
+fi
+export SESSION_VOICE_TOKEN
 echo "local:   http://localhost:$PORT"
 echo "network: http://$LAN_IP:$PORT/#token=$SESSION_VOICE_TOKEN"
 echo "         (the token is stored on each device the first time the link opens)"
