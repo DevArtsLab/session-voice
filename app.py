@@ -1,5 +1,9 @@
+import asyncio
+import importlib.util
 import json
 import os
+import re
+import tempfile
 import threading
 import time
 import uuid
@@ -16,10 +20,10 @@ truststore.inject_into_ssl()
 load_dotenv(".env.local")
 
 from elevenlabs import ElevenLabs
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from devin_bridge import AcpBridge, AcpError
 
@@ -33,7 +37,7 @@ DATA_DIR.mkdir(exist_ok=True)
 client = ElevenLabs()
 
 AGENT_NAME = "Session Breakdown Companion"
-AGENT_CONFIG_VERSION = 3
+AGENT_CONFIG_VERSION = 4
 AGENT_PROMPT = """# Role and personality
 You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
 
@@ -58,7 +62,7 @@ You are embedded in a chat app. The user has many long open sessions and no time
 
 # Tools
 - save_note(title, text): writes a markdown file into the project's notes folder. Use when the user asks you to write down, document, or draft something.
-- send_instruction(session, instruction): queues an instruction for the coding agent working on a named session. Use when the user wants a task executed in another session. Delivery is asynchronous: say it is queued, never that it ran.
+- send_instruction(session, instruction): queues an instruction for the coding agent working on a named session. Use when the user wants a task executed in another session. Delivery needs the user's approval in the app: say it is queued awaiting approval, never that it ran.
 
 # Session
 Title: {{session_title}}
@@ -145,6 +149,99 @@ class InstructionIn(BaseModel):
     instruction: str
     session: str | None = None
 
+
+# Response models: the OpenAPI contract the web client generates from
+# (web/lib/api.gen.ts via `pnpm gen:api` in web/).
+class SessionOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: str
+    title: str
+    text: str
+    createdAt: str
+
+class OutboxItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: str
+    session: str | None = None
+    instruction: str
+    status: str
+    createdAt: str
+
+class PathOut(BaseModel):
+    path: str
+
+class OutboxSendOut(BaseModel):
+    status: str
+    sentTo: str
+    reply: str
+
+class TokenOut(BaseModel):
+    token: str
+
+class DevinSessionOut(BaseModel):
+    sessionId: str
+    cwd: str
+    model: str | None = None
+    resumed: bool
+
+class WorkdirOut(BaseModel):
+    path: str
+    name: str
+    repo: bool
+    sessionId: str | None = None
+
+class DevinStatusOut(BaseModel):
+    cwd: str
+    sessionId: str
+    model: str | None = None
+    alive: bool
+    resumed: bool
+
+class DevinChatOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    reply: str
+    model: str | None = None
+
+class ProviderOut(BaseModel):
+    provider: str
+    model: str
+    label: str
+    available: bool
+
+class LlmChatOut(BaseModel):
+    reply: str
+    model: str
+
+class QuotaOut(BaseModel):
+    tier: str | None = None
+    used: int | None = None
+    limit: int | None = None
+    remaining: int
+    resetsAt: int | None = None
+
+class AgentOut(BaseModel):
+    agentId: str
+
+class StatusOut(BaseModel):
+    status: str
+
+class TranscribeSegmentOut(BaseModel):
+    start: float
+    end: float
+    text: str
+
+class TranscribeOut(BaseModel):
+    text: str
+    language: str | None = None
+    duration: float | None = None
+    segments: list[TranscribeSegmentOut]
+
+class TranscribeProviderOut(BaseModel):
+    provider: str
+    label: str
+    available: bool
+    note: str | None = None
+
 def slugify(title: str) -> str:
     slug = "".join(c.lower() if c.isalnum() else "-" for c in title).strip("-")
     return "-".join(s for s in slug.split("-") if s)[:60] or "note"
@@ -173,6 +270,8 @@ async def lifespan(_app):
 app = FastAPI(lifespan=lifespan)
 
 AUTH_TOKEN = os.getenv("SESSION_VOICE_TOKEN")
+if AUTH_TOKEN and not re.fullmatch(r"[ -~]+", AUTH_TOKEN):
+    raise RuntimeError("SESSION_VOICE_TOKEN must use printable ASCII characters")
 
 @app.middleware("http")
 async def _require_token(request: Request, call_next):
@@ -192,7 +291,7 @@ async def _require_token(request: Request, call_next):
         )
     return await call_next(request)
 
-@app.post("/api/notes", status_code=201)
+@app.post("/api/notes", status_code=201, response_model=PathOut)
 def save_note(body: NoteIn):
     notes_dir = Path("notes")
     notes_dir.mkdir(exist_ok=True)
@@ -201,7 +300,7 @@ def save_note(body: NoteIn):
     path.write_text(f"# {body.title}\n\n{body.text}\n")
     return {"path": str(path)}
 
-@app.post("/api/instructions", status_code=201)
+@app.post("/api/instructions", status_code=201, response_model=OutboxItem)
 def send_instruction(body: InstructionIn):
     item = {
         "id": str(uuid.uuid4()),
@@ -216,7 +315,7 @@ def send_instruction(body: InstructionIn):
         write_json(OUTBOX_FILE, outbox)
     return item
 
-@app.get("/api/outbox")
+@app.get("/api/outbox", response_model=list[OutboxItem])
 def list_outbox():
     return read_json(OUTBOX_FILE, [])
 
@@ -235,7 +334,7 @@ def _outbox_update(item_id: str, **fields):
 def _outbox_claim() -> dict | None:
     with _outbox_lock:
         outbox = read_json(OUTBOX_FILE, [])
-        item = next((i for i in outbox if i["status"] == "queued"), None)
+        item = next((i for i in outbox if i["status"] == "approved"), None)
         if item:
             item["status"] = "processing"
             write_json(OUTBOX_FILE, outbox)
@@ -246,7 +345,7 @@ def _outbox_reset_stale() -> None:
         outbox = read_json(OUTBOX_FILE, [])
         stale = [i for i in outbox if i["status"] == "processing"]
         for i in stale:
-            i["status"] = "queued"
+            i["status"] = "approved"
         if stale:
             write_json(OUTBOX_FILE, outbox)
 
@@ -301,7 +400,7 @@ def _outbox_worker() -> None:
                     pass
             time.sleep(OUTBOX_POLL_S)
 
-@app.post("/api/outbox/{item_id}/send")
+@app.post("/api/outbox/{item_id}/send", response_model=OutboxSendOut)
 def outbox_send(item_id: str, body: OutboxSendIn):
     with _outbox_lock:
         outbox = read_json(OUTBOX_FILE, [])
@@ -330,13 +429,101 @@ def outbox_send(item_id: str, body: OutboxSendIn):
     )
     return {"status": "sent", "sentTo": bridge.cwd, "reply": r.get("reply", "")[:300]}
 
-@app.get("/api/scribe-token")
+@app.post("/api/outbox/{item_id}/approve", response_model=OutboxItem)
+def outbox_approve(item_id: str):
+    with _outbox_lock:
+        outbox = read_json(OUTBOX_FILE, [])
+        item = next((i for i in outbox if i["id"] == item_id), None)
+        if not item:
+            raise HTTPException(status_code=404, detail="not found")
+        if item["status"] in ("processing", "sent"):
+            raise HTTPException(status_code=409, detail=f"already {item['status']}")
+        item["status"] = "approved"
+        write_json(OUTBOX_FILE, outbox)
+    return item
+
+@app.get("/api/scribe-token", response_model=TokenOut)
 def scribe_token():
     try:
         token = client.tokens.single_use.create("realtime_scribe")
         return {"token": token.token}
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
+
+# Local transcription via faster-whisper (SYSTRAN/faster-whisper). The model
+# is lazy-loaded on first /api/transcribe call; WHISPER_MODEL picks the size.
+WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
+_whisper_model = None
+_whisper_lock = threading.Lock()
+
+def whisper_available() -> bool:
+    return importlib.util.find_spec("faster_whisper") is not None
+
+def _whisper():
+    global _whisper_model
+    with _whisper_lock:
+        if _whisper_model is None:
+            from faster_whisper import WhisperModel
+            _whisper_model = WhisperModel(
+                WHISPER_MODEL, device="cpu", compute_type="int8"
+            )
+    return _whisper_model
+
+@app.get("/api/transcribe/providers", response_model=list[TranscribeProviderOut])
+def transcribe_providers():
+    return [
+        {
+            "provider": "elevenlabs-scribe",
+            "label": "ElevenLabs Scribe",
+            "available": bool(os.getenv("ELEVENLABS_API_KEY")),
+            "note": "realtime, cloud, voice credits",
+        },
+        {
+            "provider": "faster-whisper",
+            "label": f"Local Whisper ({WHISPER_MODEL})",
+            "available": whisper_available(),
+            "note": "runs on API host, free",
+        },
+        {
+            "provider": "browser",
+            "label": "Browser STT",
+            "available": True,
+            "note": "browser-provided, Chrome/Edge only",
+        },
+    ]
+
+def _transcribe_bytes(data: bytes, suffix: str) -> dict:
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(data)
+        path = tmp.name
+    try:
+        return _transcribe_file(path)
+    finally:
+        Path(path).unlink(missing_ok=True)
+
+def _transcribe_file(path: str) -> dict:
+    segments, info = _whisper().transcribe(path, vad_filter=True)
+    segs = [
+        {"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text}
+        for s in segments
+    ]
+    return {
+        "text": " ".join(s["text"].strip() for s in segs).strip(),
+        "language": getattr(info, "language", None),
+        "duration": getattr(info, "duration", None),
+        "segments": segs,
+    }
+
+@app.post("/api/transcribe", response_model=TranscribeOut)
+async def transcribe(file: UploadFile = File(...)):
+    if not whisper_available():
+        raise HTTPException(
+            status_code=503,
+            detail="faster-whisper not installed: pip install faster-whisper",
+        )
+    suffix = Path(file.filename or "audio.webm").suffix or ".webm"
+    data = await file.read()
+    return await asyncio.to_thread(_transcribe_bytes, data, suffix)
 
 class DevinStartIn(BaseModel):
     cwd: str | None = None
@@ -391,7 +578,7 @@ def _devin_bridge_for(cwd: str | None) -> AcpBridge:
             _devin_bridges[key] = bridge
     return bridge
 
-@app.post("/api/devin/session", status_code=201)
+@app.post("/api/devin/session", status_code=201, response_model=DevinSessionOut)
 def devin_session(body: DevinStartIn):
     bridge = _devin_bridge_for(body.cwd)
     return {
@@ -401,7 +588,7 @@ def devin_session(body: DevinStartIn):
         "resumed": getattr(bridge, "resumed", False),
     }
 
-@app.get("/api/devin/workdirs")
+@app.get("/api/devin/workdirs", response_model=list[WorkdirOut])
 def devin_workdirs():
     cwd = Path.cwd()
     saved = read_json(DEVIN_SESSIONS_FILE, {})
@@ -424,7 +611,7 @@ def devin_workdirs():
     dirs.sort(key=lambda d: (d["path"] != str(cwd), d["name"]))
     return dirs
 
-@app.get("/api/devin/status")
+@app.get("/api/devin/status", response_model=list[DevinStatusOut])
 def devin_status():
     with _bridges_lock:
         bridges = list(_devin_bridges.items())
@@ -439,7 +626,7 @@ def devin_status():
         for k, b in bridges
     ]
 
-@app.post("/api/devin/chat")
+@app.post("/api/devin/chat", response_model=DevinChatOut)
 def devin_chat(body: DevinChatIn):
     if body.cwd:
         bridge = _devin_bridge_for(body.cwd)
@@ -459,12 +646,28 @@ def devin_chat(body: DevinChatIn):
     except AcpError as e:
         raise HTTPException(status_code=502, detail=str(e))
 
+class DevinCancelIn(BaseModel):
+    cwd: str | None = None
+
+@app.post("/api/devin/cancel", response_model=StatusOut)
+def devin_cancel(body: DevinCancelIn):
+    with _bridges_lock:
+        if body.cwd:
+            d = Path(body.cwd).expanduser().resolve()
+            bridge = _devin_bridges.get(str(d))
+        else:
+            bridge = next(iter(_devin_bridges.values()), None)
+    if not bridge or not bridge.alive:
+        raise HTTPException(status_code=404, detail="no live devin session")
+    bridge.cancel()
+    return {"status": "cancel sent"}
+
 class TranscriptIn(BaseModel):
     title: str
     text: str
     path: str | None = None
 
-@app.post("/api/transcripts", status_code=201)
+@app.post("/api/transcripts", status_code=201, response_model=PathOut)
 def save_transcript(body: TranscriptIn):
     transcripts_dir = Path("transcripts")
     transcripts_dir.mkdir(exist_ok=True)
@@ -508,7 +711,7 @@ def ollama_models():
     except Exception:
         return []
 
-@app.get("/api/llm/providers")
+@app.get("/api/llm/providers", response_model=list[ProviderOut])
 def llm_providers():
     cfg = llm_providers_list()
     out = [
@@ -537,7 +740,7 @@ def llm_providers():
         )
     return out
 
-@app.post("/api/llm/chat")
+@app.post("/api/llm/chat", response_model=LlmChatOut)
 def llm_chat(body: ChatIn):
     pid = body.provider or "openrouter"
     cfg = llm_providers_list().get(pid)
@@ -603,7 +806,7 @@ def llm_chat(body: ChatIn):
         )
     return {"reply": content, "model": model}
 
-@app.get("/api/quota")
+@app.get("/api/quota", response_model=QuotaOut)
 def quota():
     try:
         s = client.user.subscription.get()
@@ -617,18 +820,18 @@ def quota():
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
-@app.get("/api/agent")
+@app.get("/api/agent", response_model=AgentOut)
 def get_agent():
     try:
         return {"agentId": ensure_agent()}
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
-@app.get("/api/sessions")
+@app.get("/api/sessions", response_model=list[SessionOut])
 def list_sessions():
     return read_json(SESSIONS_FILE, [])
 
-@app.post("/api/sessions", status_code=201)
+@app.post("/api/sessions", status_code=201, response_model=SessionOut)
 def create_session(body: SessionIn):
     sessions = read_json(SESSIONS_FILE, [])
     session = {

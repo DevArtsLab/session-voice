@@ -1,1 +1,30 @@
-Read .agents/AGENTS.md
+# Agent Guide
+
+Voice companion for long sessions: FastAPI backend, static HTML frontend, ElevenLabs Conversational AI + Scribe realtime STT. Setup and run: README.md.
+
+## Response style
+
+- Voice interface, no stop button: keep replies to 1-3 short sentences. Never dump lists, long summaries, or large text bodies. Offer details, let the user ask.
+
+## Verify
+
+- `make check` typechecks and builds `web/`; `make verify` (or `scripts/verify.sh [--devin]`) runs these API checks against a running server
+- `curl localhost:8000/api/sessions` returns JSON
+- `curl localhost:8000/api/quota` returns credits remaining; 0 blocks ElevenLabs paths only
+- `curl -X POST localhost:8000/api/llm/chat -H 'Content-Type: application/json' -d '{"system":"t","messages":[{"role":"user","content":"hi"}]}'` returns `{"reply": ...}`; 503 means `LLM_API_KEY` unset
+- `curl -X POST localhost:8000/api/devin/session -H 'Content-Type: application/json' -d '{}'` returns `{"sessionId": ...}` (~8s; MCP servers warm up), then `POST /api/devin/chat` with `{"text":"..."}` returns `{"reply": ...}`; `POST /api/devin/cancel` sends `session/cancel` for an in-flight turn
+
+## Non-obvious
+
+- `truststore.inject_into_ssl()` must precede the `elevenlabs` import (corp TLS interception)
+- `load_dotenv(".env.local")` must precede `from elevenlabs import ElevenLabs` (key read at import time)
+- `.env.local` is a symlink into the workspace config store; real key lives in `config/env/projects/session-voice/`
+- Agent id cached in `data/agent.json`; bump `config_version` in `app.py` to force a config update
+- `notes/`, `data/`, `transcripts/` are agent/user runtime output, all gitignored; tracked docs live in `docs/`
+- Browser-speech paths (no ElevenLabs credits): "Discuss (browser)" on `/` and "Browser STT" on `/transcribe` use Web Speech API + `/api/llm/chat`; the shared engine is `browser-voice.js` (extract this file + the endpoint to reuse in another app)
+- Local STT: `POST /api/transcribe` (multipart audio) runs faster-whisper locally — lazy-loads `WHISPER_MODEL` (default `base`) on first call, `pip install faster-whisper` required. `/api/transcribe/providers` reports availability; the transcribe page cycles MediaRecorder every 8s for near-realtime output
+- LLM providers: `openrouter` (env keys) and `ollama`. Ollama calls native `/api/chat` with `think:false` — skips chain-of-thought; the `/v1` route is ~25x slower
+- `devin_bridge.py`: one `devin acp` subprocess per repo cwd, newline-delimited JSON-RPC on stdio. Replies = concatenated `agent_message_chunk` session/updates; `agent_thought_chunk` is reasoning, never spoken. Non-JSON log lines on stdout are skipped. `session/request_permission` is auto-answered with the first `allow*` option — without that the turn hangs silently. Devin session history lives in Devin's own DB, not in `data/*.json`. `bridge.prompt` is serialized per bridge (`_prompt_lock`): one ACP turn at a time
+- Per-repo session continuity: `data/devin-sessions.json` maps abs cwd -> sessionId; new bridges try `session/load` (works only after the session has at least one turn; empty sessions return "Session not found") then fall back to `session/new`. `session/load` replays history as session/update notifications, drained harmlessly by `_prompt_turn`
+- Outbox item lifecycle: `queued -> approved -> processing -> sent | failed`. `queued` items never auto-deliver: a human must approve (`POST /api/outbox/{id}/approve`, the "Approve & send" button) before `_outbox_worker` dispatches; `POST /api/outbox/{id}/send` is direct manual dispatch. Restart requeues stale `processing` back to `approved`. Target repo: live bridge whose dirname matches `session`, else sibling dir of server cwd, else `OUTBOX_TARGET_CWD`, else server cwd. Poll interval: `OUTBOX_POLL_SECONDS` (default 3)
+- Conversation transcripts save as `transcripts/YYYY-MM-DD_HH-MM-SS-conversation-<slug>.md`; STT saves as `...-live-transcript.md`; notes as `notes/YYYY-MM-DD_HH-MM-SS-<slug>.md` — all sort chronologically

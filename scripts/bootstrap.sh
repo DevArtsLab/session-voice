@@ -6,10 +6,17 @@ SLUG="session-voice"
 ENV_DIR="$WS/env/projects/$SLUG"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$ENV_DIR"
-[ -f "$ENV_DIR/.env.local" ] || touch "$ENV_DIR/.env.local"
+[[ -f "$ENV_DIR/.env.local" ]] || touch "$ENV_DIR/.env.local"
 ln -sf "$ENV_DIR/.env.local" "$REPO/.env.local"
 echo "linked env -> $ENV_DIR/.env.local"
 
-[ -d "$REPO/.venv" ] || python3 -m venv "$REPO/.venv"
+# faster-whisper deps (onnxruntime) have no Python 3.14 wheels; stay on <=3.13.
+PY_BIN=python3
+if [[ -x "$HOME/.local/share/mise/installs/python/3.12.16/bin/python3" ]]; then
+  PY_BIN="$HOME/.local/share/mise/installs/python/3.12.16/bin/python3"
+elif command -v python3.12 >/dev/null 2>&1; then
+  PY_BIN=python3.12
+fi
+[[ -d "$REPO/.venv" ]] || "$PY_BIN" -m venv "$REPO/.venv"
 "$REPO/.venv/bin/pip" install -q -r "$REPO/requirements.txt"
 echo "venv ready -> $REPO/.venv"
