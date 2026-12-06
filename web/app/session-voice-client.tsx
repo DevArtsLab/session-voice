@@ -62,7 +62,7 @@ const forSpeech = (t: string) =>
   (t || "")
     .replace(/```[^`]*```/g, " code block omitted. ")
     .replace(/`([^`]*)`/g, "$1")
-    .replace(/\[(.*?)\]\((.*?)\)/g, "$1")
+    .replace(/\[([^\[\]()]*)\]\(([^()]*)\)/g, "$1")
     .replace(/[#*_>|]/g, " ");
 
 export default function SessionVoiceClient() {
