@@ -19,7 +19,7 @@ from elevenlabs import ElevenLabs
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from devin_bridge import AcpBridge, AcpError
 
@@ -145,6 +145,79 @@ class InstructionIn(BaseModel):
     instruction: str
     session: str | None = None
 
+
+# Response models: the OpenAPI contract the web client generates from
+# (web/lib/api.gen.ts via `pnpm gen:api` in web/).
+class SessionOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: str
+    title: str
+    text: str
+    createdAt: str
+
+class OutboxItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: str
+    session: str | None = None
+    instruction: str
+    status: str
+    createdAt: str
+
+class PathOut(BaseModel):
+    path: str
+
+class OutboxSendOut(BaseModel):
+    status: str
+    sentTo: str
+    reply: str
+
+class TokenOut(BaseModel):
+    token: str
+
+class DevinSessionOut(BaseModel):
+    sessionId: str
+    cwd: str
+    model: str | None = None
+    resumed: bool
+
+class WorkdirOut(BaseModel):
+    path: str
+    name: str
+    repo: bool
+    sessionId: str | None = None
+
+class DevinStatusOut(BaseModel):
+    cwd: str
+    sessionId: str
+    model: str | None = None
+    alive: bool
+    resumed: bool
+
+class DevinChatOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    reply: str
+    model: str | None = None
+
+class ProviderOut(BaseModel):
+    provider: str
+    model: str
+    label: str
+    available: bool
+
+class LlmChatOut(BaseModel):
+    reply: str
+    model: str
+
+class QuotaOut(BaseModel):
+    tier: str | None = None
+    used: int | None = None
+    limit: int | None = None
+    remaining: int
+    resetsAt: int | None = None
+
+class AgentOut(BaseModel):
+    agentId: str
+
 def slugify(title: str) -> str:
     slug = "".join(c.lower() if c.isalnum() else "-" for c in title).strip("-")
     return "-".join(s for s in slug.split("-") if s)[:60] or "note"
@@ -192,7 +265,7 @@ async def _require_token(request: Request, call_next):
         )
     return await call_next(request)
 
-@app.post("/api/notes", status_code=201)
+@app.post("/api/notes", status_code=201, response_model=PathOut)
 def save_note(body: NoteIn):
     notes_dir = Path("notes")
     notes_dir.mkdir(exist_ok=True)
@@ -201,7 +274,7 @@ def save_note(body: NoteIn):
     path.write_text(f"# {body.title}\n\n{body.text}\n")
     return {"path": str(path)}
 
-@app.post("/api/instructions", status_code=201)
+@app.post("/api/instructions", status_code=201, response_model=OutboxItem)
 def send_instruction(body: InstructionIn):
     item = {
         "id": str(uuid.uuid4()),
@@ -216,7 +289,7 @@ def send_instruction(body: InstructionIn):
         write_json(OUTBOX_FILE, outbox)
     return item
 
-@app.get("/api/outbox")
+@app.get("/api/outbox", response_model=list[OutboxItem])
 def list_outbox():
     return read_json(OUTBOX_FILE, [])
 
@@ -301,7 +374,7 @@ def _outbox_worker() -> None:
                     pass
             time.sleep(OUTBOX_POLL_S)
 
-@app.post("/api/outbox/{item_id}/send")
+@app.post("/api/outbox/{item_id}/send", response_model=OutboxSendOut)
 def outbox_send(item_id: str, body: OutboxSendIn):
     with _outbox_lock:
         outbox = read_json(OUTBOX_FILE, [])
@@ -330,7 +403,7 @@ def outbox_send(item_id: str, body: OutboxSendIn):
     )
     return {"status": "sent", "sentTo": bridge.cwd, "reply": r.get("reply", "")[:300]}
 
-@app.get("/api/scribe-token")
+@app.get("/api/scribe-token", response_model=TokenOut)
 def scribe_token():
     try:
         token = client.tokens.single_use.create("realtime_scribe")
@@ -391,7 +464,7 @@ def _devin_bridge_for(cwd: str | None) -> AcpBridge:
             _devin_bridges[key] = bridge
     return bridge
 
-@app.post("/api/devin/session", status_code=201)
+@app.post("/api/devin/session", status_code=201, response_model=DevinSessionOut)
 def devin_session(body: DevinStartIn):
     bridge = _devin_bridge_for(body.cwd)
     return {
@@ -401,7 +474,7 @@ def devin_session(body: DevinStartIn):
         "resumed": getattr(bridge, "resumed", False),
     }
 
-@app.get("/api/devin/workdirs")
+@app.get("/api/devin/workdirs", response_model=list[WorkdirOut])
 def devin_workdirs():
     cwd = Path.cwd()
     saved = read_json(DEVIN_SESSIONS_FILE, {})
@@ -424,7 +497,7 @@ def devin_workdirs():
     dirs.sort(key=lambda d: (d["path"] != str(cwd), d["name"]))
     return dirs
 
-@app.get("/api/devin/status")
+@app.get("/api/devin/status", response_model=list[DevinStatusOut])
 def devin_status():
     with _bridges_lock:
         bridges = list(_devin_bridges.items())
@@ -439,7 +512,7 @@ def devin_status():
         for k, b in bridges
     ]
 
-@app.post("/api/devin/chat")
+@app.post("/api/devin/chat", response_model=DevinChatOut)
 def devin_chat(body: DevinChatIn):
     if body.cwd:
         bridge = _devin_bridge_for(body.cwd)
@@ -464,7 +537,7 @@ class TranscriptIn(BaseModel):
     text: str
     path: str | None = None
 
-@app.post("/api/transcripts", status_code=201)
+@app.post("/api/transcripts", status_code=201, response_model=PathOut)
 def save_transcript(body: TranscriptIn):
     transcripts_dir = Path("transcripts")
     transcripts_dir.mkdir(exist_ok=True)
@@ -508,7 +581,7 @@ def ollama_models():
     except Exception:
         return []
 
-@app.get("/api/llm/providers")
+@app.get("/api/llm/providers", response_model=list[ProviderOut])
 def llm_providers():
     cfg = llm_providers_list()
     out = [
@@ -537,7 +610,7 @@ def llm_providers():
         )
     return out
 
-@app.post("/api/llm/chat")
+@app.post("/api/llm/chat", response_model=LlmChatOut)
 def llm_chat(body: ChatIn):
     pid = body.provider or "openrouter"
     cfg = llm_providers_list().get(pid)
@@ -603,7 +676,7 @@ def llm_chat(body: ChatIn):
         )
     return {"reply": content, "model": model}
 
-@app.get("/api/quota")
+@app.get("/api/quota", response_model=QuotaOut)
 def quota():
     try:
         s = client.user.subscription.get()
@@ -617,18 +690,18 @@ def quota():
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
-@app.get("/api/agent")
+@app.get("/api/agent", response_model=AgentOut)
 def get_agent():
     try:
         return {"agentId": ensure_agent()}
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
-@app.get("/api/sessions")
+@app.get("/api/sessions", response_model=list[SessionOut])
 def list_sessions():
     return read_json(SESSIONS_FILE, [])
 
-@app.post("/api/sessions", status_code=201)
+@app.post("/api/sessions", status_code=201, response_model=SessionOut)
 def create_session(body: SessionIn):
     sessions = read_json(SESSIONS_FILE, [])
     session = {
