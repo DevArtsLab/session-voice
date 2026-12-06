@@ -33,7 +33,7 @@
     "openapi-zod-client": "^1.18.3",
     "tailwindcss": "latest",
     "typescript": "latest",
-    "vite": "8.3.0"
+    "vite": "8.3.3"
   },
   "scripts": {
     "dev": "vite dev",

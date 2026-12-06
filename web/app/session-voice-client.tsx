@@ -104,6 +104,8 @@ export default function SessionVoiceClient() {
   const convTitleRef = useRef<string | null>(null);
   const convStartRef = useRef(0);
   const micMutedRef = useRef(false);
+  const activeDevinCwdRef = useRef<string | null>(null);
+  const devinBusyRef = useRef(false);
 
   msgsRef.current = msgs;
 
@@ -144,6 +146,7 @@ export default function SessionVoiceClient() {
 
   async function saveConversation() {
     const text = msgsRef.current
+      .filter((c) => !c.live)
       .slice(convStartRef.current)
       .map((c) => `${c.who}: ${c.msg}`)
       .join("\n")
@@ -251,7 +254,7 @@ export default function SessionVoiceClient() {
     setEndVisible(true);
     convTitleRef.current = session.title;
     convPathRef.current = null;
-    convStartRef.current = msgsRef.current.length;
+    convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
     const system = companionSystem(session);
     const messages: { role: string; content: string }[] = [];
     const brainLabel =
@@ -284,6 +287,9 @@ export default function SessionVoiceClient() {
   }
 
   async function devinChat(text: string, cwd: string | null) {
+    if (devinBusyRef.current) throw new Error("Devin is already working on a turn");
+    devinBusyRef.current = true;
+    activeDevinCwdRef.current = cwd;
     setDevinBusy(true);
     try {
       const res = await api.devinChat(text, cwd);
@@ -291,13 +297,15 @@ export default function SessionVoiceClient() {
       if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
       return d;
     } finally {
+      activeDevinCwdRef.current = null;
+      devinBusyRef.current = false;
       setDevinBusy(false);
     }
   }
 
   async function cancelDevin() {
     try {
-      const res = await api.devinCancel(devinCwdRef.current || null);
+      const res = await api.devinCancel(activeDevinCwdRef.current || null);
       const d: any = await res.json();
       setStatus(res.ok ? "Cancel sent" : `Cancel failed: ${d.detail}`);
     } catch (e: any) {
@@ -376,7 +384,7 @@ export default function SessionVoiceClient() {
     setEndVisible(true);
     convTitleRef.current = `devin ${cwd.split("/").filter(Boolean).pop()}`;
     convPathRef.current = null;
-    convStartRef.current = msgsRef.current.length;
+    convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
     try {
       setStatus("Briefing Devin...");
       await devinChat(VOICE_PREAMBLE, cwd);
@@ -439,6 +447,9 @@ export default function SessionVoiceClient() {
     const mod = await el();
     if (conversationRef.current) await conversationRef.current.endSession();
     stopBrowserVoice();
+    setEndVisible(false);
+    micMutedRef.current = false;
+    setMicMuted(false);
     setStatus("Connecting...");
     try {
       await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -461,7 +472,7 @@ export default function SessionVoiceClient() {
     const { agentId }: any = await (await api.agent()).json();
     convTitleRef.current = session.title;
     convPathRef.current = null;
-    convStartRef.current = msgsRef.current.length;
+    convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
     try {
       conversationRef.current = await mod.Conversation.startSession({
         agentId,
@@ -483,6 +494,9 @@ export default function SessionVoiceClient() {
             return { status: item.status, id: item.id };
           },
         },
+        onConversationCreated: (c: any) => {
+          if (micMutedRef.current) c.setMicMuted?.(true);
+        },
         onMessage: (m: any) => log("Agent", m.message),
         onUserTranscript: (t: any) => log("You", t.message),
         onStatusChange: (s: any) => {
@@ -500,6 +514,7 @@ export default function SessionVoiceClient() {
           setStatus(`Error: ${e}`);
         },
       });
+      conversationRef.current?.setMicMuted?.(micMutedRef.current);
       setEndVisible(true);
     } catch (e: any) {
       setStatus(`Error: ${e?.message || e}`);
@@ -511,6 +526,8 @@ export default function SessionVoiceClient() {
     setDevinTalkActive(false);
     if (conversationRef.current) await conversationRef.current.endSession();
     conversationRef.current = null;
+    micMutedRef.current = false;
+    setMicMuted(false);
     setEndVisible(false);
     if (!convSavedRef.current) await saveConversation();
     else setStatus("Ended");
@@ -558,9 +575,11 @@ export default function SessionVoiceClient() {
     void (async () => {
       const b = await bv();
       if (!mounted) return;
+      let elevenUsable = true;
       try {
         const q = await api.quota();
         if (q.remaining <= 0) {
+          elevenUsable = false;
           const when = q.resetsAt
             ? `Resets ${new Date(q.resetsAt * 1000).toLocaleDateString()}.`
             : "";
@@ -577,11 +596,12 @@ export default function SessionVoiceClient() {
         "elevenlabs",
         ...new Set(ps.map((x: Provider) => x.provider)),
       ];
-      const firstUsable = engineOptions.find((v) => v === "elevenlabs" || usable(v));
-      const eng =
-        usable(savedEngine) || savedEngine === "elevenlabs"
-          ? savedEngine!
-          : (firstUsable ?? "elevenlabs");
+      const engineUsable = (v: string | null) =>
+        v === "elevenlabs" ? elevenUsable : usable(v);
+      const firstUsable = engineOptions.find(engineUsable);
+      const eng = engineUsable(savedEngine)
+        ? savedEngine!
+        : (firstUsable ?? "elevenlabs");
       setEngine(eng);
       const savedBrain = localStorage.getItem(BRAIN_KEY);
       const brainOk = ps.some(
@@ -710,12 +730,18 @@ export default function SessionVoiceClient() {
                 className="min-w-40 flex-1"
                 placeholder="type or dictate, then Enter or Send"
                 value={devinText}
+                disabled={devinBusy}
                 onChange={(e) => setDevinText(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void sendDevinText();
                 }}
               />
-              <Button variant="outline" size="sm" onClick={sendDevinText}>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={devinBusy}
+                onClick={sendDevinText}
+              >
                 Send
               </Button>
               {devinBusy && (
@@ -742,8 +768,8 @@ export default function SessionVoiceClient() {
         <Card>
           <CardHeader>
             <CardTitle>Conversation</CardTitle>
-            <CardAction>
-              <div className="flex items-center gap-2">
+            <CardAction className="max-sm:col-span-2 max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-2 max-sm:justify-self-start">
+              <div className="flex flex-wrap items-center gap-2">
                 <span
                   className="mr-1 flex items-center gap-1.5 text-sm text-muted-foreground"
                   data-state={statusState ?? undefined}
