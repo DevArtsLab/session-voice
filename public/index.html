@@ -46,13 +46,7 @@
         <div id="devinStatus" class="muted text-xs" hidden></div>
         <div class="field">
           <label class="label text-sm" for="devinCwd">Repo for Devin to work in</label>
-          <input
-            id="devinCwd"
-            class="input"
-            list="repoDirs"
-            placeholder="Leave empty for this project"
-          />
-          <datalist id="repoDirs"></datalist>
+          <select id="devinCwd" class="input"></select>
         </div>
         <div class="row">
           <button id="devinTalk" class="btn btn-default">Start voice chat</button>
@@ -218,7 +212,8 @@
       };
 
       async function saveConversation() {
-        const text = [...logEl.children].slice(convStart)
+        const text = [...logEl.children]
+          .slice(convStart)
           .map((c) => {
             if (c.dataset.line) return c.dataset.line;
             const w = c.querySelector(".msg-who");
@@ -467,21 +462,28 @@ ${s.text}`;
 
       (async () => {
         const dirs = await (await apiFetch("/api/devin/workdirs")).json();
-        const dl = document.getElementById("repoDirs");
+        devinCwdInput.innerHTML = "";
         for (const d of dirs) {
           const o = document.createElement("option");
-          o.value = d;
-          dl.append(o);
+          o.value = d.path;
+          o.textContent =
+            d.name +
+            (d.path === dirs[0]?.path ? " (this project)" : "") +
+            (d.sessionId ? ` - resumes ${d.sessionId}` : "");
+          o.title = d.path;
+          devinCwdInput.append(o);
         }
         const saved = localStorage.getItem(DEVIN_CWD_KEY);
-        devinCwdInput.value = saved || "";
-        devinCwdInput.placeholder = dirs[0] || "Leave empty for this project";
+        if ([...devinCwdInput.options].some((o) => o.value === saved))
+          devinCwdInput.value = saved;
       })();
-      devinCwdInput.onchange = () =>
-        localStorage.setItem(DEVIN_CWD_KEY, devinCwdInput.value.trim());
+      devinCwdInput.onchange = () => {
+        localStorage.setItem(DEVIN_CWD_KEY, devinCwdInput.value);
+        loadDevinStatus();
+      };
 
       const ensureDevin = async () => {
-        const cwd = document.getElementById("devinCwd").value.trim();
+        const cwd = document.getElementById("devinCwd").value;
         const res = await apiFetch("/api/devin/session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -495,15 +497,18 @@ ${s.text}`;
 
       const showDevinStatus = (d) => {
         devinStatusEl.hidden = false;
+        const verb = d.resumed ? "Resumed" : "Connected";
         devinStatusEl.textContent = d.model
-          ? `Connected: ${d.sessionId} - ${d.model} - ${d.cwd}`
-          : `Connected: ${d.sessionId} @ ${d.cwd}`;
+          ? `${verb}: ${d.sessionId} - ${d.model} - ${d.cwd}`
+          : `${verb}: ${d.sessionId} @ ${d.cwd}`;
       };
 
       async function loadDevinStatus() {
         try {
           const list = await (await apiFetch("/api/devin/status")).json();
-          const live = list.find((b) => b.alive);
+          const live =
+            list.find((b) => b.alive && b.cwd === devinCwdInput.value) ||
+            list.find((b) => b.alive);
           if (live) showDevinStatus(live);
         } catch {}
       }

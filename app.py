@@ -27,6 +27,7 @@ DATA_DIR = Path("data")
 SESSIONS_FILE = DATA_DIR / "sessions.json"
 AGENT_FILE = DATA_DIR / "agent.json"
 OUTBOX_FILE = DATA_DIR / "outbox.json"
+DEVIN_SESSIONS_FILE = DATA_DIR / "devin-sessions.json"
 DATA_DIR.mkdir(exist_ok=True)
 
 client = ElevenLabs()
@@ -346,6 +347,23 @@ class DevinChatIn(BaseModel):
 
 _devin_bridges: dict[str, AcpBridge] = {}
 
+def _devin_remember(bridge: AcpBridge) -> None:
+    sessions = read_json(DEVIN_SESSIONS_FILE, {})
+    sessions[bridge.cwd] = {
+        "sessionId": bridge.session_id,
+        "updatedAt": datetime.now(timezone.utc).isoformat(),
+    }
+    write_json(DEVIN_SESSIONS_FILE, sessions)
+
+def _devin_forget(cwd: str) -> None:
+    sessions = read_json(DEVIN_SESSIONS_FILE, {})
+    if sessions.pop(cwd, None) is not None:
+        write_json(DEVIN_SESSIONS_FILE, sessions)
+
+def _devin_saved_id(cwd: str) -> str | None:
+    entry = read_json(DEVIN_SESSIONS_FILE, {}).get(cwd)
+    return entry.get("sessionId") if entry else None
+
 def _devin_bridge_for(cwd: str | None) -> AcpBridge:
     d = Path(cwd).expanduser().resolve() if cwd else Path.cwd()
     if not d.is_dir():
@@ -356,7 +374,18 @@ def _devin_bridge_for(cwd: str | None) -> AcpBridge:
         if not bridge or not bridge.alive:
             try:
                 bridge = AcpBridge(key)
-                bridge.new_session()
+                saved_id = _devin_saved_id(key)
+                resumed = False
+                if saved_id:
+                    try:
+                        bridge.load_session(saved_id)
+                        resumed = True
+                    except AcpError:
+                        _devin_forget(key)
+                if not resumed:
+                    bridge.new_session()
+                bridge.resumed = resumed
+                _devin_remember(bridge)
             except (AcpError, OSError) as e:
                 raise HTTPException(status_code=502, detail=f"devin acp failed: {e}")
             _devin_bridges[key] = bridge
@@ -365,16 +394,34 @@ def _devin_bridge_for(cwd: str | None) -> AcpBridge:
 @app.post("/api/devin/session", status_code=201)
 def devin_session(body: DevinStartIn):
     bridge = _devin_bridge_for(body.cwd)
-    return {"sessionId": bridge.session_id, "cwd": bridge.cwd, "model": bridge.model}
+    return {
+        "sessionId": bridge.session_id,
+        "cwd": bridge.cwd,
+        "model": bridge.model,
+        "resumed": getattr(bridge, "resumed", False),
+    }
 
 @app.get("/api/devin/workdirs")
 def devin_workdirs():
     cwd = Path.cwd()
-    dirs = [str(cwd)] + sorted(
-        str(p)
-        for p in cwd.parent.iterdir()
-        if p.is_dir() and not p.name.startswith(".") and p != cwd
-    )
+    saved = read_json(DEVIN_SESSIONS_FILE, {})
+    dirs = []
+    for p in sorted(cwd.parent.iterdir()):
+        if not p.is_dir() or p.name.startswith("."):
+            continue
+        is_repo = (p / ".git").exists()
+        entry = saved.get(str(p.resolve()))
+        if p != cwd and not is_repo and not entry:
+            continue
+        dirs.append(
+            {
+                "path": str(p),
+                "name": p.name,
+                "repo": is_repo,
+                "sessionId": entry["sessionId"] if entry else None,
+            }
+        )
+    dirs.sort(key=lambda d: (d["path"] != str(cwd), d["name"]))
     return dirs
 
 @app.get("/api/devin/status")
@@ -382,7 +429,13 @@ def devin_status():
     with _bridges_lock:
         bridges = list(_devin_bridges.items())
     return [
-        {"cwd": k, "sessionId": b.session_id, "model": b.model, "alive": b.alive}
+        {
+            "cwd": k,
+            "sessionId": b.session_id,
+            "model": b.model,
+            "alive": b.alive,
+            "resumed": getattr(b, "resumed", False),
+        }
         for k, b in bridges
     ]
 
@@ -401,6 +454,7 @@ def devin_chat(body: DevinChatIn):
     try:
         r = bridge.prompt(body.text)
         r["model"] = bridge.model
+        _devin_remember(bridge)
         return r
     except AcpError as e:
         raise HTTPException(status_code=502, detail=str(e))
