@@ -20,6 +20,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { api, type Provider } from "@/lib/api";
 import {
   Select,
   SelectContent,
@@ -57,7 +58,7 @@ export default function TranscribeClient() {
   const [scribeDisabled, setScribeDisabled] = useState(false);
   const [scribeTitle, setScribeTitle] = useState("");
   const [title, setTitle] = useState("");
-  const [providers, setProviders] = useState<any[]>([]);
+  const [providers, setProviders] = useState<Provider[]>([]);
   const [brain, setBrain] = useState("");
 
   const connectionRef = useRef<any>(null);
@@ -81,8 +82,8 @@ export default function TranscribeClient() {
   async function start(getStream: () => Promise<MediaStream>) {
     stopAll();
     setStatus("Connecting...");
-    const { apiFetch } = await bv();
-    const quota: any = await (await apiFetch("/api/quota")).json();
+    const b = await bv();
+    const quota = await api.quota();
     if (quota.remaining <= 0) {
       const when = quota.resetsAt
         ? new Date(quota.resetsAt * 1000).toLocaleDateString()
@@ -92,9 +93,7 @@ export default function TranscribeClient() {
       );
       return;
     }
-    const { token }: any = await (
-      await apiFetch("/api/scribe-token")
-    ).json();
+    const { token }: any = await (await api.scribeToken()).json();
     const { Scribe, RealtimeEvents, CommitStrategy } = await el();
 
     const connection = (connectionRef.current = Scribe.connect({
@@ -238,14 +237,13 @@ export default function TranscribeClient() {
   }
 
   async function saveTranscript() {
-    const { apiFetch } = await bv();
+    const b = await bv();
     const text = transcript.trim();
     if (!text) return;
-    const res = await apiFetch("/api/transcripts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: title.trim() || "live transcript", text }),
-    });
+    const res = await api.transcripts(
+      title.trim() || "live transcript",
+      text,
+    );
     const { path }: any = await res.json();
     setStatus(`Saved to ${path}`);
   }
@@ -253,9 +251,9 @@ export default function TranscribeClient() {
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const { apiFetch, llmProviders } = await bv();
+        await bv();
       if (!mounted) return;
-      const ps = await llmProviders();
+      const ps = await api.providers();
       setProviders(ps);
       const saved = localStorage.getItem("session-voice:brain");
       const usable = (v: string | null) =>
@@ -265,7 +263,7 @@ export default function TranscribeClient() {
         usable(saved) ? saved! : first ? `${first.provider}|${first.model}` : "",
       );
       try {
-        const q: any = await (await apiFetch("/api/quota")).json();
+        const q = await api.quota();
         if (!mounted) return;
         if (q.remaining <= 0) {
           const when = q.resetsAt

@@ -29,27 +29,19 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 
+import {
+  api,
+  type OutboxItem,
+  type Provider,
+  type Session,
+  type Workdir,
+} from "@/lib/api";
+
 type Msg = { id: number; who: string; msg: string; live?: boolean };
-type SessionItem = { id: string; title: string; text: string; createdAt: string };
-type Workdir = { path: string; name: string; sessionId?: string };
-type Provider = {
-  provider: string;
-  model: string;
-  label: string;
-  available: boolean;
-};
-type OutboxItem = {
-  id: string;
-  session: string;
-  instruction: string;
-  status: string;
-  sentTo?: string;
-  error?: string;
-};
 
 let msgId = 0;
 
-const companionSystem = (s: SessionItem) =>
+const companionSystem = (s: Session) =>
   `You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
 
 Tone: conversational, plain English, no jargon. Short turns: 2-3 sentences max unless the user asks for detail. No lists longer than 4 items spoken at once.
@@ -78,7 +70,7 @@ export default function SessionVoiceClient() {
   const [statusState, setStatusState] = useState<
     "listening" | "speaking" | "busy" | null
   >(null);
-  const [sessions, setSessions] = useState<SessionItem[]>([]);
+  const [sessions, setSessions] = useState<Session[]>([]);
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [workdirs, setWorkdirs] = useState<Workdir[]>([]);
   const [devinCwd, setDevinCwd] = useState("");
@@ -147,7 +139,6 @@ export default function SessionVoiceClient() {
   const clearLive = () => setMsgs((m) => m.filter((x) => !x.live));
 
   async function saveConversation() {
-    const b = await bv();
     const text = msgsRef.current
       .slice(convStartRef.current)
       .map((c) => `${c.who}: ${c.msg}`)
@@ -157,35 +148,23 @@ export default function SessionVoiceClient() {
     const title = convTitleRef.current
       ? `conversation ${convTitleRef.current}`
       : "conversation untitled";
-    const res = await b.apiFetch("/api/transcripts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title,
-        text,
-        path: convPathRef.current,
-      }),
-    });
+    const res = await api.transcripts(title, text, convPathRef.current);
     if (!res.ok) {
       setStatus(`Transcript save failed: HTTP ${res.status}`);
       return;
     }
-    const { path } = await res.json();
+    const { path }: any = await res.json();
     convPathRef.current = path;
     convSavedRef.current = true;
     setStatus(`Saved transcript to ${path}`);
   }
 
   async function loadSessions() {
-    const b = await bv();
-    const list = await (await b.apiFetch("/api/sessions")).json();
-    setSessions(list);
+    setSessions(await api.sessions());
   }
 
   async function loadOutbox() {
-    const b = await bv();
-    const items = await (await b.apiFetch("/api/outbox")).json();
-    setOutbox(items);
+    setOutbox(await api.outbox());
   }
 
   function stopBrowserVoice() {
@@ -249,7 +228,7 @@ export default function SessionVoiceClient() {
     setStatus("Ended");
   }
 
-  async function startBrowserConversation(session: SessionItem) {
+  async function startBrowserConversation(session: Session) {
     const b = await bv();
     if (conversationRef.current) await conversationRef.current.endSession();
     stopBrowserVoice();
@@ -296,13 +275,8 @@ export default function SessionVoiceClient() {
   }
 
   async function devinChat(text: string, cwd: string | null) {
-    const b = await bv();
-    const res = await b.apiFetch("/api/devin/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, cwd }),
-    });
-    const d = await res.json();
+    const res = await api.devinChat(text, cwd);
+    const d: any = await res.json();
     if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
     return d;
   }
@@ -313,14 +287,9 @@ export default function SessionVoiceClient() {
   };
 
   const ensureDevin = async () => {
-    const b = await bv();
     const cwd = devinCwdRef.current;
-    const res = await b.apiFetch("/api/devin/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd: cwd || null }),
-    });
-    const d = await res.json();
+    const res = await api.devinSession(cwd || null);
+    const d: any = await res.json();
     if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
     showDevinStatus(d);
     return d.cwd;
@@ -340,11 +309,10 @@ export default function SessionVoiceClient() {
 
   async function loadDevinStatus() {
     try {
-      const b = await bv();
-      const list = await (await b.apiFetch("/api/devin/status")).json();
+      const list = await api.devinStatus();
       const live =
-        list.find((x: any) => x.alive && x.cwd === devinCwdRef.current) ||
-        list.find((x: any) => x.alive);
+        list.find((x) => x.alive && x.cwd === devinCwdRef.current) ||
+        list.find((x) => x.alive);
       if (live) showDevinStatus(live);
     } catch {}
   }
@@ -434,7 +402,7 @@ export default function SessionVoiceClient() {
     else speechSynthesis.cancel();
   }
 
-  async function startConversation(session: SessionItem) {
+  async function startConversation(session: Session) {
     const b = await bv();
     const mod = await el();
     if (conversationRef.current) await conversationRef.current.endSession();
@@ -448,7 +416,7 @@ export default function SessionVoiceClient() {
       );
       return;
     }
-    const quota = await (await b.apiFetch("/api/quota")).json();
+    const quota = await api.quota();
     if (quota.remaining <= 0) {
       const when = quota.resetsAt
         ? new Date(quota.resetsAt * 1000).toLocaleDateString()
@@ -458,7 +426,7 @@ export default function SessionVoiceClient() {
       );
       return;
     }
-    const { agentId } = await (await b.apiFetch("/api/agent")).json();
+    const { agentId }: any = await (await api.agent()).json();
     convTitleRef.current = session.title;
     convPathRef.current = null;
     convStartRef.current = msgsRef.current.length;
@@ -471,22 +439,14 @@ export default function SessionVoiceClient() {
         },
         clientTools: {
           save_note: async ({ title, text }: any) => {
-            const res = await b.apiFetch("/api/notes", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ title, text }),
-            });
-            const { path } = await res.json();
+            const res = await api.notes(title, text);
+            const { path }: any = await res.json();
             log("Tool", `saved note -> ${path}`);
             return { path };
           },
           send_instruction: async ({ session, instruction }: any) => {
-            const res = await b.apiFetch("/api/instructions", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ session, instruction }),
-            });
-            const item = await res.json();
+            const res = await api.instructions(session, instruction);
+            const item: any = await res.json();
             log("Tool", `queued instruction ${item.id}`);
             return { status: item.status, id: item.id };
           },
@@ -525,7 +485,6 @@ export default function SessionVoiceClient() {
   }
 
   async function addSession() {
-    const b = await bv();
     let title = newTitle.trim();
     const text = newText.trim();
     if (!text) return;
@@ -534,32 +493,22 @@ export default function SessionVoiceClient() {
       title = await autoTitle(text);
       setStatus("");
     }
-    await b.apiFetch("/api/sessions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, text }),
-    });
+    await api.createSession(title, text);
     setNewTitle("");
     setNewText("");
     loadSessions();
   }
 
-  async function deleteSession(s: SessionItem) {
-    const b = await bv();
+  async function deleteSession(s: Session) {
     if (!confirm(`Delete "${s.title}"?`)) return;
-    await b.apiFetch(`/api/sessions/${s.id}`, { method: "DELETE" });
+    await api.deleteSession(s.id);
     loadSessions();
   }
 
   async function sendOutboxItem(i: OutboxItem) {
-    const b = await bv();
     setSendingOutbox(i.id);
-    const res = await b.apiFetch(`/api/outbox/${i.id}/send`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd: devinCwdRef.current.trim() || null }),
-    });
-    const d = await res.json();
+    const res = await api.sendOutbox(i.id, devinCwdRef.current.trim() || null);
+    const d: any = await res.json();
     setStatus(res.ok ? `Dispatched -> ${d.sentTo}` : `Dispatch failed: ${d.detail}`);
     setSendingOutbox(null);
     loadOutbox();
@@ -575,7 +524,7 @@ export default function SessionVoiceClient() {
       const b = await bv();
       if (!mounted) return;
       try {
-        const q = await (await b.apiFetch("/api/quota")).json();
+        const q = await api.quota();
         if (q.remaining <= 0) {
           const when = q.resetsAt
             ? `Resets ${new Date(q.resetsAt * 1000).toLocaleDateString()}.`
@@ -583,7 +532,7 @@ export default function SessionVoiceClient() {
           setElevenBlocked(`(${q.used}/${q.limit} credits, ${q.tier} tier). ${when}`);
         }
       } catch {}
-      const ps: Provider[] = await b.llmProviders();
+      const ps = await api.providers();
       if (!mounted) return;
       setProviders(ps);
       const usable = (v: string | null) =>
@@ -614,7 +563,7 @@ export default function SessionVoiceClient() {
             ? `${firstBrain.provider}|${firstBrain.model}`
             : "",
       );
-      const dirs = await (await b.apiFetch("/api/devin/workdirs")).json();
+      const dirs = await api.workdirs();
       if (!mounted) return;
       setWorkdirs(dirs);
       const savedCwd = localStorage.getItem(DEVIN_CWD_KEY);
