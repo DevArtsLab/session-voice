@@ -1,49 +1,15 @@
 import { z } from "zod";
 
-export const SessionSchema = z.object({
-  id: z.string(),
-  title: z.string(),
-  text: z.string(),
-  createdAt: z.string(),
-});
+// Schemas are generated from app.py's OpenAPI spec (pydantic response models
+// are the source of truth): `pnpm gen:api` regenerates lib/api.gen.ts.
+import { schemas } from "@/lib/api.gen";
 
-export const ProviderSchema = z.object({
-  provider: z.string(),
-  model: z.string(),
-  label: z.string(),
-  available: z.boolean(),
-});
-
-export const WorkdirSchema = z.object({
-  path: z.string(),
-  name: z.string(),
-  sessionId: z.string().optional(),
-});
-
-export const OutboxItemSchema = z.object({
-  id: z.string(),
-  session: z.string(),
-  instruction: z.string(),
-  status: z.string(),
-  sentTo: z.string().optional(),
-  error: z.string().optional(),
-});
-
-export const QuotaSchema = z.object({
-  used: z.number(),
-  limit: z.number(),
-  remaining: z.number(),
-  tier: z.string(),
-  resetsAt: z.number().nullish(),
-});
-
-export const DevinStatusSchema = z.object({
-  sessionId: z.string(),
-  cwd: z.string(),
-  model: z.string().optional(),
-  alive: z.boolean().optional(),
-  resumed: z.boolean().optional(),
-});
+export const SessionSchema = schemas.SessionOut;
+export const ProviderSchema = schemas.ProviderOut;
+export const WorkdirSchema = schemas.WorkdirOut;
+export const OutboxItemSchema = schemas.OutboxItem;
+export const QuotaSchema = schemas.QuotaOut;
+export const DevinStatusSchema = schemas.DevinStatusOut;
 
 export type Session = z.infer<typeof SessionSchema>;
 export type Provider = z.infer<typeof ProviderSchema>;
@@ -79,8 +45,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title, text }),
     }),
-  deleteSession: (id: string) =>
-    apiFetch(`/api/sessions/${id}`, { method: "DELETE" }),
+  deleteSession: (id: string) => apiFetch(`/api/sessions/${id}`, { method: "DELETE" }),
   outbox: () => apiJson(z.array(OutboxItemSchema), "/api/outbox"),
   sendOutbox: (id: string, cwd: string | null) =>
     apiFetch(`/api/outbox/${id}/send`, {
