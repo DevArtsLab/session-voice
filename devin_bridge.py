@@ -111,6 +111,16 @@ class AcpBridge:
         self._apply_config_options(result.get("configOptions", []))
         return result
 
+    def load_session(self, session_id: str) -> dict:
+        result = self._rpc(
+            "session/load",
+            {"sessionId": session_id, "cwd": self.cwd, "mcpServers": []},
+            timeout=60,
+        )
+        self.session_id = session_id
+        self._apply_config_options(result.get("configOptions", []))
+        return result
+
     def _apply_config_options(self, options: list) -> None:
         for opt in options:
             if opt.get("category") == "model":

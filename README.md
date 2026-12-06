@@ -53,7 +53,8 @@ To also reach it from other devices on the same network: `scripts/serve-lan.sh` 
 | `POST /api/instructions`, `GET /api/outbox` | Queue instructions for another agent session                                                  |
 | `POST /api/outbox/{id}/send`                | Manually dispatch (or retry) one queued/failed instruction to a Devin session                 |
 | `POST /api/transcripts`                     | Save transcript markdown to `transcripts/`                                                    |
-| `POST /api/devin/session`                   | Spawn `devin acp` + `session/new` for a repo path (empty = server cwd); returns `sessionId`   |
+| `GET /api/devin/workdirs`                   | Sibling git repos for the picker; flags repos with a saved Devin session                      |
+| `POST /api/devin/session`                   | Spawn `devin acp` for a repo path (empty = server cwd); resumes the repo's saved session via `session/load`, else `session/new`; returns `sessionId` + `resumed` |
 | `POST /api/devin/chat`                      | One voice turn: sends user text to the Devin session, returns `{reply, activity, stopReason}` |
 | `GET /api/devin/status`                     | Live bridges: cwd, sessionId, alive                                                           |
 
