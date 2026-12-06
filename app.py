@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import importlib.util
 import json
 import os
@@ -12,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
+import jwt
 
 import truststore
 from dotenv import load_dotenv
@@ -273,39 +275,58 @@ AUTH_TOKEN = os.getenv("SESSION_VOICE_TOKEN")
 if AUTH_TOKEN and not re.fullmatch(r"[ -~]+", AUTH_TOKEN):
     raise RuntimeError("SESSION_VOICE_TOKEN must use printable ASCII characters")
 
-# Cloudflare Access emails allowed through the tunnel. The
-# cf-access-authenticated-user-email header is only trusted when the
-# client is loopback (cloudflared on the same host): direct LAN/internet
-# hits on the origin cannot forge it because they don't come from
-# loopback. Run uvicorn bound to 127.0.0.1 when the tunnel is the
-# intended public surface.
-ACCESS_EMAILS = {
-    e.strip().lower()
-    for e in os.getenv("SESSION_VOICE_ACCESS_EMAILS", "").split(",")
-    if e.strip()
-}
+CF_ACCESS_TEAM = os.getenv("CF_ACCESS_TEAM_DOMAIN")
+CF_ACCESS_AUD = os.getenv("CF_ACCESS_AUD")
+_access_jwks = (
+    jwt.PyJWKClient(f"https://{CF_ACCESS_TEAM}/cdn-cgi/access/certs")
+    if CF_ACCESS_TEAM and CF_ACCESS_AUD
+    else None
+)
 _LOOPBACK = ("127.0.0.1", "::1", "localhost")
+
+def _cf_access_ok(token: str) -> bool:
+    try:
+        key = _access_jwks.get_signing_key_from_jwt(token)
+    except jwt.PyJWKClientConnectionError as e:
+        print(f"WARNING: cf-access certs fetch failed: {e}")
+        return False
+    except Exception:
+        return False
+    try:
+        jwt.decode(
+            token,
+            key.key,
+            algorithms=["RS256"],
+            audience=CF_ACCESS_AUD,
+            issuer=f"https://{CF_ACCESS_TEAM}",
+            options={"require": ["exp"]},
+        )
+    except Exception:
+        return False
+    return True
 
 @app.middleware("http")
 async def _require_token(request: Request, call_next):
     path = request.url.path
     if not path.startswith("/api/"):
         return await call_next(request)
-    # Telegram updates authenticate via X-Telegram-Bot-Api-Secret-Token,
-    # checked inside the handler (Telegram can't carry our bearer token).
-    if path.startswith("/api/telegram/"):
+    # Exact match: a prefix would also exempt set-webhook, which needs auth.
+    if path == "/api/telegram/webhook":
+        return await call_next(request)
+    token = request.headers.get("cf-access-jwt-assertion")
+    if (
+        _access_jwks is not None
+        and token
+        and await asyncio.to_thread(_cf_access_ok, token)
+    ):
         return await call_next(request)
     client = request.client.host if request.client else ""
-    if ACCESS_EMAILS and client in _LOOPBACK:
-        email = request.headers.get(
-            "cf-access-authenticated-user-email", ""
-        ).lower()
-        if email in ACCESS_EMAILS:
-            return await call_next(request)
+    # cloudflared dials from loopback, so tunnel traffic only shows via this header.
+    via_cf = "cf-connecting-ip" in request.headers
     if AUTH_TOKEN:
         if request.headers.get("authorization") != f"Bearer {AUTH_TOKEN}":
             return JSONResponse({"detail": "unauthorized"}, status_code=401)
-    elif client not in _LOOPBACK:
+    elif via_cf or client not in _LOOPBACK:
         return JSONResponse(
             {"detail": "remote access requires SESSION_VOICE_TOKEN"},
             status_code=403,
@@ -683,11 +704,7 @@ def devin_cancel(body: DevinCancelIn):
     bridge.cancel()
     return {"status": "cancel sent"}
 
-# Telegram channel (DEV-218): voice note or text -> transcribe -> devin
-# acp -> reply. Auth is Telegram's own X-Telegram-Bot-Api-Secret-Token
-# header (set via setWebhook), not the app bearer token. Webhook path is
-# exempted in _require_token. Public URL comes from the Cloudflare
-# tunnel (channel 1); Access must bypass /api/telegram/* in its policy.
+# Telegram updates authenticate via X-Telegram-Bot-Api-Secret-Token, not the app bearer.
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 TELEGRAM_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET")
 TELEGRAM_CHATS = {
@@ -743,14 +760,17 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
 
 @app.post("/api/telegram/webhook", response_model=StatusOut)
 async def telegram_webhook(request: Request):
-    if TELEGRAM_SECRET and (
-        request.headers.get("x-telegram-bot-api-secret-token") != TELEGRAM_SECRET
+    if not TELEGRAM_SECRET or not TELEGRAM_CHATS:
+        raise HTTPException(status_code=503, detail="telegram not configured")
+    if not hmac.compare_digest(
+        request.headers.get("x-telegram-bot-api-secret-token", "").encode(),
+        TELEGRAM_SECRET.encode(),
     ):
-        return {"status": "dropped"}
+        raise HTTPException(status_code=403, detail="forbidden")
     update = await request.json()
     msg = update.get("message") or {}
     chat_id = (msg.get("chat") or {}).get("id")
-    if not chat_id or (TELEGRAM_CHATS and chat_id not in TELEGRAM_CHATS):
+    if chat_id not in TELEGRAM_CHATS:
         return {"status": "ignored"}
     threading.Thread(
         target=_telegram_handle, args=(chat_id, msg), daemon=True
@@ -762,6 +782,8 @@ class TelegramWebhookIn(BaseModel):
 
 @app.post("/api/telegram/set-webhook", response_model=StatusOut)
 def telegram_set_webhook(body: TelegramWebhookIn | None = None):
+    if not TELEGRAM_SECRET or not TELEGRAM_TOKEN:
+        raise HTTPException(status_code=503, detail="telegram not configured")
     base = (body.url if body else None) or os.getenv("SESSION_VOICE_PUBLIC_URL")
     if not base:
         raise HTTPException(
@@ -771,7 +793,7 @@ def telegram_set_webhook(body: TelegramWebhookIn | None = None):
     r = _tg(
         "setWebhook",
         url=f"{base.rstrip('/')}/api/telegram/webhook",
-        secret_token=TELEGRAM_SECRET or None,
+        secret_token=TELEGRAM_SECRET,
         allowed_updates=["message"],
     )
     return {"status": "ok" if r.get("ok") else r.get("description", "failed")}
