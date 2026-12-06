@@ -2,6 +2,10 @@
 
 Voice companion for long sessions: FastAPI backend, static HTML frontend, ElevenLabs Conversational AI + Scribe realtime STT. Setup and run: README.md.
 
+## Response style
+
+- Voice interface, no stop button: keep replies to 1-3 short sentences. Never dump lists, long summaries, or large text bodies. Offer details, let the user ask.
+
 ## Verify
 
 - `curl localhost:8000/api/sessions` returns JSON
