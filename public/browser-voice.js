@@ -147,35 +147,28 @@ if (urlToken) {
 }
 let apiToken = localStorage.getItem("session-voice:token") || "";
 
-// Page load fires several API calls at once; they must share a single
-// prompt instead of stacking dialogs. On touch devices prompt() stacks
-// anyway, so the inline gate is the only token UI there. Once the gate
-// is shown it suppresses all further prompts on every platform.
-const isTouchDevice = matchMedia("(pointer: coarse)").matches;
+// Page load fires several API calls at once; they share one gate instead
+// of stacking dialogs. The gate is a real password form so password
+// managers can save and autofill the token (iCloud Keychain syncs it to
+// other devices). Once shown it suppresses all further prompts.
 let pendingPrompt = null;
 const promptForToken = () => {
   if (document.getElementById("tokenGate")) return Promise.resolve();
-  if (isTouchDevice) {
-    showTokenGate();
-    return Promise.resolve();
-  }
   if (!pendingPrompt) {
     pendingPrompt = Promise.resolve().then(() => {
       pendingPrompt = null;
-      if (document.getElementById("tokenGate")) return;
-      apiToken = prompt("Server requires a token (printed by serve-lan.sh):") || "";
-      if (apiToken) localStorage.setItem("session-voice:token", apiToken);
-      else showTokenGate();
+      showTokenGate();
     });
   }
   return pendingPrompt;
 };
 
-// Inline fallback for devices where prompt() is blocked: a sticky bar
-// asking for the token; saving it reloads with the token stored.
+// Sticky bar asking for the token, shaped like a login form (username +
+// password fields, real submit) so browsers offer to save it and can
+// autofill it later; saving reloads with the token in localStorage.
 function showTokenGate() {
   if (document.getElementById("tokenGate")) return;
-  const bar = document.createElement("div");
+  const bar = document.createElement("form");
   bar.id = "tokenGate";
   bar.style.cssText =
     "position:sticky;top:0;z-index:99;display:flex;gap:.5rem;align-items:center;" +
@@ -183,12 +176,18 @@ function showTokenGate() {
     "font:500 .85rem system-ui";
   bar.innerHTML =
     "<span>Token required</span>" +
-    '<input id="tokenGateIn" placeholder="paste token" ' +
+    '<input name="username" value="session-voice" autocomplete="username" ' +
+    'tabindex="-1" aria-hidden="true" ' +
+    'style="position:absolute;width:1px;height:1px;opacity:0;border:0;padding:0">' +
+    '<input id="tokenGateIn" name="password" type="password" placeholder="paste token" ' +
+    'autocomplete="current-password" ' +
     'style="flex:1;min-width:0;padding:.4rem .6rem;border:1px solid #ccc;' +
     'border-radius:6px;font:inherit">' +
-    '<button id="tokenGateGo" style="padding:.4rem .8rem;font:inherit">Save</button>';
+    '<button id="tokenGateGo" type="submit" style="padding:.4rem .8rem;font:inherit">Save</button>';
   document.body.prepend(bar);
-  document.getElementById("tokenGateGo").onclick = () => {
+  document.getElementById("tokenGateIn").focus();
+  bar.onsubmit = (e) => {
+    e.preventDefault();
     const v = document.getElementById("tokenGateIn").value.trim();
     if (!v) return;
     apiToken = v;
