@@ -799,10 +799,11 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
         reply = bridge.prompt(text).get("reply", "").strip() or "(no reply)"
         try:
             _tg_voice(chat_id, reply)
-        except Exception:
-            pass
+        except Exception as ve:
+            print(f"telegram voice failed: {ve!r}", flush=True)
         _tg_say(chat_id, reply)
     except Exception as e:
+        print(f"telegram handle error: {e!r}", flush=True)
         try:
             _tg_say(chat_id, f"error: {e}")
         except Exception:
