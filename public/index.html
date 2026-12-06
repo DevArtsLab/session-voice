@@ -118,13 +118,19 @@
           </div>
         </details>
 
-        <div class="row muted text-sm">
-          <span>Model for "Discuss (browser)":</span>
+        <div class="row muted text-sm" style="align-items: center; gap: 0.5rem">
+          <span style="white-space: nowrap">Answered by</span>
+          <select
+            id="engine"
+            class="input"
+            style="width: 180px; max-width: 40vw"
+            title="Voice engine used by Discuss"
+          ></select>
           <select
             id="brain"
             class="input"
-            style="width: auto"
-            title="Model used by Discuss (browser) - browser speech"
+            style="width: 280px; max-width: 55vw"
+            title="Model used when the engine is OpenRouter or Ollama"
           ></select>
         </div>
 
@@ -133,7 +139,7 @@
     </div>
 
     <script type="module">
-      import { Conversation } from "https://esm.sh/@elevenlabs/client";
+      import { Conversation } from "/vendor/elevenlabs-client.mjs";
       import {
         SpeechRecognition,
         speak,
@@ -141,8 +147,8 @@
         stopAll,
         ask,
         apiFetch,
-        initBrainSelect,
         currentBrain,
+        llmProviders,
       } from "/browser-voice.js";
 
       const statusEl = document.getElementById("status");
@@ -150,6 +156,7 @@
       const endBtn = document.getElementById("end");
       const saveConvBtn = document.getElementById("saveConv");
       const brainEl = document.getElementById("brain");
+      const engineEl = document.getElementById("engine");
       let conversation = null;
       let browserRunning = false;
       let elevenBlocked = null;
@@ -251,17 +258,11 @@
           const talk = document.createElement("button");
           talk.className = "btn btn-default btn-sm";
           talk.textContent = "Discuss";
-          talk.title = "ElevenLabs voice agent - best quality, uses credits";
-          talk.onclick = () => startConversation(s);
-          if (elevenBlocked) {
-            talk.disabled = true;
-            talk.title = `ElevenLabs quota exhausted. ${elevenBlocked}`;
-          }
-          const browserTalk = document.createElement("button");
-          browserTalk.className = "btn btn-outline btn-sm";
-          browserTalk.textContent = "Discuss (browser)";
-          browserTalk.title = "Browser speech + the model picked above";
-          browserTalk.onclick = () => startBrowserConversation(s);
+          talk.title = "Talk through this session with the engine picked above";
+          talk.onclick = () =>
+            engineEl.value === "elevenlabs"
+              ? startConversation(s)
+              : startBrowserConversation(s);
           const del = document.createElement("button");
           del.className = "btn btn-ghost btn-sm";
           del.textContent = "Delete";
@@ -270,7 +271,7 @@
             await apiFetch(`/api/sessions/${s.id}`, { method: "DELETE" });
             loadSessions();
           };
-          div.append(talk, browserTalk, del);
+          div.append(talk, del);
           el.append(div);
         }
       }
@@ -708,6 +709,54 @@ ${s.text}`;
         loadSessions();
       };
 
+      const ENGINE_KEY = "session-voice:engine";
+      const BRAIN_KEY = "session-voice:brain";
+
+      function fillBrain(providers) {
+        const eng = engineEl.value;
+        brainEl.innerHTML = "";
+        for (const p of providers.filter((x) => x.provider === eng)) {
+          const o = document.createElement("option");
+          o.value = `${p.provider}|${p.model}`;
+          o.textContent = p.available ? p.label : `${p.label} (unavailable)`;
+          o.disabled = !p.available;
+          brainEl.append(o);
+        }
+        const saved = localStorage.getItem(BRAIN_KEY);
+        if ([...brainEl.options].some((o) => o.value === saved && !o.disabled))
+          brainEl.value = saved;
+        brainEl.disabled =
+          eng === "elevenlabs" || ![...brainEl.options].some((o) => !o.disabled);
+        brainEl.onchange = () => localStorage.setItem(BRAIN_KEY, brainEl.value);
+      }
+
+      async function initEngineSelect() {
+        const ps = await llmProviders();
+        engineEl.innerHTML = "";
+        const el = document.createElement("option");
+        el.value = "elevenlabs";
+        el.textContent = elevenBlocked ? `ElevenLabs ${elevenBlocked}` : "ElevenLabs";
+        el.disabled = !!elevenBlocked;
+        engineEl.append(el);
+        for (const p of [...new Set(ps.map((x) => x.provider))]) {
+          const o = document.createElement("option");
+          o.value = p;
+          o.textContent = p;
+          o.disabled = !ps.some((x) => x.provider === p && x.available);
+          engineEl.append(o);
+        }
+        const saved = localStorage.getItem(ENGINE_KEY);
+        const usable = (v) =>
+          [...engineEl.options].some((o) => o.value === v && !o.disabled);
+        const firstUsable = [...engineEl.options].find((o) => !o.disabled);
+        engineEl.value = usable(saved) ? saved : (firstUsable?.value ?? "");
+        engineEl.onchange = () => {
+          localStorage.setItem(ENGINE_KEY, engineEl.value);
+          fillBrain(ps);
+        };
+        fillBrain(ps);
+      }
+
       (async () => {
         try {
           const q = await (await apiFetch("/api/quota")).json();
@@ -718,12 +767,12 @@ ${s.text}`;
             elevenBlocked = `(${q.used}/${q.limit} credits, ${q.tier} tier). ${when}`;
           }
         } catch {}
+        initEngineSelect();
         loadSessions();
         loadOutbox();
         loadDevinStatus();
         setInterval(loadOutbox, 5000);
       })();
-      initBrainSelect(brainEl);
     </script>
   </body>
 </html>
