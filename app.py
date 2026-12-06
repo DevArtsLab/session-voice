@@ -479,13 +479,13 @@ def transcribe_providers():
             "provider": "faster-whisper",
             "label": f"Local Whisper ({WHISPER_MODEL})",
             "available": whisper_available(),
-            "note": "local, free, private",
+            "note": "runs on API host, free",
         },
         {
             "provider": "browser",
             "label": "Browser STT",
             "available": True,
-            "note": "on-device, Chrome/Edge only",
+            "note": "browser-provided, Chrome/Edge only",
         },
     ]
 

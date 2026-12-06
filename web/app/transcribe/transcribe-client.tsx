@@ -73,13 +73,13 @@ function SourceCard({
           ))}
         </dl>
       </CardContent>
-      <CardFooter className="gap-2">
+      <CardFooter className="flex-wrap gap-2">
         {actions.map((a) => (
           <Button
             key={a.label}
             variant={a.variant ?? "outline"}
             size="sm"
-            className="flex-1"
+            className="min-w-24 flex-1"
             disabled={a.disabled}
             title={a.title}
             onClick={a.onClick}
@@ -138,7 +138,11 @@ export default function TranscribeClient() {
   const whisperTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const whisperQueueRef = useRef<Promise<void>>(Promise.resolve());
   const whisperLiveRef = useRef(false);
+  const whisperDoneRef = useRef<Promise<void> | null>(null);
+  const whisperFinalizingRef = useRef<Promise<void> | null>(null);
+  const [whisperFinalizing, setWhisperFinalizing] = useState(false);
   const [whisperAvail, setWhisperAvail] = useState<boolean | null>(null);
+  const transcriptRef = useRef("");
   const statusTextRef = useRef(statusText);
   statusTextRef.current = statusText;
 
@@ -151,6 +155,11 @@ export default function TranscribeClient() {
 
   const bv = async () => await import("@/lib/browser-voice.js");
   const el = async () => await import("@/lib/vendor/elevenlabs-client.mjs");
+
+  const appendTranscript = (text: string) => {
+    transcriptRef.current += text;
+    setTranscript(transcriptRef.current);
+  };
 
   async function start(getStream: () => Promise<MediaStream>) {
     stopAll();
@@ -187,7 +196,7 @@ export default function TranscribeClient() {
       setPartial(d.text || "");
     });
     connection.on(RealtimeEvents.COMMITTED_TRANSCRIPT, (d: any) => {
-      if (d.text) setTranscript((t) => t + d.text + " ");
+      if (d.text) appendTranscript(d.text + " ");
       setPartial("");
       setSaveDisabled(false);
     });
@@ -246,17 +255,19 @@ export default function TranscribeClient() {
   }
 
   function enqueueWhisper(blob: Blob) {
-    whisperQueueRef.current = whisperQueueRef.current.then(async () => {
+    const job = whisperQueueRef.current.then(async () => {
       try {
         const d = await api.transcribe(blob);
         if (d.text) {
-          setTranscript((t) => t + d.text + " ");
+          appendTranscript(d.text + " ");
           setSaveDisabled(false);
         }
       } catch (e: any) {
         setStatus(`Whisper: ${e?.message || e}`);
       }
     });
+    whisperQueueRef.current = job;
+    return job;
   }
 
   async function startWhisper(getStream: () => Promise<MediaStream>) {
@@ -281,6 +292,11 @@ export default function TranscribeClient() {
       return;
     }
     whisperLiveRef.current = true;
+    let finishDone = () => {};
+    const done = new Promise<void>((resolve) => {
+      finishDone = resolve;
+    });
+    whisperDoneRef.current = done;
     const rec = new MediaRecorder(new MediaStream(audioTracks));
     whisperRecRef.current = rec;
     let chunks: Blob[] = [];
@@ -290,11 +306,13 @@ export default function TranscribeClient() {
     rec.onstop = () => {
       const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
       chunks = [];
-      if (blob.size > 1000) enqueueWhisper(blob);
+      const upload = blob.size > 1000 ? enqueueWhisper(blob) : Promise.resolve();
       if (whisperLiveRef.current) {
         try {
           rec.start();
         } catch {}
+      } else {
+        void upload.finally(finishDone);
       }
     };
     rec.start();
@@ -308,6 +326,7 @@ export default function TranscribeClient() {
   }
 
   function stopAll() {
+    const whisperDone = whisperRecRef.current ? whisperDoneRef.current : null;
     whisperLiveRef.current = false;
     if (whisperTimerRef.current) {
       clearInterval(whisperTimerRef.current);
@@ -347,6 +366,7 @@ export default function TranscribeClient() {
       connectionRef.current = null;
     }
     setStopDisabled(true);
+    return whisperDone;
   }
 
   async function startBrowser() {
@@ -359,7 +379,7 @@ export default function TranscribeClient() {
     const r = createRecognizer({
       onResult: ({ final, interim }: any) => {
         if (final) {
-          setTranscript((t) => t + final);
+          appendTranscript(final);
           setPartial("");
           setSaveDisabled(false);
         } else {
@@ -384,7 +404,12 @@ export default function TranscribeClient() {
 
   async function saveTranscript() {
     const b = await bv();
-    const text = transcript.trim();
+    const pending = whisperFinalizingRef.current;
+    if (pending) {
+      setStatus("Finalizing local Whisper...");
+      await pending;
+    }
+    const text = transcriptRef.current.trim();
     if (!text) return;
     const res = await api.transcripts(title.trim() || "live transcript", text);
     const { path }: any = await res.json();
@@ -466,7 +491,7 @@ export default function TranscribeClient() {
       title: "Browser speech",
       badge: "Free",
       badgeVariant: "outline" as const,
-      desc: "On-device recognition, no credits spent.",
+      desc: "Browser-provided recognition, no credits spent.",
       rows: [
         ["Accuracy", "Good"],
         ["Cost", "None"],
@@ -478,9 +503,9 @@ export default function TranscribeClient() {
     },
     {
       title: "Local Whisper",
-      badge: "Private",
+      badge: "Self-hosted",
       badgeVariant: "outline" as const,
-      desc: "faster-whisper on this machine. No credits, audio never leaves the box.",
+      desc: "faster-whisper on the configured API host. No credits; audio is uploaded to that host.",
       rows: [
         ["Accuracy", "High"],
         ["Cost", "None"],
@@ -527,7 +552,7 @@ export default function TranscribeClient() {
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
               Scribe is more accurate and spends voice credits. Browser speech is free
-              and runs on-device.
+              and uses the browser's recognition service.
             </p>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -582,8 +607,22 @@ export default function TranscribeClient() {
                 size="sm"
                 disabled={stopDisabled}
                 onClick={() => {
-                  stopAll();
-                  setStatus("Stopped");
+                  const done = stopAll();
+                  if (!done) {
+                    setStatus("Stopped");
+                    return;
+                  }
+                  whisperFinalizingRef.current = done;
+                  setWhisperFinalizing(true);
+                  setSaveDisabled(true);
+                  setStatus("Finalizing local Whisper...");
+                  void done.finally(() => {
+                    if (whisperFinalizingRef.current !== done) return;
+                    whisperFinalizingRef.current = null;
+                    setWhisperFinalizing(false);
+                    if (transcriptRef.current.trim()) setSaveDisabled(false);
+                    setStatus("Stopped");
+                  });
                 }}
               >
                 Stop
@@ -612,7 +651,7 @@ export default function TranscribeClient() {
             <Button
               variant="outline"
               size="sm"
-              disabled={saveDisabled}
+              disabled={saveDisabled || whisperFinalizing}
               onClick={saveTranscript}
             >
               Save transcript

@@ -171,7 +171,7 @@ export function stopAll() {
 const urlToken =
   new URLSearchParams(location.hash.slice(1)).get("token") ||
   new URLSearchParams(location.search).get("token");
-if (urlToken && /^[\w-]{6,128}$/.test(urlToken)) {
+if (urlToken) {
   localStorage.setItem("session-voice:token", urlToken);
   history.replaceState(null, "", location.pathname);
 }
