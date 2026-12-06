@@ -55,11 +55,11 @@ body {
 .container {
   max-width: 44rem;
   margin: 0 auto;
-  padding: 2rem 1rem;
+  padding: 1rem 1rem 2rem;
 }
 
 h1 {
-  font-size: 1.5rem;
+  font-size: 1.3rem;
   font-weight: 600;
   letter-spacing: -0.025em;
   margin: 0;
@@ -82,8 +82,12 @@ h3 {
 .site-header {
   border-bottom: 1px solid var(--border);
   background: var(--card);
-  padding: 1rem 0;
+  padding: 0.4rem 0;
   margin-bottom: 0.5rem;
+}
+.site-header .container {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
 }
 
 .brand {
