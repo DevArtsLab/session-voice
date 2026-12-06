@@ -6,6 +6,9 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 PORT="${PORT:-8000}"
 LAN_IP="$(ipconfig getifaddr en0 2>/dev/null || echo "<no-en0-ip>")"
+set -a
+[ -f "$REPO/.env.local" ] && . "$REPO/.env.local"
+set +a
 export SESSION_VOICE_TOKEN="${SESSION_VOICE_TOKEN:-$(openssl rand -hex 32)}"
 echo "local:   http://localhost:$PORT"
 echo "network: http://$LAN_IP:$PORT/#token=$SESSION_VOICE_TOKEN"
