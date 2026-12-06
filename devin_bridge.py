@@ -131,6 +131,14 @@ class AcpBridge:
                     cur,
                 )
 
+    def cancel(self) -> None:
+        if self.session_id:
+            self._send({
+                "jsonrpc": "2.0",
+                "method": "session/cancel",
+                "params": {"sessionId": self.session_id},
+            })
+
     def prompt(self, text: str, timeout: float = 600) -> dict:
         if not self.session_id:
             raise AcpError("no session; call new_session() first")

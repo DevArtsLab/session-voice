@@ -66,6 +66,11 @@ export default function TranscribeClient() {
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const workletNodeRef = useRef<ScriptProcessorNode | null>(null);
   const browserRecRef = useRef<any>(null);
+  const whisperRecRef = useRef<MediaRecorder | null>(null);
+  const whisperTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const whisperQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const whisperLiveRef = useRef(false);
+  const [whisperAvail, setWhisperAvail] = useState<boolean | null>(null);
   const statusTextRef = useRef(statusText);
   statusTextRef.current = statusText;
 
@@ -172,7 +177,80 @@ export default function TranscribeClient() {
     setStopDisabled(false);
   }
 
+  function enqueueWhisper(blob: Blob) {
+    whisperQueueRef.current = whisperQueueRef.current.then(async () => {
+      try {
+        const d = await api.transcribe(blob);
+        if (d.text) {
+          setTranscript((t) => t + d.text + " ");
+          setSaveDisabled(false);
+        }
+      } catch (e: any) {
+        setStatus(`Whisper: ${e?.message || e}`);
+      }
+    });
+  }
+
+  async function startWhisper(getStream: () => Promise<MediaStream>) {
+    stopAll();
+    setStatus("Connecting...");
+    let mediaStream: MediaStream;
+    try {
+      mediaStream = mediaStreamRef.current = await getStream();
+    } catch (e: any) {
+      setStatus(
+        e?.name === "NotAllowedError"
+          ? "Microphone/screen-audio blocked. Allow access and retry."
+          : `Error: ${e?.message || e}`,
+      );
+      return;
+    }
+    const audioTracks = mediaStream.getAudioTracks();
+    if (!audioTracks.length) {
+      setStatus("No audio shared. Re-share with audio checked, or use the microphone.");
+      mediaStream.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+      return;
+    }
+    whisperLiveRef.current = true;
+    const rec = new MediaRecorder(new MediaStream(audioTracks));
+    whisperRecRef.current = rec;
+    let chunks: Blob[] = [];
+    rec.ondataavailable = (e) => {
+      if (e.data.size) chunks.push(e.data);
+    };
+    rec.onstop = () => {
+      const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+      chunks = [];
+      if (blob.size > 1000) enqueueWhisper(blob);
+      if (whisperLiveRef.current) {
+        try {
+          rec.start();
+        } catch {}
+      }
+    };
+    rec.start();
+    whisperTimerRef.current = setInterval(() => {
+      try {
+        if (rec.state === "recording") rec.stop();
+      } catch {}
+    }, 8000);
+    setStatus("Listening (local Whisper)");
+    setStopDisabled(false);
+  }
+
   function stopAll() {
+    whisperLiveRef.current = false;
+    if (whisperTimerRef.current) {
+      clearInterval(whisperTimerRef.current);
+      whisperTimerRef.current = null;
+    }
+    if (whisperRecRef.current) {
+      try {
+        if (whisperRecRef.current.state === "recording") whisperRecRef.current.stop();
+      } catch {}
+      whisperRecRef.current = null;
+    }
     if (browserRecRef.current) {
       try {
         browserRecRef.current.abort();
@@ -240,10 +318,7 @@ export default function TranscribeClient() {
     const b = await bv();
     const text = transcript.trim();
     if (!text) return;
-    const res = await api.transcripts(
-      title.trim() || "live transcript",
-      text,
-    );
+    const res = await api.transcripts(title.trim() || "live transcript", text);
     const { path }: any = await res.json();
     setStatus(`Saved to ${path}`);
   }
@@ -251,7 +326,7 @@ export default function TranscribeClient() {
   useEffect(() => {
     let mounted = true;
     (async () => {
-        await bv();
+      await bv();
       if (!mounted) return;
       const ps = await api.providers();
       setProviders(ps);
@@ -274,6 +349,13 @@ export default function TranscribeClient() {
             `ElevenLabs quota exhausted (${q.used}/${q.limit} credits). ${when}`,
           );
         }
+      } catch {}
+      try {
+        const tps = await api.transcribeProviders();
+        if (!mounted) return;
+        setWhisperAvail(
+          tps.find((p) => p.provider === "faster-whisper")?.available ?? false,
+        );
       } catch {}
     })();
     return () => {
@@ -330,11 +412,11 @@ export default function TranscribeClient() {
               Pick a transcription source
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Scribe is more accurate and spends voice credits. Browser speech
-              is free and runs on-device.
+              Scribe is more accurate and spends voice credits. Browser speech is free
+              and runs on-device.
             </p>
           </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Card size="sm">
               <CardHeader>
                 <CardTitle className="text-sm">ElevenLabs Scribe</CardTitle>
@@ -352,10 +434,7 @@ export default function TranscribeClient() {
                     ["Cost", "Voice credits"],
                     ["Needs", "Mic or tab audio"],
                   ].map(([dt, dd]) => (
-                    <div
-                      key={dt}
-                      className="flex items-baseline justify-between gap-3"
-                    >
+                    <div key={dt} className="flex items-baseline justify-between gap-3">
                       <dt className="text-xs text-muted-foreground">{dt}</dt>
                       <dd className="text-right text-xs font-medium">{dd}</dd>
                     </div>
@@ -417,10 +496,7 @@ export default function TranscribeClient() {
                     ["Cost", "None"],
                     ["Needs", "Chrome or Edge"],
                   ].map(([dt, dd]) => (
-                    <div
-                      key={dt}
-                      className="flex items-baseline justify-between gap-3"
-                    >
+                    <div key={dt} className="flex items-baseline justify-between gap-3">
                       <dt className="text-xs text-muted-foreground">{dt}</dt>
                       <dd className="text-right text-xs font-medium">{dd}</dd>
                     </div>
@@ -435,6 +511,78 @@ export default function TranscribeClient() {
                   onClick={startBrowser}
                 >
                   Start browser transcription
+                </Button>
+              </CardFooter>
+            </Card>
+            <Card size="sm">
+              <CardHeader>
+                <CardTitle className="text-sm">Local Whisper</CardTitle>
+                <CardAction>
+                  <Badge variant="outline">Private</Badge>
+                </CardAction>
+                <CardDescription className="text-xs">
+                  faster-whisper on this machine. No credits, audio never leaves the
+                  box.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <dl className="flex flex-col gap-2 border-t border-border pt-3">
+                  {[
+                    ["Accuracy", "High"],
+                    ["Cost", "None"],
+                    ["Needs", "faster-whisper installed"],
+                  ].map(([dt, dd]) => (
+                    <div key={dt} className="flex items-baseline justify-between gap-3">
+                      <dt className="text-xs text-muted-foreground">{dt}</dt>
+                      <dd className="text-right text-xs font-medium">{dd}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </CardContent>
+              <CardFooter className="gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="flex-1"
+                  disabled={whisperAvail === false}
+                  title={
+                    whisperAvail === false
+                      ? "pip install faster-whisper in .venv"
+                      : undefined
+                  }
+                  onClick={() =>
+                    startWhisper(() =>
+                      navigator.mediaDevices.getUserMedia({
+                        audio: {
+                          echoCancellation: true,
+                          noiseSuppression: true,
+                        },
+                      }),
+                    )
+                  }
+                >
+                  Use microphone
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="flex-1"
+                  disabled={whisperAvail === false}
+                  title={
+                    whisperAvail === false
+                      ? "pip install faster-whisper in .venv"
+                      : undefined
+                  }
+                  onClick={() =>
+                    startWhisper(() =>
+                      navigator.mediaDevices.getDisplayMedia({
+                        video: true,
+                        audio: true,
+                      }),
+                    )
+                  }
+                >
+                  Share meeting audio
                 </Button>
               </CardFooter>
             </Card>
@@ -459,18 +607,18 @@ export default function TranscribeClient() {
               </AccordionTrigger>
               <AccordionContent className="flex flex-col gap-2 px-4 pb-4 text-sm text-muted-foreground">
                 <p>
-                  <strong>Online meeting in a browser tab:</strong> choose
-                  &quot;Share meeting audio&quot; and pick the tab with
-                  &quot;Also share tab audio&quot; checked.
+                  <strong>Online meeting in a browser tab:</strong> choose &quot;Share
+                  meeting audio&quot; and pick the tab with &quot;Also share tab
+                  audio&quot; checked.
                 </p>
                 <p>
                   <strong>Meeting app (Zoom/Teams) or in person:</strong> choose
-                  &quot;Use microphone&quot;, or share system audio if your
-                  browser offers it.
+                  &quot;Use microphone&quot;, or share system audio if your browser
+                  offers it.
                 </p>
                 <p>
-                  <strong>Phone call:</strong> route the call through this
-                  device first, then use either option.
+                  <strong>Phone call:</strong> route the call through this device first,
+                  then use either option.
                 </p>
               </AccordionContent>
             </AccordionItem>
@@ -496,18 +644,14 @@ export default function TranscribeClient() {
           </CardHeader>
           <CardContent>
             <div className="flex min-h-32 flex-col gap-2 text-sm whitespace-pre-wrap">
-              {partial && (
-                <span className="text-muted-foreground">{partial}</span>
-              )}
-              {transcript ? (
-                transcript
-              ) : (
-                !partial && (
-                  <span className="text-muted-foreground">
-                    Transcribed text will appear here.
-                  </span>
-                )
-              )}
+              {partial && <span className="text-muted-foreground">{partial}</span>}
+              {transcript
+                ? transcript
+                : !partial && (
+                    <span className="text-muted-foreground">
+                      Transcribed text will appear here.
+                    </span>
+                  )}
             </div>
           </CardContent>
           <CardFooter className="gap-2">
@@ -529,9 +673,7 @@ export default function TranscribeClient() {
         </Card>
 
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span>
-            Shared voice model (also used by &quot;Discuss (browser)&quot;):
-          </span>
+          <span>Shared voice model (also used by &quot;Discuss (browser)&quot;):</span>
           <Select
             value={brain}
             onValueChange={(v) => {

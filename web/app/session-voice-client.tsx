@@ -1,5 +1,6 @@
 "use client";
 
+import { Mic, MicOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   Accordion,
@@ -87,6 +88,8 @@ export default function SessionVoiceClient() {
   const [newTitle, setNewTitle] = useState("");
   const [newText, setNewText] = useState("");
   const [sendingOutbox, setSendingOutbox] = useState<string | null>(null);
+  const [micMuted, setMicMuted] = useState(false);
+  const [devinBusy, setDevinBusy] = useState(false);
 
   const bvRef = useRef<any>(null);
   const elRef = useRef<any>(null);
@@ -100,6 +103,7 @@ export default function SessionVoiceClient() {
   const convPathRef = useRef<string | null>(null);
   const convTitleRef = useRef<string | null>(null);
   const convStartRef = useRef(0);
+  const micMutedRef = useRef(false);
 
   msgsRef.current = msgs;
 
@@ -205,6 +209,11 @@ export default function SessionVoiceClient() {
       await b.speak(reply);
       let heard: string | null = null;
       while (browserRunningRef.current && !heard) {
+        if (micMutedRef.current) {
+          setStatus("Listening... (mic muted)");
+          await new Promise((r) => setTimeout(r, 250));
+          continue;
+        }
         setStatus("Listening...");
         try {
           heard = await b.listen({
@@ -275,10 +284,33 @@ export default function SessionVoiceClient() {
   }
 
   async function devinChat(text: string, cwd: string | null) {
-    const res = await api.devinChat(text, cwd);
-    const d: any = await res.json();
-    if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
-    return d;
+    setDevinBusy(true);
+    try {
+      const res = await api.devinChat(text, cwd);
+      const d: any = await res.json();
+      if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+      return d;
+    } finally {
+      setDevinBusy(false);
+    }
+  }
+
+  async function cancelDevin() {
+    try {
+      const res = await api.devinCancel(devinCwdRef.current || null);
+      const d: any = await res.json();
+      setStatus(res.ok ? "Cancel sent" : `Cancel failed: ${d.detail}`);
+    } catch (e: any) {
+      setStatus(`Cancel failed: ${e?.message || e}`);
+    }
+  }
+
+  async function toggleMicMute() {
+    const on = !micMutedRef.current;
+    micMutedRef.current = on;
+    setMicMuted(on);
+    conversationRef.current?.setMicMuted?.(on);
+    if (on) bvRef.current?.stopListening?.();
   }
 
   const setDevinTalkActive = (on: boolean) => {
@@ -507,9 +539,12 @@ export default function SessionVoiceClient() {
 
   async function sendOutboxItem(i: OutboxItem) {
     setSendingOutbox(i.id);
-    const res = await api.sendOutbox(i.id, devinCwdRef.current.trim() || null);
-    const d: any = await res.json();
-    setStatus(res.ok ? `Dispatched -> ${d.sentTo}` : `Dispatch failed: ${d.detail}`);
+    try {
+      await api.approveOutbox(i.id);
+      setStatus("Approved - Devin will pick it up shortly.");
+    } catch (e: any) {
+      setStatus(`Approve failed: ${e?.message || e}`);
+    }
     setSendingOutbox(null);
     loadOutbox();
   }
@@ -587,8 +622,7 @@ export default function SessionVoiceClient() {
     localStorage.setItem(ENGINE_KEY, v);
     const saved = localStorage.getItem(BRAIN_KEY);
     const ok = providers.some(
-      (p) =>
-        p.available && `${p.provider}|${p.model}` === saved && p.provider === v,
+      (p) => p.available && `${p.provider}|${p.model}` === saved && p.provider === v,
     );
     const first = providers.find((p) => p.available && p.provider === v);
     setBrain(ok ? saved! : first ? `${first.provider}|${first.model}` : "");
@@ -636,9 +670,7 @@ export default function SessionVoiceClient() {
               </svg>
             </div>
             <div>
-              <h1 className="text-base font-semibold tracking-tight">
-                Session Voice
-              </h1>
+              <h1 className="text-base font-semibold tracking-tight">Session Voice</h1>
               <p className="text-xs text-muted-foreground">
                 Talk to Devin hands-free, or talk through long sessions.
               </p>
@@ -658,8 +690,8 @@ export default function SessionVoiceClient() {
           <CardHeader>
             <CardTitle>Talk to Devin</CardTitle>
             <CardDescription>
-              Start a voice conversation with a Devin coding session. It can
-              read and edit code in the repo you pick.
+              Start a voice conversation with a Devin coding session. It can read and
+              edit code in the repo you pick.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
@@ -674,10 +706,7 @@ export default function SessionVoiceClient() {
                   loadDevinStatus();
                 }}
               >
-                <SelectTrigger
-                  className="w-full"
-                  aria-labelledby="repo-label"
-                >
+                <SelectTrigger className="w-full" aria-labelledby="repo-label">
                   <SelectValue placeholder="Pick a repo" />
                 </SelectTrigger>
                 <SelectContent>
@@ -710,6 +739,11 @@ export default function SessionVoiceClient() {
               <Button variant="outline" size="sm" onClick={sendDevinText}>
                 Send
               </Button>
+              {devinBusy && (
+                <Button variant="destructive" size="sm" onClick={cancelDevin}>
+                  Cancel turn
+                </Button>
+              )}
               <Button
                 variant={speakReplies ? "secondary" : "outline"}
                 size="sm"
@@ -757,9 +791,24 @@ export default function SessionVoiceClient() {
                   Save transcript
                 </Button>
                 {endVisible && (
-                  <Button variant="secondary" size="sm" onClick={onEnd}>
-                    End conversation
-                  </Button>
+                  <>
+                    <Button
+                      variant={micMuted ? "secondary" : "outline"}
+                      size="sm"
+                      onClick={toggleMicMute}
+                      title={micMuted ? "Unmute microphone" : "Mute microphone"}
+                    >
+                      {micMuted ? (
+                        <MicOff className="size-4" />
+                      ) : (
+                        <Mic className="size-4" />
+                      )}
+                      {micMuted ? "Unmute" : "Mute"}
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={onEnd}>
+                      End conversation
+                    </Button>
+                  </>
                 )}
               </div>
             </CardAction>
@@ -771,8 +820,8 @@ export default function SessionVoiceClient() {
             >
               {msgs.length === 0 && (
                 <p className="flex flex-1 items-center justify-center py-8 text-center text-sm text-muted-foreground">
-                  Nothing here yet. Start a voice chat above, or discuss a saved
-                  session below.
+                  Nothing here yet. Start a voice chat above, or discuss a saved session
+                  below.
                 </p>
               )}
               {msgs.map((m) => (
@@ -807,8 +856,8 @@ export default function SessionVoiceClient() {
             <CardHeader>
               <CardTitle>Instructions queued for Devin</CardTitle>
               <CardDescription>
-                Instructions saved during a conversation get sent to a Devin
-                session automatically.
+                Instructions saved during a conversation wait here until you approve
+                them for delivery.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-2.5">
@@ -821,18 +870,22 @@ export default function SessionVoiceClient() {
                         ? `${i.session}: ${i.instruction}  (failed: ${i.error || "?"})`
                         : i.status === "processing"
                           ? `${i.session}: ${i.instruction}  (processing...)`
-                          : `${i.session}: ${i.instruction}`}
+                          : i.status === "approved"
+                            ? `${i.session}: ${i.instruction}  (approved, sending...)`
+                            : `${i.session}: ${i.instruction}  (awaiting approval)`}
                   </span>
-                  {i.status !== "sent" && i.status !== "processing" && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={sendingOutbox === i.id}
-                      onClick={() => sendOutboxItem(i)}
-                    >
-                      {sendingOutbox === i.id ? "Sending..." : "Send to Devin"}
-                    </Button>
-                  )}
+                  {i.status !== "sent" &&
+                    i.status !== "processing" &&
+                    i.status !== "approved" && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={sendingOutbox === i.id}
+                        onClick={() => sendOutboxItem(i)}
+                      >
+                        {sendingOutbox === i.id ? "Approving..." : "Approve & send"}
+                      </Button>
+                    )}
                 </div>
               ))}
             </CardContent>
@@ -841,12 +894,9 @@ export default function SessionVoiceClient() {
 
         <section className="flex flex-col gap-4">
           <div>
-            <h2 className="text-base font-semibold tracking-tight">
-              Session reader
-            </h2>
+            <h2 className="text-base font-semibold tracking-tight">Session reader</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Save a long text session, then discuss it by voice instead of
-              reading it.
+              Save a long text session, then discuss it by voice instead of reading it.
             </p>
           </div>
 
@@ -881,10 +931,7 @@ export default function SessionVoiceClient() {
             <span className="text-sm whitespace-nowrap text-muted-foreground">
               Answered by
             </span>
-            <Select
-              value={engine}
-              onValueChange={(v) => v && onEngineChange(v)}
-            >
+            <Select value={engine} onValueChange={(v) => v && onEngineChange(v)}>
               <SelectTrigger
                 size="sm"
                 className="w-44"
@@ -894,11 +941,7 @@ export default function SessionVoiceClient() {
               </SelectTrigger>
               <SelectContent>
                 {engineOptions.map((o) => (
-                  <SelectItem
-                    key={o.value}
-                    value={o.value}
-                    disabled={o.disabled}
-                  >
+                  <SelectItem key={o.value} value={o.value} disabled={o.disabled}>
                     {o.label}
                   </SelectItem>
                 ))}
@@ -952,11 +995,7 @@ export default function SessionVoiceClient() {
                   >
                     Discuss
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => deleteSession(s)}
-                  >
+                  <Button variant="ghost" size="sm" onClick={() => deleteSession(s)}>
                     Delete
                   </Button>
                 </CardContent>
