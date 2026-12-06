@@ -16,14 +16,17 @@ let pickedVoice = null;
 function pickVoice() {
   if (!window.speechSynthesis) return;
   const en = speechSynthesis.getVoices().filter((v) => v.lang.startsWith("en"));
-  for (const name of VOICE_PREFERENCES) {
-    const v = en.find((v) => v.name.includes(name));
-    if (v) {
-      pickedVoice = v;
-      return;
+  // Prefer local voices: Chrome's remote voices (e.g. "Google US English")
+  // silently stall on long utterances and never fire onend/onerror.
+  const pick = (local) => {
+    for (const name of VOICE_PREFERENCES) {
+      const v = en.find(
+        (v) => v.name.includes(name) && (!local || v.localService),
+      );
+      if (v) return v;
     }
-  }
-  pickedVoice = en.find((v) => v.localService) || en[0] || null;
+  };
+  pickedVoice = pick(true) || pick(false) || en.find((v) => v.localService) || en[0] || null;
 }
 if (window.speechSynthesis) {
   pickVoice();
@@ -31,14 +34,49 @@ if (window.speechSynthesis) {
 }
 
 export function speak(text) {
-  return new Promise((res) => {
-    const u = new SpeechSynthesisUtterance(text);
-    if (pickedVoice) u.voice = pickedVoice;
-    u.rate = 1.05;
-    u.onend = () => res(null);
-    u.onerror = (e) => res(e.error || "error");
-    speechSynthesis.resume();
-    speechSynthesis.speak(u);
+  return new Promise((resolve) => {
+    if (!window.speechSynthesis) return resolve("no-tts");
+    const parts =
+      String(text).match(/[^.!?;:\n]+[.!?;:]+|\S[^.!?;:\n]*$/g) || [
+        String(text),
+      ];
+    let i = 0;
+    let finished = false;
+    let timer = null;
+    const finish = (v) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      resolve(v);
+    };
+    const next = () => {
+      if (i >= parts.length) return finish(null);
+      const u = new SpeechSynthesisUtterance(parts[i++].trim());
+      if (pickedVoice) u.voice = pickedVoice;
+      u.rate = 1.05;
+      u.onend = () => {
+        clearTimeout(timer);
+        next();
+      };
+      u.onerror = (e) => {
+        clearTimeout(timer);
+        if (e.error === "interrupted" || e.error === "canceled")
+          return finish("interrupted");
+        next();
+      };
+      speechSynthesis.resume();
+      speechSynthesis.speak(u);
+      // Watchdog: remote voices sometimes never fire onend; skip ahead instead
+      // of leaving the queue stuck forever.
+      timer = setTimeout(() => {
+        try {
+          speechSynthesis.cancel();
+        } catch {}
+        next();
+      }, Math.max(8000, u.text.length * 120));
+    };
+    speechSynthesis.cancel();
+    next();
   });
 }
 
