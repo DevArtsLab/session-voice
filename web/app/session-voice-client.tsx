@@ -664,11 +664,6 @@ export default function SessionVoiceClient() {
   const brainDisabled =
     engine === "elevenlabs" || !brainOptions.some((p) => p.available);
 
-  const devinCwdItems = workdirs.map((d, i) => ({
-    value: d.path,
-    label: `${d.name}${i === 0 ? " (this project)" : ""}${d.sessionId ? ` - resumes ${d.sessionId}` : ""}`,
-  }));
-
   return (
     <>
       <header className="border-b bg-card">
@@ -699,8 +694,8 @@ export default function SessionVoiceClient() {
               </p>
             </div>
           </div>
-          <Button variant="outline" size="sm" render={<a href="/transcribe" />}>
-            Live transcript
+          <Button variant="outline" size="sm" asChild>
+            <a href="/transcribe">Live transcript</a>
           </Button>
         </div>
       </header>
@@ -718,7 +713,6 @@ export default function SessionVoiceClient() {
             <div className="flex flex-col gap-1.5">
               <Label id="repo-label">Repo for Devin to work in</Label>
               <Select
-                items={devinCwdItems}
                 value={devinCwd}
                 onValueChange={(v) => {
                   if (!v) return;
@@ -734,9 +728,11 @@ export default function SessionVoiceClient() {
                   <SelectValue placeholder="Pick a repo" />
                 </SelectTrigger>
                 <SelectContent>
-                  {devinCwdItems.map((d) => (
-                    <SelectItem key={d.value} value={d.value}>
-                      {d.label}
+                  {workdirs.map((d, i) => (
+                    <SelectItem key={d.path} value={d.path}>
+                      {d.name}
+                      {i === 0 ? " (this project)" : ""}
+                      {d.sessionId ? ` - resumes ${d.sessionId}` : ""}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -902,7 +898,7 @@ export default function SessionVoiceClient() {
           </div>
 
           <Card size="sm">
-            <Accordion>
+            <Accordion type="single" collapsible>
               <AccordionItem value="add" className="border-b-0">
                 <AccordionTrigger className="px-4 py-3 hover:no-underline">
                   Add a session
@@ -929,11 +925,10 @@ export default function SessionVoiceClient() {
           </Card>
 
           <div className="flex items-center gap-2">
-            <span className="text-xs font-medium whitespace-nowrap text-muted-foreground">
+            <span className="text-sm whitespace-nowrap text-muted-foreground">
               Answered by
             </span>
             <Select
-              items={engineOptions}
               value={engine}
               onValueChange={(v) => v && onEngineChange(v)}
             >
@@ -957,10 +952,6 @@ export default function SessionVoiceClient() {
               </SelectContent>
             </Select>
             <Select
-              items={brainOptions.map((p) => ({
-                value: `${p.provider}|${p.model}`,
-                label: p.available ? p.label : `${p.label} (unavailable)`,
-              }))}
               value={brain}
               onValueChange={(v) => v && onBrainChange(v)}
               disabled={brainDisabled}
@@ -992,7 +983,7 @@ export default function SessionVoiceClient() {
                 <CardContent className="flex items-center gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium">{s.title}</div>
-                    <div className="mt-0.5 font-mono text-xs text-muted-foreground tabular-nums">
+                    <div className="mt-0.5 text-xs text-muted-foreground">
                       {s.text.length.toLocaleString()} chars -{" "}
                       {new Date(s.createdAt).toLocaleString()}
                     </div>
