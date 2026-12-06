@@ -36,7 +36,7 @@ DATA_DIR.mkdir(exist_ok=True)
 client = ElevenLabs()
 
 AGENT_NAME = "Session Breakdown Companion"
-AGENT_CONFIG_VERSION = 3
+AGENT_CONFIG_VERSION = 4
 AGENT_PROMPT = """# Role and personality
 You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
 
@@ -61,7 +61,7 @@ You are embedded in a chat app. The user has many long open sessions and no time
 
 # Tools
 - save_note(title, text): writes a markdown file into the project's notes folder. Use when the user asks you to write down, document, or draft something.
-- send_instruction(session, instruction): queues an instruction for the coding agent working on a named session. Use when the user wants a task executed in another session. Delivery is asynchronous: say it is queued, never that it ran.
+- send_instruction(session, instruction): queues an instruction for the coding agent working on a named session. Use when the user wants a task executed in another session. Delivery needs the user's approval in the app: say it is queued awaiting approval, never that it ran.
 
 # Session
 Title: {{session_title}}
