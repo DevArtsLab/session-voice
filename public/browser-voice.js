@@ -168,7 +168,7 @@ export function stopAll() {
   speechSynthesis.cancel();
 }
 
-const validToken = (t) => /^[ -~]{1,512}$/.test(t);
+const validToken = (t) => /^[ -~]+$/.test(t);
 const urlToken =
   new URLSearchParams(location.hash.slice(1)).get("token") ||
   new URLSearchParams(location.search).get("token");
@@ -209,13 +209,15 @@ function showTokenGate() {
     'border-radius:6px;font:inherit">' +
     '<button id="tokenGateGo" type="submit" style="padding:.4rem .8rem;font:inherit">Save</button>';
   document.body.prepend(bar);
-  document.getElementById("tokenGateIn").focus();
+  const gateInput = document.getElementById("tokenGateIn");
+  gateInput.addEventListener("input", () => gateInput.setCustomValidity(""));
+  gateInput.focus();
   bar.onsubmit = (e) => {
     e.preventDefault();
     const input = document.getElementById("tokenGateIn");
     const v = input.value.trim();
     if (!validToken(v)) {
-      input.setCustomValidity("Use printable ASCII, 512 characters maximum.");
+      input.setCustomValidity("Use printable ASCII characters.");
       input.reportValidity();
       return;
     }
