@@ -325,7 +325,7 @@ export default function TranscribeClient() {
 
   useEffect(() => {
     let mounted = true;
-    (async () => {
+    void (async () => {
       await bv();
       if (!mounted) return;
       const ps = await api.providers();

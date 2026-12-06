@@ -7,9 +7,9 @@ set -u
 
 BASE="${BASE_URL:-http://localhost:8000}"
 cd "$(dirname "$0")/.."
-[ -f .env.local ] && set -a && . ./.env.local && set +a
+[[ -f .env.local ]] && set -a && . ./.env.local && set +a
 HDR=()
-[ -n "${SESSION_VOICE_TOKEN:-}" ] && HDR=(-H "Authorization: Bearer $SESSION_VOICE_TOKEN")
+[[ -n "${SESSION_VOICE_TOKEN:-}" ]] && HDR=(-H "Authorization: Bearer $SESSION_VOICE_TOKEN")
 
 fail=0
 check() {
@@ -32,12 +32,12 @@ check "POST /api/llm/chat"         'reply\|detail' -X POST "$BASE/api/llm/chat" 
   -H 'Content-Type: application/json' \
   -d '{"system":"reply with one word","messages":[{"role":"user","content":"hi"}]}'
 
-if [ "${1:-}" = "--devin" ]; then
+if [[ "${1:-}" == "--devin" ]]; then
   MAX=90 check "POST /api/devin/session" 'sessionId' -X POST "$BASE/api/devin/session" "${HDR[@]+"${HDR[@]}"}" \
     -H 'Content-Type: application/json' -d '{}'
   MAX=120 check "POST /api/devin/chat" 'reply' -X POST "$BASE/api/devin/chat" "${HDR[@]+"${HDR[@]}"}" \
     -H 'Content-Type: application/json' -d '{"text":"say ready and nothing else"}'
 fi
 
-[ "$fail" -eq 0 ] && echo "all checks passed"
+[[ "$fail" -eq 0 ]] && echo "all checks passed"
 exit "$fail"

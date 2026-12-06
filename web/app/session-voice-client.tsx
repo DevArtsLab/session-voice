@@ -60,7 +60,7 @@ const VOICE_PREAMBLE = `This is a live voice conversation. Rules for every reply
 
 const forSpeech = (t: string) =>
   (t || "")
-    .replace(/```[\s\S]*?```/g, " code block omitted. ")
+    .replace(/```[^`]*```/g, " code block omitted. ")
     .replace(/`([^`]*)`/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/[#*_>|]/g, " ");
@@ -489,7 +489,7 @@ export default function SessionVoiceClient() {
           setStatus(`Status: ${s.status}`);
         },
         onDisconnect: (d: any) => {
-          if (!convSavedRef.current) saveConversation();
+          if (!convSavedRef.current) void saveConversation();
           if (d.reason === "error") {
             setStatus(
               `Disconnected: ${d.closeReason || d.message || "server closed the connection"}`,
@@ -528,13 +528,13 @@ export default function SessionVoiceClient() {
     await api.createSession(title, text);
     setNewTitle("");
     setNewText("");
-    loadSessions();
+    void loadSessions();
   }
 
   async function deleteSession(s: Session) {
     if (!confirm(`Delete "${s.title}"?`)) return;
     await api.deleteSession(s.id);
-    loadSessions();
+    void loadSessions();
   }
 
   async function sendOutboxItem(i: OutboxItem) {
@@ -546,7 +546,7 @@ export default function SessionVoiceClient() {
       setStatus(`Approve failed: ${e?.message || e}`);
     }
     setSendingOutbox(null);
-    loadOutbox();
+    void loadOutbox();
   }
 
   const ENGINE_KEY = "session-voice:engine";
@@ -555,7 +555,7 @@ export default function SessionVoiceClient() {
 
   useEffect(() => {
     let mounted = true;
-    (async () => {
+    void (async () => {
       const b = await bv();
       if (!mounted) return;
       try {
@@ -605,11 +605,11 @@ export default function SessionVoiceClient() {
       if (savedCwd && dirs.some((d: Workdir) => d.path === savedCwd))
         setDevinCwd(savedCwd);
       else if (dirs[0]) setDevinCwd(dirs[0].path);
-      loadSessions();
-      loadOutbox();
-      loadDevinStatus();
+      void loadSessions();
+      void loadOutbox();
+      void loadDevinStatus();
     })();
-    const t = setInterval(loadOutbox, 5000);
+    const t = setInterval(() => void loadOutbox(), 5000);
     return () => {
       mounted = false;
       clearInterval(t);
@@ -703,7 +703,7 @@ export default function SessionVoiceClient() {
                   if (!v) return;
                   setDevinCwd(v);
                   localStorage.setItem(DEVIN_CWD_KEY, v);
-                  loadDevinStatus();
+                  void loadDevinStatus();
                 }}
               >
                 <SelectTrigger className="w-full" aria-labelledby="repo-label">
@@ -733,7 +733,7 @@ export default function SessionVoiceClient() {
                 value={devinText}
                 onChange={(e) => setDevinText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") sendDevinText();
+                  if (e.key === "Enter") void sendDevinText();
                 }}
               />
               <Button variant="outline" size="sm" onClick={sendDevinText}>
