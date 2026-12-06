@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import importlib.util
 import json
 import os
@@ -12,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
+import jwt
 
 import truststore
 from dotenv import load_dotenv
@@ -273,18 +275,58 @@ AUTH_TOKEN = os.getenv("SESSION_VOICE_TOKEN")
 if AUTH_TOKEN and not re.fullmatch(r"[ -~]+", AUTH_TOKEN):
     raise RuntimeError("SESSION_VOICE_TOKEN must use printable ASCII characters")
 
+CF_ACCESS_TEAM = os.getenv("CF_ACCESS_TEAM_DOMAIN")
+CF_ACCESS_AUD = os.getenv("CF_ACCESS_AUD")
+_access_jwks = (
+    jwt.PyJWKClient(f"https://{CF_ACCESS_TEAM}/cdn-cgi/access/certs")
+    if CF_ACCESS_TEAM and CF_ACCESS_AUD
+    else None
+)
+_LOOPBACK = ("127.0.0.1", "::1", "localhost")
+
+def _cf_access_ok(token: str) -> bool:
+    try:
+        key = _access_jwks.get_signing_key_from_jwt(token)
+    except jwt.PyJWKClientConnectionError as e:
+        print(f"WARNING: cf-access certs fetch failed: {e}")
+        return False
+    except Exception:
+        return False
+    try:
+        jwt.decode(
+            token,
+            key.key,
+            algorithms=["RS256"],
+            audience=CF_ACCESS_AUD,
+            issuer=f"https://{CF_ACCESS_TEAM}",
+            options={"require": ["exp"]},
+        )
+    except Exception:
+        return False
+    return True
+
 @app.middleware("http")
 async def _require_token(request: Request, call_next):
-    if not request.url.path.startswith("/api/"):
+    path = request.url.path
+    if not path.startswith("/api/"):
         return await call_next(request)
+    # Exact match: a prefix would also exempt set-webhook, which needs auth.
+    if path == "/api/telegram/webhook":
+        return await call_next(request)
+    token = request.headers.get("cf-access-jwt-assertion")
+    if (
+        _access_jwks is not None
+        and token
+        and await asyncio.to_thread(_cf_access_ok, token)
+    ):
+        return await call_next(request)
+    client = request.client.host if request.client else ""
+    # cloudflared dials from loopback, so tunnel traffic only shows via this header.
+    via_cf = "cf-connecting-ip" in request.headers
     if AUTH_TOKEN:
         if request.headers.get("authorization") != f"Bearer {AUTH_TOKEN}":
             return JSONResponse({"detail": "unauthorized"}, status_code=401)
-    elif (request.client.host if request.client else "") not in (
-        "127.0.0.1",
-        "::1",
-        "localhost",
-    ):
+    elif via_cf or client not in _LOOPBACK:
         return JSONResponse(
             {"detail": "remote access requires SESSION_VOICE_TOKEN"},
             status_code=403,
@@ -661,6 +703,100 @@ def devin_cancel(body: DevinCancelIn):
         raise HTTPException(status_code=404, detail="no live devin session")
     bridge.cancel()
     return {"status": "cancel sent"}
+
+# Telegram updates authenticate via X-Telegram-Bot-Api-Secret-Token, not the app bearer.
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+TELEGRAM_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET")
+TELEGRAM_CHATS = {
+    int(x) for x in os.getenv("TELEGRAM_CHAT_IDS", "").split(",") if x.strip()
+}
+TELEGRAM_CWD = os.getenv("TELEGRAM_CWD")
+
+def _tg(method: str, **payload) -> dict:
+    if not TELEGRAM_TOKEN:
+        raise HTTPException(status_code=503, detail="TELEGRAM_BOT_TOKEN unset")
+    r = httpx.post(
+        f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/{method}",
+        json=payload,
+        timeout=30,
+    )
+    r.raise_for_status()
+    return r.json()
+
+def _tg_say(chat_id: int, text: str) -> None:
+    for i in range(0, max(len(text), 1), 3800):
+        _tg("sendMessage", chat_id=chat_id, text=text[i : i + 3800] or "…")
+
+def _tg_download(file_id: str) -> tuple[bytes, str]:
+    path = _tg("getFile", file_id=file_id)["result"]["file_path"]
+    r = httpx.get(
+        f"https://api.telegram.org/file/bot{TELEGRAM_TOKEN}/{path}", timeout=60
+    )
+    r.raise_for_status()
+    return r.content, Path(path).suffix or ".oga"
+
+def _telegram_handle(chat_id: int, msg: dict) -> None:
+    try:
+        text = (msg.get("text") or msg.get("caption") or "").strip()
+        media = msg.get("voice") or msg.get("audio")
+        if media and not text:
+            data, suffix = _tg_download(media["file_id"])
+            if whisper_available():
+                text = _transcribe_bytes(data, suffix)["text"].strip()
+            if not text:
+                _tg_say(chat_id, "could not transcribe that audio")
+                return
+        if not text:
+            _tg_say(chat_id, "send a voice note or text")
+            return
+        bridge = _devin_bridge_for(TELEGRAM_CWD)
+        reply = bridge.prompt(text).get("reply", "").strip() or "(no reply)"
+        _tg_say(chat_id, reply)
+    except Exception as e:
+        try:
+            _tg_say(chat_id, f"error: {e}")
+        except Exception:
+            pass
+
+@app.post("/api/telegram/webhook", response_model=StatusOut)
+async def telegram_webhook(request: Request):
+    if not TELEGRAM_SECRET or not TELEGRAM_CHATS:
+        raise HTTPException(status_code=503, detail="telegram not configured")
+    if not hmac.compare_digest(
+        request.headers.get("x-telegram-bot-api-secret-token", "").encode(),
+        TELEGRAM_SECRET.encode(),
+    ):
+        raise HTTPException(status_code=403, detail="forbidden")
+    update = await request.json()
+    msg = update.get("message") or {}
+    chat_id = (msg.get("chat") or {}).get("id")
+    if chat_id not in TELEGRAM_CHATS:
+        return {"status": "ignored"}
+    threading.Thread(
+        target=_telegram_handle, args=(chat_id, msg), daemon=True
+    ).start()
+    return {"status": "ok"}
+
+class TelegramWebhookIn(BaseModel):
+    url: str | None = None
+
+@app.post("/api/telegram/set-webhook", response_model=StatusOut)
+def telegram_set_webhook(body: TelegramWebhookIn | None = None):
+    if not TELEGRAM_SECRET or not TELEGRAM_TOKEN:
+        raise HTTPException(status_code=503, detail="telegram not configured")
+    base = (body.url if body else None) or os.getenv("SESSION_VOICE_PUBLIC_URL")
+    if not base:
+        raise HTTPException(
+            status_code=400,
+            detail="pass url or set SESSION_VOICE_PUBLIC_URL (the tunnel hostname)",
+        )
+    r = _tg(
+        "setWebhook",
+        url=f"{base.rstrip('/')}/api/telegram/webhook",
+        secret_token=TELEGRAM_SECRET,
+        allowed_updates=["message"],
+    )
+    return {"status": "ok" if r.get("ok") else r.get("description", "failed")}
 
 class TranscriptIn(BaseModel):
     title: str
