@@ -35,13 +35,17 @@ if (window.speechSynthesis) {
   speechSynthesis.onvoiceschanged = pickVoice;
 }
 
+// Resolves null on success, or the error name (e.g. "not-allowed") so
+// callers can offer a tap-to-retry fallback. iOS Safari leaves the queue
+// paused after an interrupted utterance, hence resume() before speak().
 export function speak(text) {
   return new Promise((res) => {
     const u = new SpeechSynthesisUtterance(text);
     if (pickedVoice) u.voice = pickedVoice;
     u.rate = 1.05;
-    u.onend = res;
-    u.onerror = res;
+    u.onend = () => res(null);
+    u.onerror = (e) => res(e.error || "error");
+    speechSynthesis.resume();
     speechSynthesis.speak(u);
   });
 }

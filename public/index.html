@@ -62,6 +62,9 @@
             class="input grow"
             placeholder="or type an instruction and press Enter"
           />
+          <button id="devinSpeak" class="btn btn-outline btn-sm">
+            Speak replies
+          </button>
         </div>
       </section>
 
@@ -514,6 +517,30 @@ ${s.text}`;
 
       document.getElementById("devinTalk").onclick = startDevinConversation;
 
+      // TTS for typed-path replies: devices without SpeechRecognition
+      // (iOS Safari) can't run the full voice loop, but can still hear
+      // replies. Toggling the button is the user gesture that unlocks
+      // speechSynthesis on iOS.
+      let speakReplies = false;
+      const devinSpeakBtn = document.getElementById("devinSpeak");
+      const forSpeech = (t) =>
+        (t || "")
+          .replace(/```[\s\S]*?```/g, " code block omitted. ")
+          .replace(/`([^`]*)`/g, "$1")
+          .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+          .replace(/[#*_>|]/g, " ");
+      devinSpeakBtn.onclick = async () => {
+        if (!window.speechSynthesis) {
+          setStatus("This browser has no speech synthesis.");
+          return;
+        }
+        speakReplies = !speakReplies;
+        devinSpeakBtn.classList.toggle("btn-secondary", speakReplies);
+        devinSpeakBtn.classList.toggle("btn-outline", !speakReplies);
+        if (speakReplies) await speak("Voice replies on");
+        else speechSynthesis.cancel();
+      };
+
       devinTextInput.onkeydown = async (e) => {
         if (e.key !== "Enter") return;
         const text = devinTextInput.value.trim();
@@ -525,6 +552,17 @@ ${s.text}`;
           const out = await devinChat(text, await ensureDevin());
           log("Agent", out.reply || "(done, no reply text)");
           if (out.activity?.length) log("Tools", out.activity.join(" | "));
+          if (speakReplies && out.reply) {
+            const err = await speak(forSpeech(out.reply));
+            if (err) {
+              // iOS may drop speaks fired long after the last tap; tapping
+              // the reply bubble is a fresh gesture that always works.
+              setStatus(`Speech blocked (${err}) - tap the reply to hear it.`);
+              const bubble = logEl.lastChild;
+              bubble.style.cursor = "pointer";
+              bubble.onclick = () => speak(forSpeech(out.reply));
+            }
+          }
         } catch (err) {
           setStatus(`Error: ${err.message}`);
           return;
