@@ -8,7 +8,6 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import ModeToggle from "@/components/layout/mode-toggle";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -20,6 +19,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import PageHeader from "@/components/layout/page-header";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -650,40 +650,19 @@ export default function SessionVoiceClient() {
 
   return (
     <>
-      <header className="border-b bg-card">
-        <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-3">
-            <div className="flex size-9 items-center justify-center rounded-lg border bg-muted/50">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                className="size-4.5 text-foreground"
-              >
-                <rect x="9" y="2" width="6" height="12" rx="3" />
-                <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
-                <line x1="12" y1="18" x2="12" y2="22" />
-              </svg>
-            </div>
-            <div>
-              <h1 className="text-base font-semibold tracking-tight">Session Voice</h1>
-              <p className="text-xs text-muted-foreground">
-                Talk to Devin hands-free, or talk through long sessions.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-1">
-            <Button variant="outline" size="sm" asChild>
-              <a href="/transcribe">Live transcript</a>
-            </Button>
-            <ModeToggle />
-          </div>
-        </div>
-      </header>
+      <PageHeader
+        title="Session Voice"
+        subtitle="Talk to Devin hands-free, or talk through long sessions."
+        icon={
+          <>
+            <rect x="9" y="2" width="6" height="12" rx="3" />
+            <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
+            <line x1="12" y1="18" x2="12" y2="22" />
+          </>
+        }
+        linkHref="/transcribe"
+        linkLabel="Live transcript"
+      />
 
       <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
         <Card>

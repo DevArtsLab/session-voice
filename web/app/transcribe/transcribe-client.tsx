@@ -8,7 +8,7 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
-import ModeToggle from "@/components/layout/mode-toggle";
+import PageHeader from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -30,6 +30,74 @@ import {
 } from "@/components/ui/select";
 
 const TARGET_RATE = 16000;
+
+type SourceAction = {
+  label: string;
+  onClick: () => void;
+  variant?: "default" | "outline";
+  disabled?: boolean;
+  title?: string;
+};
+
+function SourceCard({
+  title,
+  badge,
+  badgeVariant = "outline",
+  desc,
+  rows,
+  actions,
+}: {
+  title: string;
+  badge: string;
+  badgeVariant?: "default" | "outline";
+  desc: string;
+  rows: [string, string][];
+  actions: SourceAction[];
+}) {
+  return (
+    <Card size="sm">
+      <CardHeader>
+        <CardTitle className="text-sm">{title}</CardTitle>
+        <CardAction>
+          <Badge variant={badgeVariant}>{badge}</Badge>
+        </CardAction>
+        <CardDescription className="text-xs">{desc}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <dl className="flex flex-col gap-2 border-t border-border pt-3">
+          {rows.map(([dt, dd]) => (
+            <div key={dt} className="flex items-baseline justify-between gap-3">
+              <dt className="text-xs text-muted-foreground">{dt}</dt>
+              <dd className="text-right text-xs font-medium">{dd}</dd>
+            </div>
+          ))}
+        </dl>
+      </CardContent>
+      <CardFooter className="gap-2">
+        {actions.map((a) => (
+          <Button
+            key={a.label}
+            variant={a.variant ?? "outline"}
+            size="sm"
+            className="flex-1"
+            disabled={a.disabled}
+            title={a.title}
+            onClick={a.onClick}
+          >
+            {a.label}
+          </Button>
+        ))}
+      </CardFooter>
+    </Card>
+  );
+}
+
+const micStream = () =>
+  navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true },
+  });
+const shareStream = () =>
+  navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
 
 function downsample(float32: Float32Array, fromRate: number, toRate: number) {
   const ratio = fromRate / toRate;
@@ -365,45 +433,91 @@ export default function TranscribeClient() {
   }, []);
 
   const brainDisabled = !providers.some((p) => p.available);
+  const whisperTitle =
+    whisperAvail === false ? "pip install faster-whisper in .venv" : undefined;
+  const sourceCards = [
+    {
+      title: "ElevenLabs Scribe",
+      badge: "Recommended",
+      badgeVariant: "default" as const,
+      desc: "Cloud transcription for calls, meetings, and noisy audio.",
+      rows: [
+        ["Accuracy", "Highest"],
+        ["Cost", "Voice credits"],
+        ["Needs", "Mic or tab audio"],
+      ] as [string, string][],
+      actions: [
+        {
+          label: "Use microphone",
+          variant: "default" as const,
+          disabled: scribeDisabled,
+          title: scribeTitle || undefined,
+          onClick: () => void start(micStream),
+        },
+        {
+          label: "Share meeting audio",
+          disabled: scribeDisabled,
+          title: scribeTitle || undefined,
+          onClick: () => void start(shareStream),
+        },
+      ],
+    },
+    {
+      title: "Browser speech",
+      badge: "Free",
+      badgeVariant: "outline" as const,
+      desc: "On-device recognition, no credits spent.",
+      rows: [
+        ["Accuracy", "Good"],
+        ["Cost", "None"],
+        ["Needs", "Chrome or Edge"],
+      ] as [string, string][],
+      actions: [
+        { label: "Start browser transcription", onClick: () => void startBrowser() },
+      ],
+    },
+    {
+      title: "Local Whisper",
+      badge: "Private",
+      badgeVariant: "outline" as const,
+      desc: "faster-whisper on this machine. No credits, audio never leaves the box.",
+      rows: [
+        ["Accuracy", "High"],
+        ["Cost", "None"],
+        ["Needs", "faster-whisper installed"],
+      ] as [string, string][],
+      actions: [
+        {
+          label: "Use microphone",
+          disabled: whisperAvail === false,
+          title: whisperTitle,
+          onClick: () => void startWhisper(micStream),
+        },
+        {
+          label: "Share meeting audio",
+          disabled: whisperAvail === false,
+          title: whisperTitle,
+          onClick: () => void startWhisper(shareStream),
+        },
+      ],
+    },
+  ];
 
   return (
     <>
-      <header className="border-b bg-card">
-        <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-3">
-            <div className="flex size-9 items-center justify-center rounded-lg border bg-muted/50">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                className="size-4.5 text-foreground"
-              >
-                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                <line x1="12" y1="19" x2="12" y2="22" />
-              </svg>
-            </div>
-            <div>
-              <h1 className="text-base font-semibold tracking-tight">
-                Live transcript
-              </h1>
-              <p className="text-xs text-muted-foreground">
-                Realtime speech-to-text for meetings and calls.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-1">
-            <Button variant="outline" size="sm" asChild>
-              <a href="/">Session Voice</a>
-            </Button>
-            <ModeToggle />
-          </div>
-        </div>
-      </header>
+      <PageHeader
+        title="Live transcript"
+        subtitle="Realtime speech-to-text for meetings and calls."
+        icon={
+          <>
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            <line x1="12" y1="19" x2="12" y2="22" />
+          </>
+        }
+        linkHref="/"
+        linkLabel="Session Voice"
+      />
 
       <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
         <section className="flex flex-col gap-4">
@@ -417,175 +531,9 @@ export default function TranscribeClient() {
             </p>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <Card size="sm">
-              <CardHeader>
-                <CardTitle className="text-sm">ElevenLabs Scribe</CardTitle>
-                <CardAction>
-                  <Badge>Recommended</Badge>
-                </CardAction>
-                <CardDescription className="text-xs">
-                  Cloud transcription for calls, meetings, and noisy audio.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <dl className="flex flex-col gap-2 border-t border-border pt-3">
-                  {[
-                    ["Accuracy", "Highest"],
-                    ["Cost", "Voice credits"],
-                    ["Needs", "Mic or tab audio"],
-                  ].map(([dt, dd]) => (
-                    <div key={dt} className="flex items-baseline justify-between gap-3">
-                      <dt className="text-xs text-muted-foreground">{dt}</dt>
-                      <dd className="text-right text-xs font-medium">{dd}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </CardContent>
-              <CardFooter className="gap-2">
-                <Button
-                  size="sm"
-                  className="flex-1"
-                  disabled={scribeDisabled}
-                  title={scribeTitle || undefined}
-                  onClick={() =>
-                    start(() =>
-                      navigator.mediaDevices.getUserMedia({
-                        audio: {
-                          echoCancellation: true,
-                          noiseSuppression: true,
-                        },
-                      }),
-                    )
-                  }
-                >
-                  Use microphone
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="flex-1"
-                  disabled={scribeDisabled}
-                  title={scribeTitle || undefined}
-                  onClick={() =>
-                    start(() =>
-                      navigator.mediaDevices.getDisplayMedia({
-                        video: true,
-                        audio: true,
-                      }),
-                    )
-                  }
-                >
-                  Share meeting audio
-                </Button>
-              </CardFooter>
-            </Card>
-            <Card size="sm">
-              <CardHeader>
-                <CardTitle className="text-sm">Browser speech</CardTitle>
-                <CardAction>
-                  <Badge variant="outline">Free</Badge>
-                </CardAction>
-                <CardDescription className="text-xs">
-                  On-device recognition, no credits spent.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <dl className="flex flex-col gap-2 border-t border-border pt-3">
-                  {[
-                    ["Accuracy", "Good"],
-                    ["Cost", "None"],
-                    ["Needs", "Chrome or Edge"],
-                  ].map(([dt, dd]) => (
-                    <div key={dt} className="flex items-baseline justify-between gap-3">
-                      <dt className="text-xs text-muted-foreground">{dt}</dt>
-                      <dd className="text-right text-xs font-medium">{dd}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </CardContent>
-              <CardFooter className="gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="flex-1"
-                  onClick={startBrowser}
-                >
-                  Start browser transcription
-                </Button>
-              </CardFooter>
-            </Card>
-            <Card size="sm">
-              <CardHeader>
-                <CardTitle className="text-sm">Local Whisper</CardTitle>
-                <CardAction>
-                  <Badge variant="outline">Private</Badge>
-                </CardAction>
-                <CardDescription className="text-xs">
-                  faster-whisper on this machine. No credits, audio never leaves the
-                  box.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <dl className="flex flex-col gap-2 border-t border-border pt-3">
-                  {[
-                    ["Accuracy", "High"],
-                    ["Cost", "None"],
-                    ["Needs", "faster-whisper installed"],
-                  ].map(([dt, dd]) => (
-                    <div key={dt} className="flex items-baseline justify-between gap-3">
-                      <dt className="text-xs text-muted-foreground">{dt}</dt>
-                      <dd className="text-right text-xs font-medium">{dd}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </CardContent>
-              <CardFooter className="gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="flex-1"
-                  disabled={whisperAvail === false}
-                  title={
-                    whisperAvail === false
-                      ? "pip install faster-whisper in .venv"
-                      : undefined
-                  }
-                  onClick={() =>
-                    startWhisper(() =>
-                      navigator.mediaDevices.getUserMedia({
-                        audio: {
-                          echoCancellation: true,
-                          noiseSuppression: true,
-                        },
-                      }),
-                    )
-                  }
-                >
-                  Use microphone
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="flex-1"
-                  disabled={whisperAvail === false}
-                  title={
-                    whisperAvail === false
-                      ? "pip install faster-whisper in .venv"
-                      : undefined
-                  }
-                  onClick={() =>
-                    startWhisper(() =>
-                      navigator.mediaDevices.getDisplayMedia({
-                        video: true,
-                        audio: true,
-                      }),
-                    )
-                  }
-                >
-                  Share meeting audio
-                </Button>
-              </CardFooter>
-            </Card>
+            {sourceCards.map((c) => (
+              <SourceCard key={c.title} {...c} />
+            ))}
           </div>
           <div className="flex min-h-5 items-center gap-1.5 text-sm text-muted-foreground">
             {statusState && (
