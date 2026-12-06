@@ -20,13 +20,12 @@ function pickVoice() {
   // silently stall on long utterances and never fire onend/onerror.
   const pick = (local) => {
     for (const name of VOICE_PREFERENCES) {
-      const v = en.find(
-        (v) => v.name.includes(name) && (!local || v.localService),
-      );
+      const v = en.find((v) => v.name.includes(name) && (!local || v.localService));
       if (v) return v;
     }
   };
-  pickedVoice = pick(true) || pick(false) || en.find((v) => v.localService) || en[0] || null;
+  pickedVoice =
+    pick(true) || pick(false) || en.find((v) => v.localService) || en[0] || null;
 }
 if (window.speechSynthesis) {
   pickVoice();
@@ -36,10 +35,9 @@ if (window.speechSynthesis) {
 export function speak(text) {
   return new Promise((resolve) => {
     if (!window.speechSynthesis) return resolve("no-tts");
-    const parts =
-      String(text).match(/[^.!?;:\n]+[.!?;:]+|\S[^.!?;:\n]*$/g) || [
-        String(text),
-      ];
+    const parts = String(text).match(/[^.!?;:\n]+[.!?;:]*/g) || [
+      String(text),
+    ];
     let i = 0;
     let finished = false;
     let timer = null;
@@ -68,12 +66,15 @@ export function speak(text) {
       speechSynthesis.speak(u);
       // Watchdog: remote voices sometimes never fire onend; skip ahead instead
       // of leaving the queue stuck forever.
-      timer = setTimeout(() => {
-        try {
-          speechSynthesis.cancel();
-        } catch {}
-        next();
-      }, Math.max(8000, u.text.length * 120));
+      timer = setTimeout(
+        () => {
+          try {
+            speechSynthesis.cancel();
+          } catch {}
+          next();
+        },
+        Math.max(8000, u.text.length * 120),
+      );
     };
     speechSynthesis.cancel();
     next();
@@ -148,6 +149,15 @@ export function createRecognizer({ onResult, onEnd, onError, lang = "en-US" }) {
   return r;
 }
 
+export function stopListening() {
+  if (activeRecognition) {
+    try {
+      activeRecognition.abort();
+    } catch {}
+    activeRecognition = null;
+  }
+}
+
 export function stopAll() {
   if (activeRecognition) {
     try {
@@ -158,10 +168,11 @@ export function stopAll() {
   speechSynthesis.cancel();
 }
 
+const validToken = (t) => /^[ -~]+$/.test(t);
 const urlToken =
   new URLSearchParams(location.hash.slice(1)).get("token") ||
   new URLSearchParams(location.search).get("token");
-if (urlToken) {
+if (urlToken && validToken(urlToken)) {
   localStorage.setItem("session-voice:token", urlToken);
   history.replaceState(null, "", location.pathname);
 }
@@ -198,11 +209,19 @@ function showTokenGate() {
     'border-radius:6px;font:inherit">' +
     '<button id="tokenGateGo" type="submit" style="padding:.4rem .8rem;font:inherit">Save</button>';
   document.body.prepend(bar);
-  document.getElementById("tokenGateIn").focus();
+  const gateInput = document.getElementById("tokenGateIn");
+  gateInput.addEventListener("input", () => gateInput.setCustomValidity(""));
+  gateInput.focus();
   bar.onsubmit = (e) => {
     e.preventDefault();
-    const v = document.getElementById("tokenGateIn").value.trim();
-    if (!v) return;
+    const input = document.getElementById("tokenGateIn");
+    const v = input.value.trim();
+    if (!validToken(v)) {
+      input.setCustomValidity("Use printable ASCII characters.");
+      input.reportValidity();
+      return;
+    }
+    input.setCustomValidity("");
     apiToken = v;
     localStorage.setItem("session-voice:token", v);
     location.reload();
