@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { ThemeProvider } from "@/lib/theme";
-import themeConfig from "@/configs/theme-config";
+import themeConfig from "@/configs/themeConfig";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -8,7 +8,7 @@ export const metadata: Metadata = {
   description: "Talk to Devin hands-free, or talk through long sessions.",
 };
 
-const themeInit = `(function(){var t=localStorage.getItem("session-voice:theme");var d=t==="dark"||((t==="system"||!t)&&matchMedia("(prefers-color-scheme: dark)").matches);if(d)document.documentElement.classList.add("dark")})()`;
+const themeInit = `(function(){var t=localStorage.getItem("dal-theme-mode");var d=t==="dark"||((t==="system"||!t)&&matchMedia("(prefers-color-scheme: dark)").matches);if(d)document.documentElement.classList.add("dark")})()`;
 
 export default function RootLayout({
   children,

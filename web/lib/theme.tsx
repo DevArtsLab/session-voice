@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 type Theme = "light" | "dark" | "system";
 type Resolved = "light" | "dark";
 
-const STORAGE_KEY = "session-voice:theme";
+const STORAGE_KEY = "dal-theme-mode";
 
 const ThemeContext = createContext<{
   theme: Theme;
