@@ -273,18 +273,39 @@ AUTH_TOKEN = os.getenv("SESSION_VOICE_TOKEN")
 if AUTH_TOKEN and not re.fullmatch(r"[ -~]+", AUTH_TOKEN):
     raise RuntimeError("SESSION_VOICE_TOKEN must use printable ASCII characters")
 
+# Cloudflare Access emails allowed through the tunnel. The
+# cf-access-authenticated-user-email header is only trusted when the
+# client is loopback (cloudflared on the same host): direct LAN/internet
+# hits on the origin cannot forge it because they don't come from
+# loopback. Run uvicorn bound to 127.0.0.1 when the tunnel is the
+# intended public surface.
+ACCESS_EMAILS = {
+    e.strip().lower()
+    for e in os.getenv("SESSION_VOICE_ACCESS_EMAILS", "").split(",")
+    if e.strip()
+}
+_LOOPBACK = ("127.0.0.1", "::1", "localhost")
+
 @app.middleware("http")
 async def _require_token(request: Request, call_next):
-    if not request.url.path.startswith("/api/"):
+    path = request.url.path
+    if not path.startswith("/api/"):
         return await call_next(request)
+    # Telegram updates authenticate via X-Telegram-Bot-Api-Secret-Token,
+    # checked inside the handler (Telegram can't carry our bearer token).
+    if path.startswith("/api/telegram/"):
+        return await call_next(request)
+    client = request.client.host if request.client else ""
+    if ACCESS_EMAILS and client in _LOOPBACK:
+        email = request.headers.get(
+            "cf-access-authenticated-user-email", ""
+        ).lower()
+        if email in ACCESS_EMAILS:
+            return await call_next(request)
     if AUTH_TOKEN:
         if request.headers.get("authorization") != f"Bearer {AUTH_TOKEN}":
             return JSONResponse({"detail": "unauthorized"}, status_code=401)
-    elif (request.client.host if request.client else "") not in (
-        "127.0.0.1",
-        "::1",
-        "localhost",
-    ):
+    elif client not in _LOOPBACK:
         return JSONResponse(
             {"detail": "remote access requires SESSION_VOICE_TOKEN"},
             status_code=403,
@@ -661,6 +682,99 @@ def devin_cancel(body: DevinCancelIn):
         raise HTTPException(status_code=404, detail="no live devin session")
     bridge.cancel()
     return {"status": "cancel sent"}
+
+# Telegram channel (DEV-218): voice note or text -> transcribe -> devin
+# acp -> reply. Auth is Telegram's own X-Telegram-Bot-Api-Secret-Token
+# header (set via setWebhook), not the app bearer token. Webhook path is
+# exempted in _require_token. Public URL comes from the Cloudflare
+# tunnel (channel 1); Access must bypass /api/telegram/* in its policy.
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+TELEGRAM_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET")
+TELEGRAM_CHATS = {
+    int(x) for x in os.getenv("TELEGRAM_CHAT_IDS", "").split(",") if x.strip()
+}
+TELEGRAM_CWD = os.getenv("TELEGRAM_CWD")
+
+def _tg(method: str, **payload) -> dict:
+    if not TELEGRAM_TOKEN:
+        raise HTTPException(status_code=503, detail="TELEGRAM_BOT_TOKEN unset")
+    r = httpx.post(
+        f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/{method}",
+        json=payload,
+        timeout=30,
+    )
+    r.raise_for_status()
+    return r.json()
+
+def _tg_say(chat_id: int, text: str) -> None:
+    for i in range(0, max(len(text), 1), 3800):
+        _tg("sendMessage", chat_id=chat_id, text=text[i : i + 3800] or "…")
+
+def _tg_download(file_id: str) -> tuple[bytes, str]:
+    path = _tg("getFile", file_id=file_id)["result"]["file_path"]
+    r = httpx.get(
+        f"https://api.telegram.org/file/bot{TELEGRAM_TOKEN}/{path}", timeout=60
+    )
+    r.raise_for_status()
+    return r.content, Path(path).suffix or ".oga"
+
+def _telegram_handle(chat_id: int, msg: dict) -> None:
+    try:
+        text = (msg.get("text") or msg.get("caption") or "").strip()
+        media = msg.get("voice") or msg.get("audio")
+        if media and not text:
+            data, suffix = _tg_download(media["file_id"])
+            if whisper_available():
+                text = _transcribe_bytes(data, suffix)["text"].strip()
+            if not text:
+                _tg_say(chat_id, "could not transcribe that audio")
+                return
+        if not text:
+            _tg_say(chat_id, "send a voice note or text")
+            return
+        bridge = _devin_bridge_for(TELEGRAM_CWD)
+        reply = bridge.prompt(text).get("reply", "").strip() or "(no reply)"
+        _tg_say(chat_id, reply)
+    except Exception as e:
+        try:
+            _tg_say(chat_id, f"error: {e}")
+        except Exception:
+            pass
+
+@app.post("/api/telegram/webhook", response_model=StatusOut)
+async def telegram_webhook(request: Request):
+    if TELEGRAM_SECRET and (
+        request.headers.get("x-telegram-bot-api-secret-token") != TELEGRAM_SECRET
+    ):
+        return {"status": "dropped"}
+    update = await request.json()
+    msg = update.get("message") or {}
+    chat_id = (msg.get("chat") or {}).get("id")
+    if not chat_id or (TELEGRAM_CHATS and chat_id not in TELEGRAM_CHATS):
+        return {"status": "ignored"}
+    threading.Thread(
+        target=_telegram_handle, args=(chat_id, msg), daemon=True
+    ).start()
+    return {"status": "ok"}
+
+class TelegramWebhookIn(BaseModel):
+    url: str | None = None
+
+@app.post("/api/telegram/set-webhook", response_model=StatusOut)
+def telegram_set_webhook(body: TelegramWebhookIn | None = None):
+    base = (body.url if body else None) or os.getenv("SESSION_VOICE_PUBLIC_URL")
+    if not base:
+        raise HTTPException(
+            status_code=400,
+            detail="pass url or set SESSION_VOICE_PUBLIC_URL (the tunnel hostname)",
+        )
+    r = _tg(
+        "setWebhook",
+        url=f"{base.rstrip('/')}/api/telegram/webhook",
+        secret_token=TELEGRAM_SECRET or None,
+        allowed_updates=["message"],
+    )
+    return {"status": "ok" if r.get("ok") else r.get("description", "failed")}
 
 class TranscriptIn(BaseModel):
     title: str
