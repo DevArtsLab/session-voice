@@ -168,10 +168,11 @@ export function stopAll() {
   speechSynthesis.cancel();
 }
 
+const validToken = (t) => /^[ -~]{1,512}$/.test(t);
 const urlToken =
   new URLSearchParams(location.hash.slice(1)).get("token") ||
   new URLSearchParams(location.search).get("token");
-if (urlToken) {
+if (urlToken && validToken(urlToken)) {
   localStorage.setItem("session-voice:token", urlToken);
   history.replaceState(null, "", location.pathname);
 }
@@ -211,8 +212,14 @@ function showTokenGate() {
   document.getElementById("tokenGateIn").focus();
   bar.onsubmit = (e) => {
     e.preventDefault();
-    const v = document.getElementById("tokenGateIn").value.trim();
-    if (!v) return;
+    const input = document.getElementById("tokenGateIn");
+    const v = input.value.trim();
+    if (!validToken(v)) {
+      input.setCustomValidity("Use printable ASCII, 512 characters maximum.");
+      input.reportValidity();
+      return;
+    }
+    input.setCustomValidity("");
     apiToken = v;
     localStorage.setItem("session-voice:token", v);
     location.reload();

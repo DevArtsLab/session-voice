@@ -2,6 +2,7 @@ import asyncio
 import importlib.util
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -269,6 +270,8 @@ async def lifespan(_app):
 app = FastAPI(lifespan=lifespan)
 
 AUTH_TOKEN = os.getenv("SESSION_VOICE_TOKEN")
+if AUTH_TOKEN and not re.fullmatch(r"[ -~]{1,512}", AUTH_TOKEN):
+    raise RuntimeError("SESSION_VOICE_TOKEN must be printable ASCII, 512 characters maximum")
 
 @app.middleware("http")
 async def _require_token(request: Request, call_next):
