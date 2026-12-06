@@ -1,3 +1,5 @@
+.PHONY: check format lint verify
+
 check:
 	uvx ruff@0.17.6 check .
 	uvx ruff@0.17.6 format --check .

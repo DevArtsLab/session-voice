@@ -8,7 +8,7 @@ Voice companion for long sessions: FastAPI backend, static HTML frontend, Eleven
 
 ## Verify
 
-- `make check` typechecks and builds `web/`; `make verify` (or `scripts/verify.sh [--devin]`) runs these API checks against a running server
+- `make check` runs Ruff lint/format checks, typechecks, and builds `web/`; `make verify` (or `scripts/verify.sh [--devin]`) runs these API checks against a running server
 - `curl localhost:8000/api/sessions` returns JSON
 - `curl localhost:8000/api/quota` returns credits remaining; 0 blocks ElevenLabs paths only
 - `curl -X POST localhost:8000/api/llm/chat -H 'Content-Type: application/json' -d '{"system":"t","messages":[{"role":"user","content":"hi"}]}'` returns `{"reply": ...}`; 503 means `LLM_API_KEY` unset
