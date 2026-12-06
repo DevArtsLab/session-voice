@@ -489,6 +489,15 @@ def transcribe_providers():
         },
     ]
 
+def _transcribe_bytes(data: bytes, suffix: str) -> dict:
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(data)
+        path = tmp.name
+    try:
+        return _transcribe_file(path)
+    finally:
+        Path(path).unlink(missing_ok=True)
+
 def _transcribe_file(path: str) -> dict:
     segments, info = _whisper().transcribe(path, vad_filter=True)
     segs = [
@@ -510,13 +519,8 @@ async def transcribe(file: UploadFile = File(...)):
             detail="faster-whisper not installed: pip install faster-whisper",
         )
     suffix = Path(file.filename or "audio.webm").suffix or ".webm"
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp.write(await file.read())
-        tmp_path = tmp.name
-    try:
-        return await asyncio.to_thread(_transcribe_file, tmp_path)
-    finally:
-        Path(tmp_path).unlink(missing_ok=True)
+    data = await file.read()
+    return await asyncio.to_thread(_transcribe_bytes, data, suffix)
 
 class DevinStartIn(BaseModel):
     cwd: str | None = None

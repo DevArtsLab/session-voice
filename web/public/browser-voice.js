@@ -37,7 +37,7 @@ export function speak(text) {
   return new Promise((resolve) => {
     if (!window.speechSynthesis) return resolve("no-tts");
     const parts =
-      String(text).match(/[^.!?;:\n]+[.!?;:]+|\S[^.!?;:\n]*$/g) || [
+      String(text).match(/[^.!?;:\n]+[.!?;:]*/g) || [
         String(text),
       ];
     let i = 0;
@@ -161,7 +161,7 @@ export function stopAll() {
 const urlToken =
   new URLSearchParams(location.hash.slice(1)).get("token") ||
   new URLSearchParams(location.search).get("token");
-if (urlToken) {
+if (urlToken && /^[\w-]{6,128}$/.test(urlToken)) {
   localStorage.setItem("session-voice:token", urlToken);
   history.replaceState(null, "", location.pathname);
 }
