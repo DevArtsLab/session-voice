@@ -39,6 +39,28 @@ const OutboxSendOut = z
   .object({ status: z.string(), sentTo: z.string(), reply: z.string() })
   .passthrough();
 const TokenOut = z.object({ token: z.string() }).passthrough();
+const TranscribeProviderOut = z
+  .object({
+    provider: z.string(),
+    label: z.string(),
+    available: z.boolean(),
+    note: z.union([z.string(), z.null()]).optional(),
+  })
+  .passthrough();
+const Body_transcribe_api_transcribe_post = z
+  .object({ file: z.instanceof(File) })
+  .passthrough();
+const TranscribeSegmentOut = z
+  .object({ start: z.number(), end: z.number(), text: z.string() })
+  .passthrough();
+const TranscribeOut = z
+  .object({
+    text: z.string(),
+    language: z.union([z.string(), z.null()]).optional(),
+    duration: z.union([z.number(), z.null()]).optional(),
+    segments: z.array(TranscribeSegmentOut),
+  })
+  .passthrough();
 const DevinStartIn = z
   .object({ cwd: z.union([z.string(), z.null()]) })
   .partial()
@@ -77,6 +99,11 @@ const DevinChatOut = z
     model: z.union([z.string(), z.null()]).optional(),
   })
   .passthrough();
+const DevinCancelIn = z
+  .object({ cwd: z.union([z.string(), z.null()]) })
+  .partial()
+  .passthrough();
+const StatusOut = z.object({ status: z.string() }).passthrough();
 const TranscriptIn = z
   .object({
     title: z.string(),
@@ -135,12 +162,18 @@ export const schemas = {
   OutboxSendIn,
   OutboxSendOut,
   TokenOut,
+  TranscribeProviderOut,
+  Body_transcribe_api_transcribe_post,
+  TranscribeSegmentOut,
+  TranscribeOut,
   DevinStartIn,
   DevinSessionOut,
   WorkdirOut,
   DevinStatusOut,
   DevinChatIn,
   DevinChatOut,
+  DevinCancelIn,
+  StatusOut,
   TranscriptIn,
   ProviderOut,
   ChatIn,
@@ -165,6 +198,27 @@ const endpoints = makeApi([
     alias: "get_agent_api_agent_get",
     requestFormat: "json",
     response: z.object({ agentId: z.string() }).passthrough(),
+  },
+  {
+    method: "post",
+    path: "/api/devin/cancel",
+    alias: "devin_cancel_api_devin_cancel_post",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: DevinCancelIn,
+      },
+    ],
+    response: z.object({ status: z.string() }).passthrough(),
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
   },
   {
     method: "post",
@@ -314,6 +368,35 @@ const endpoints = makeApi([
   },
   {
     method: "post",
+    path: "/api/outbox/:item_id/approve",
+    alias: "outbox_approve_api_outbox__item_id__approve_post",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "item_id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: z
+      .object({
+        id: z.string(),
+        session: z.union([z.string(), z.null()]).optional(),
+        instruction: z.string(),
+        status: z.string(),
+        createdAt: z.string(),
+      })
+      .passthrough(),
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "post",
     path: "/api/outbox/:item_id/send",
     alias: "outbox_send_api_outbox__item_id__send_post",
     requestFormat: "json",
@@ -407,6 +490,34 @@ const endpoints = makeApi([
         schema: HTTPValidationError,
       },
     ],
+  },
+  {
+    method: "post",
+    path: "/api/transcribe",
+    alias: "transcribe_api_transcribe_post",
+    requestFormat: "form-data",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: z.object({ file: z.instanceof(File) }).passthrough(),
+      },
+    ],
+    response: TranscribeOut,
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/api/transcribe/providers",
+    alias: "transcribe_providers_api_transcribe_providers_get",
+    requestFormat: "json",
+    response: z.array(TranscribeProviderOut),
   },
   {
     method: "post",

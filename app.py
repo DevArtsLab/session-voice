@@ -1,5 +1,8 @@
+import asyncio
+import importlib.util
 import json
 import os
+import tempfile
 import threading
 import time
 import uuid
@@ -16,7 +19,7 @@ truststore.inject_into_ssl()
 load_dotenv(".env.local")
 
 from elevenlabs import ElevenLabs
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
@@ -218,6 +221,26 @@ class QuotaOut(BaseModel):
 class AgentOut(BaseModel):
     agentId: str
 
+class StatusOut(BaseModel):
+    status: str
+
+class TranscribeSegmentOut(BaseModel):
+    start: float
+    end: float
+    text: str
+
+class TranscribeOut(BaseModel):
+    text: str
+    language: str | None = None
+    duration: float | None = None
+    segments: list[TranscribeSegmentOut]
+
+class TranscribeProviderOut(BaseModel):
+    provider: str
+    label: str
+    available: bool
+    note: str | None = None
+
 def slugify(title: str) -> str:
     slug = "".join(c.lower() if c.isalnum() else "-" for c in title).strip("-")
     return "-".join(s for s in slug.split("-") if s)[:60] or "note"
@@ -308,7 +331,7 @@ def _outbox_update(item_id: str, **fields):
 def _outbox_claim() -> dict | None:
     with _outbox_lock:
         outbox = read_json(OUTBOX_FILE, [])
-        item = next((i for i in outbox if i["status"] == "queued"), None)
+        item = next((i for i in outbox if i["status"] == "approved"), None)
         if item:
             item["status"] = "processing"
             write_json(OUTBOX_FILE, outbox)
@@ -319,7 +342,7 @@ def _outbox_reset_stale() -> None:
         outbox = read_json(OUTBOX_FILE, [])
         stale = [i for i in outbox if i["status"] == "processing"]
         for i in stale:
-            i["status"] = "queued"
+            i["status"] = "approved"
         if stale:
             write_json(OUTBOX_FILE, outbox)
 
@@ -403,6 +426,19 @@ def outbox_send(item_id: str, body: OutboxSendIn):
     )
     return {"status": "sent", "sentTo": bridge.cwd, "reply": r.get("reply", "")[:300]}
 
+@app.post("/api/outbox/{item_id}/approve", response_model=OutboxItem)
+def outbox_approve(item_id: str):
+    with _outbox_lock:
+        outbox = read_json(OUTBOX_FILE, [])
+        item = next((i for i in outbox if i["id"] == item_id), None)
+        if not item:
+            raise HTTPException(status_code=404, detail="not found")
+        if item["status"] in ("processing", "sent"):
+            raise HTTPException(status_code=409, detail=f"already {item['status']}")
+        item["status"] = "approved"
+        write_json(OUTBOX_FILE, outbox)
+    return item
+
 @app.get("/api/scribe-token", response_model=TokenOut)
 def scribe_token():
     try:
@@ -410,6 +446,77 @@ def scribe_token():
         return {"token": token.token}
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
+
+# Local transcription via faster-whisper (SYSTRAN/faster-whisper). The model
+# is lazy-loaded on first /api/transcribe call; WHISPER_MODEL picks the size.
+WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
+_whisper_model = None
+_whisper_lock = threading.Lock()
+
+def whisper_available() -> bool:
+    return importlib.util.find_spec("faster_whisper") is not None
+
+def _whisper():
+    global _whisper_model
+    with _whisper_lock:
+        if _whisper_model is None:
+            from faster_whisper import WhisperModel
+            _whisper_model = WhisperModel(
+                WHISPER_MODEL, device="cpu", compute_type="int8"
+            )
+    return _whisper_model
+
+@app.get("/api/transcribe/providers", response_model=list[TranscribeProviderOut])
+def transcribe_providers():
+    return [
+        {
+            "provider": "elevenlabs-scribe",
+            "label": "ElevenLabs Scribe",
+            "available": bool(os.getenv("ELEVENLABS_API_KEY")),
+            "note": "realtime, cloud, voice credits",
+        },
+        {
+            "provider": "faster-whisper",
+            "label": f"Local Whisper ({WHISPER_MODEL})",
+            "available": whisper_available(),
+            "note": "local, free, private",
+        },
+        {
+            "provider": "browser",
+            "label": "Browser STT",
+            "available": True,
+            "note": "on-device, Chrome/Edge only",
+        },
+    ]
+
+def _transcribe_file(path: str) -> dict:
+    segments, info = _whisper().transcribe(path, vad_filter=True)
+    segs = [
+        {"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text}
+        for s in segments
+    ]
+    return {
+        "text": " ".join(s["text"].strip() for s in segs).strip(),
+        "language": getattr(info, "language", None),
+        "duration": getattr(info, "duration", None),
+        "segments": segs,
+    }
+
+@app.post("/api/transcribe", response_model=TranscribeOut)
+async def transcribe(file: UploadFile = File(...)):
+    if not whisper_available():
+        raise HTTPException(
+            status_code=503,
+            detail="faster-whisper not installed: pip install faster-whisper",
+        )
+    suffix = Path(file.filename or "audio.webm").suffix or ".webm"
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(await file.read())
+        tmp_path = tmp.name
+    try:
+        return await asyncio.to_thread(_transcribe_file, tmp_path)
+    finally:
+        Path(tmp_path).unlink(missing_ok=True)
 
 class DevinStartIn(BaseModel):
     cwd: str | None = None
@@ -531,6 +638,22 @@ def devin_chat(body: DevinChatIn):
         return r
     except AcpError as e:
         raise HTTPException(status_code=502, detail=str(e))
+
+class DevinCancelIn(BaseModel):
+    cwd: str | None = None
+
+@app.post("/api/devin/cancel", response_model=StatusOut)
+def devin_cancel(body: DevinCancelIn):
+    with _bridges_lock:
+        if body.cwd:
+            d = Path(body.cwd).expanduser().resolve()
+            bridge = _devin_bridges.get(str(d))
+        else:
+            bridge = next(iter(_devin_bridges.values()), None)
+    if not bridge or not bridge.alive:
+        raise HTTPException(status_code=404, detail="no live devin session")
+    bridge.cancel()
+    return {"status": "cancel sent"}
 
 class TranscriptIn(BaseModel):
     title: str

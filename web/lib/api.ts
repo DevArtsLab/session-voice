@@ -53,6 +53,8 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cwd }),
     }),
+  approveOutbox: (id: string) =>
+    apiJson(OutboxItemSchema, `/api/outbox/${id}/approve`, { method: "POST" }),
   quota: () => apiJson(QuotaSchema, "/api/quota"),
   providers: () => apiJson(z.array(ProviderSchema), "/api/llm/providers"),
   workdirs: () => apiJson(z.array(WorkdirSchema), "/api/devin/workdirs"),
@@ -69,7 +71,24 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text, cwd }),
     }),
+  devinCancel: (cwd: string | null) =>
+    apiFetch("/api/devin/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd }),
+    }),
   scribeToken: () => apiFetch("/api/scribe-token"),
+  transcribeProviders: () =>
+    apiJson(z.array(schemas.TranscribeProviderOut), "/api/transcribe/providers"),
+  transcribe: async (blob: Blob) => {
+    const fd = new FormData();
+    fd.append("file", blob, "audio.webm");
+    const res = await apiFetch("/api/transcribe", { method: "POST", body: fd });
+    const d: unknown = await res.json();
+    if (!res.ok)
+      throw new Error((d as { detail?: string }).detail || `HTTP ${res.status}`);
+    return schemas.TranscribeOut.parse(d);
+  },
   agent: () => apiFetch("/api/agent"),
   transcripts: (title: string, text: string, path?: string | null) =>
     apiFetch("/api/transcripts", {
