@@ -155,9 +155,19 @@ OUTBOX_TARGET_CWD = os.getenv("OUTBOX_TARGET_CWD")
 
 @asynccontextmanager
 async def lifespan(_app):
+    if not AUTH_TOKEN:
+        print(
+            "WARNING: SESSION_VOICE_TOKEN is unset - /api/ endpoints are open. "
+            "Only localhost clients are allowed; remote requests will be refused. "
+            "Set a token (see serve-lan.sh) before exposing this server on a network."
+        )
     _outbox_reset_stale()
     threading.Thread(target=_outbox_worker, daemon=True).start()
     yield
+    with _bridges_lock:
+        for bridge in _devin_bridges.values():
+            bridge.close()
+        _devin_bridges.clear()
 
 app = FastAPI(lifespan=lifespan)
 
@@ -165,9 +175,20 @@ AUTH_TOKEN = os.getenv("SESSION_VOICE_TOKEN")
 
 @app.middleware("http")
 async def _require_token(request: Request, call_next):
-    if AUTH_TOKEN and request.url.path.startswith("/api/"):
+    if not request.url.path.startswith("/api/"):
+        return await call_next(request)
+    if AUTH_TOKEN:
         if request.headers.get("authorization") != f"Bearer {AUTH_TOKEN}":
             return JSONResponse({"detail": "unauthorized"}, status_code=401)
+    elif (request.client.host if request.client else "") not in (
+        "127.0.0.1",
+        "::1",
+        "localhost",
+    ):
+        return JSONResponse(
+            {"detail": "remote access requires SESSION_VOICE_TOKEN"},
+            status_code=403,
+        )
     return await call_next(request)
 
 @app.post("/api/notes", status_code=201)

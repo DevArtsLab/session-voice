@@ -163,6 +163,7 @@
       let convTitle = null;
       let convSaved = true;
       let convPath = null;
+      let convStart = 0;
 
       const setStatus = (msg) => {
         statusEl.textContent = msg;
@@ -217,7 +218,7 @@
       };
 
       async function saveConversation() {
-        const text = [...logEl.children]
+        const text = [...logEl.children].slice(convStart)
           .map((c) => {
             if (c.dataset.line) return c.dataset.line;
             const w = c.querySelector(".msg-who");
@@ -360,6 +361,7 @@ ${s.text}`;
         endBtn.hidden = false;
         convTitle = session.title;
         convPath = null;
+        convStart = logEl.children.length;
         const system = companionSystem(session);
         const messages = [];
         setStatus(`Thinking... (${brainEl.selectedOptions[0]?.textContent || "?"})`);
@@ -437,6 +439,7 @@ ${s.text}`;
         endBtn.hidden = false;
         convTitle = `devin ${cwd.split("/").filter(Boolean).pop()}`;
         convPath = null;
+        convStart = logEl.children.length;
         try {
           setStatus("Briefing Devin...");
           await devinChat(VOICE_PREAMBLE, cwd);
@@ -628,6 +631,7 @@ ${s.text}`;
         const { agentId } = await (await apiFetch("/api/agent")).json();
         convTitle = session.title;
         convPath = null;
+        convStart = logEl.children.length;
         try {
           conversation = await Conversation.startSession({
             agentId,
