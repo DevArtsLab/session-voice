@@ -493,3 +493,23 @@ a {
   color: var(--primary);
   text-underline-offset: 4px;
 }
+
+/* Phones: wrap button/input rows, stretch controls, tighten padding */
+@media (max-width: 40rem) {
+  .container {
+    padding: 1rem 0.75rem;
+  }
+  .row {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .row > .grow {
+    flex-basis: 100%;
+  }
+  .row > .btn {
+    flex: 1 1 auto;
+  }
+  .subcard .row > .btn {
+    flex: 1 1 45%;
+  }
+}
