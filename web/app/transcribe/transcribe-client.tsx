@@ -307,12 +307,25 @@ export default function TranscribeClient() {
       const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
       chunks = [];
       const upload = blob.size > 1000 ? enqueueWhisper(blob) : Promise.resolve();
-      if (whisperLiveRef.current) {
-        try {
-          rec.start();
-        } catch {}
-      } else {
+      const finish = () => {
+        whisperLiveRef.current = false;
         void upload.finally(finishDone);
+      };
+      if (!whisperLiveRef.current) {
+        finish();
+        return;
+      }
+      const hasLiveAudio = rec.stream
+        .getAudioTracks()
+        .some((t) => t.readyState === "live");
+      if (!hasLiveAudio) {
+        finish();
+        return;
+      }
+      try {
+        rec.start();
+      } catch {
+        finish();
       }
     };
     rec.start();

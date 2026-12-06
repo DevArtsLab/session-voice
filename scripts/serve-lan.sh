@@ -11,9 +11,9 @@ if ! SESSION_VOICE_TOKEN="$(security find-generic-password -s session-voice -w 2
   security add-generic-password -s session-voice -a "$USER" -w "$SESSION_VOICE_TOKEN" -U >/dev/null
 fi
 export SESSION_VOICE_TOKEN
-ENCODED_TOKEN="$(python3 -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["SESSION_VOICE_TOKEN"], safe=""))')"
+ENCODED_TOKEN="$("$REPO/.venv/bin/python" -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["SESSION_VOICE_TOKEN"], safe=""))')"
 echo "local:   http://localhost:$PORT"
-echo "network: http://$LAN_IP:$PORT/#token=$ENCODED_TOKEN"
+echo "network: http://$LAN_IP:$PORT/#token=$ENCODED_TOKEN" # NOSONAR - LAN bootstrap is intentionally cleartext; token auth limits access
 echo "         (the token is stored on each device the first time the link opens)"
 echo "token:   $SESSION_VOICE_TOKEN"
 cd "$REPO"
