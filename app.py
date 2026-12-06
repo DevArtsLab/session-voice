@@ -4,6 +4,9 @@ import importlib.util
 import json
 import os
 import re
+import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -727,6 +730,49 @@ def _tg_say(chat_id: int, text: str) -> None:
     for i in range(0, max(len(text), 1), 3800):
         _tg("sendMessage", chat_id=chat_id, text=text[i : i + 3800] or "…")
 
+def _tg_upload(method: str, field: str, path: Path, **payload) -> dict:
+    with open(path, "rb") as f:
+        r = httpx.post(
+            f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/{method}",
+            data=payload,
+            files={field: (path.name, f)},
+            timeout=60,
+        )
+    r.raise_for_status()
+    return r.json()
+
+TELEGRAM_VOICE = os.getenv("TELEGRAM_VOICE", "1") != "0"
+_VOICE_MAX_CHARS = 1000
+
+PIPER_MODEL = os.getenv(
+    "PIPER_MODEL", os.path.expanduser("~/.local/share/piper/en_US-lessac-medium.onnx")
+)
+
+def _tg_voice(chat_id: int, text: str) -> None:
+    if not TELEGRAM_VOICE or not TELEGRAM_TOKEN:
+        return
+    if not (
+        os.path.exists(PIPER_MODEL) and shutil.which("ffmpeg")
+    ):
+        return
+    snippet = text[:_VOICE_MAX_CHARS]
+    with tempfile.TemporaryDirectory() as d:
+        wav = Path(d) / "reply.wav"
+        ogg = Path(d) / "reply.ogg"
+        subprocess.run(
+            [sys.executable, "-m", "piper", "--model", PIPER_MODEL, "--output_file", str(wav)],
+            input=snippet.encode(),
+            check=True,
+            timeout=120,
+        )
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav),
+             "-c:a", "libopus", str(ogg)],
+            check=True,
+            timeout=120,
+        )
+        _tg_upload("sendVoice", "voice", ogg, chat_id=chat_id)
+
 def _tg_download(file_id: str) -> tuple[bytes, str]:
     path = _tg("getFile", file_id=file_id)["result"]["file_path"]
     r = httpx.get(
@@ -751,6 +797,10 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
             return
         bridge = _devin_bridge_for(TELEGRAM_CWD)
         reply = bridge.prompt(text).get("reply", "").strip() or "(no reply)"
+        try:
+            _tg_voice(chat_id, reply)
+        except Exception:
+            pass
         _tg_say(chat_id, reply)
     except Exception as e:
         try:
