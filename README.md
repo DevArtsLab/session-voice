@@ -30,7 +30,7 @@ lsof -ti:8000 | xargs kill
 
 First line clears a stale listener if the port is busy. Requires a browser that can grant microphone access; open `http://localhost:8000` in Chrome or Safari.
 
-To also reach it from other devices on the same network: `scripts/serve-lan.sh` binds `0.0.0.0`, generates a `SESSION_VOICE_TOKEN`, and prints both URLs plus the token. Every `/api/*` route then requires `Authorization: Bearer <token>`; open the printed `?token=` URL once per device (it stores the token) or enter it when prompted. Unset = open (localhost dev). Mic/voice only works over a secure context, so other devices get typed input unless the app is served over HTTPS.
+To also reach it from other devices on the same network: `scripts/serve-lan.sh` binds `0.0.0.0` and uses `SESSION_VOICE_TOKEN` (pinned in `.env.local`, else generated per run), printing both URLs plus the token. Every `/api/*` route then requires `Authorization: Bearer <token>`; open the printed `?token=` URL once per device (it stores the token) or enter it when prompted. Unset = open (localhost dev). Mic/voice only works over a secure context, so other devices get typed input unless the app is served over HTTPS.
 
 ## Pages
 

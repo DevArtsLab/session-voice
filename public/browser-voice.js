@@ -148,12 +148,21 @@ if (urlToken) {
 let apiToken = localStorage.getItem("session-voice:token") || "";
 
 // Page load fires several API calls at once; they must share a single
-// prompt instead of stacking dialogs (suppressed on mobile browsers).
+// prompt instead of stacking dialogs. On touch devices prompt() stacks
+// anyway, so the inline gate is the only token UI there. Once the gate
+// is shown it suppresses all further prompts on every platform.
+const isTouchDevice = matchMedia("(pointer: coarse)").matches;
 let pendingPrompt = null;
 const promptForToken = () => {
+  if (document.getElementById("tokenGate")) return Promise.resolve();
+  if (isTouchDevice) {
+    showTokenGate();
+    return Promise.resolve();
+  }
   if (!pendingPrompt) {
     pendingPrompt = Promise.resolve().then(() => {
       pendingPrompt = null;
+      if (document.getElementById("tokenGate")) return;
       apiToken = prompt("Server requires a token (printed by serve-lan.sh):") || "";
       if (apiToken) localStorage.setItem("session-voice:token", apiToken);
       else showTokenGate();
