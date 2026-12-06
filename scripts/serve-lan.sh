@@ -10,5 +10,6 @@ export SESSION_VOICE_TOKEN="${SESSION_VOICE_TOKEN:-$(openssl rand -hex 32)}"
 echo "local:   http://localhost:$PORT"
 echo "network: http://$LAN_IP:$PORT/#token=$SESSION_VOICE_TOKEN"
 echo "         (the token is stored on each device the first time the link opens)"
+echo "token:   $SESSION_VOICE_TOKEN"
 cd "$REPO"
 exec "$REPO/.venv/bin/uvicorn" app:app --host 0.0.0.0 --port "$PORT" --reload

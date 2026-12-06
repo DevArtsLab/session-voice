@@ -155,11 +155,38 @@ const promptForToken = () => {
     pendingPrompt = Promise.resolve().then(() => {
       pendingPrompt = null;
       apiToken = prompt("Server requires a token (printed by serve-lan.sh):") || "";
-      localStorage.setItem("session-voice:token", apiToken);
+      if (apiToken) localStorage.setItem("session-voice:token", apiToken);
+      else showTokenGate();
     });
   }
   return pendingPrompt;
 };
+
+// Inline fallback for devices where prompt() is blocked: a sticky bar
+// asking for the token; saving it reloads with the token stored.
+function showTokenGate() {
+  if (document.getElementById("tokenGate")) return;
+  const bar = document.createElement("div");
+  bar.id = "tokenGate";
+  bar.style.cssText =
+    "position:sticky;top:0;z-index:99;display:flex;gap:.5rem;align-items:center;" +
+    "padding:.5rem .75rem;background:#fff3cd;border-bottom:1px solid #e0c97f;" +
+    "font:500 .85rem system-ui";
+  bar.innerHTML =
+    "<span>Token required</span>" +
+    '<input id="tokenGateIn" placeholder="paste token" ' +
+    'style="flex:1;min-width:0;padding:.4rem .6rem;border:1px solid #ccc;' +
+    'border-radius:6px;font:inherit">' +
+    '<button id="tokenGateGo" style="padding:.4rem .8rem;font:inherit">Save</button>';
+  document.body.prepend(bar);
+  document.getElementById("tokenGateGo").onclick = () => {
+    const v = document.getElementById("tokenGateIn").value.trim();
+    if (!v) return;
+    apiToken = v;
+    localStorage.setItem("session-voice:token", v);
+    location.reload();
+  };
+}
 
 export async function apiFetch(path, opts = {}) {
   const send = () =>
