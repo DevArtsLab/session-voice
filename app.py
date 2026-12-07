@@ -841,6 +841,10 @@ _YES_ALWAYS = {"always", "session"}
 _NO = {"no", "nope", "deny", "cancel", "stop", "dont"}
 
 
+def _redact(text) -> str:
+    return str(text).replace(TELEGRAM_TOKEN, "<redacted>") if TELEGRAM_TOKEN else str(text)
+
+
 def _perm_hook(params, options):
     chat = next(iter(TELEGRAM_CHATS), None)
     if chat is None:
@@ -854,17 +858,27 @@ def _perm_hook(params, options):
         try:
             _tg_voice(chat, q)
         except Exception as ve:
-            print(f"telegram voice failed: {ve!r}", flush=True)
+            print(f"telegram voice failed: {_redact(repr(ve))}", flush=True)
         _tg_say(chat, q)
         if not ev.wait(_PERM_TIMEOUT) or not state["yes"]:
             return None
         wants_session = state["yes"] == "always"
         pool = [o for o in options if str(o.get("kind", "")).startswith("allow")]
+
+        def once_pick():
+            return (
+                next(
+                    (o for o in pool if "once" in str(o.get("optionId", "")) or o.get("kind") == "allow_once"),
+                    None,
+                )
+                or next((o for o in pool if o.get("kind") != "allow_always"), None)
+                or (pool[0] if pool else None)
+            )
+
         if wants_session:
-            pick = next((o for o in pool if "session" in str(o.get("optionId", ""))), None)
+            pick = next((o for o in pool if "session" in str(o.get("optionId", ""))), None) or once_pick()
         else:
-            pick = next((o for o in pool if "session" not in str(o.get("optionId", ""))), None)
-        pick = pick or (pool[0] if pool else None)
+            pick = once_pick()
         return pick["optionId"] if pick else None
     finally:
         _pending_perm.pop(chat, None)
@@ -937,12 +951,12 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
         try:
             _tg_voice(chat_id, reply)
         except Exception as ve:
-            print(f"telegram voice failed: {ve!r}", flush=True)
+            print(f"telegram voice failed: {_redact(repr(ve))}", flush=True)
         _tg_say(chat_id, reply)
     except Exception as e:
-        print(f"telegram handle error: {e!r}", flush=True)
+        print(f"telegram handle error: {_redact(repr(e))}", flush=True)
         try:
-            _tg_say(chat_id, f"error: {e}")
+            _tg_say(chat_id, f"error: {_redact(e)}")
         except Exception:
             pass
 

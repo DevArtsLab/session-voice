@@ -106,12 +106,13 @@ class AcpBridge:
             mode = self.permission_mode
             if mode == "readonly":
                 chosen = reject
-            elif mode == "ask" and self.permission_hook:
+            elif mode == "ask":
                 oid = None
-                try:
-                    oid = self.permission_hook(params, options)
-                except Exception:
-                    oid = None
+                if self.permission_hook:
+                    try:
+                        oid = self.permission_hook(params, options)
+                    except Exception:
+                        oid = None
                 chosen = next((o for o in options if o.get("optionId") == oid), reject) if oid else reject
             else:
                 chosen = allow
