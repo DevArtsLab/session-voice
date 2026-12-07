@@ -16,7 +16,7 @@ Keep a persistent voice channel to a Devin session while working away from the k
 
 ## Positioning
 
-Two surfaces, one engine. `app.py` (FastAPI) owns all state and integrations: ElevenLabs Conversational AI + Scribe realtime STT, browser Web Speech fallbacks, `devin acp` subprocess bridges, outbox, transcripts. The `web/` app (vinext + Cloudflare, lab shadcn pattern) is the only frontend over `/api/*`; the legacy `public/` static frontend is removed.
+Two surfaces, one engine. `app.py` (FastAPI) owns all state and integrations: ElevenLabs Conversational AI + Scribe realtime STT, browser Web Speech fallbacks, `devin acp` subprocess bridges, outbox, transcripts. The `web/` app (vinext + Cloudflare, lab shadcn pattern) is the only frontend over `/api/*`.
 
 ## Operating Context
 

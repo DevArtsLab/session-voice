@@ -21,7 +21,7 @@ Voice companion for long sessions: FastAPI backend, static HTML frontend, Eleven
 - `.env.local` is a symlink into the workspace config store; real key lives in `config/env/projects/session-voice/`
 - Agent id cached in `data/agent.json`; bump `config_version` in `app.py` to force a config update
 - `notes/`, `data/`, `transcripts/` are agent/user runtime output, all gitignored; tracked docs live in `docs/`
-- Browser-speech paths (no ElevenLabs credits): Web Speech API + `/api/llm/chat`; the legacy `public/` UI was removed, the vinext app is the only frontend
+- Browser-speech paths (no ElevenLabs credits): Web Speech API + `/api/llm/chat`; the vinext app in `web/` is the only frontend
 - Local STT: `POST /api/transcribe` (multipart audio) runs faster-whisper locally — lazy-loads `WHISPER_MODEL` (default `base`) on first call, `pip install faster-whisper` required. `/api/transcribe/providers` reports availability; the transcribe page cycles MediaRecorder every 8s for near-realtime output
 - LLM providers: `openrouter` (env keys) and `ollama`. Ollama calls native `/api/chat` with `think:false` — skips chain-of-thought; the `/v1` route is ~25x slower
 - `devin_bridge.py`: one `devin acp` subprocess per repo cwd, newline-delimited JSON-RPC on stdio. Replies = concatenated `agent_message_chunk` session/updates; `agent_thought_chunk` is reasoning, never spoken. Non-JSON log lines on stdout are skipped. `session/request_permission` is auto-answered with the first `allow*` option — without that the turn hangs silently. Devin session history lives in Devin's own DB, not in `data/*.json`. `bridge.prompt` is serialized per bridge (`_prompt_lock`): one ACP turn at a time
