@@ -168,7 +168,7 @@ importers:
     dependencies:
       '@fontsource-variable/geist':
         specifier: ^5.3.0
-        version: 5.3.0
+        version: 5.3.1
       '@vinext/cloudflare':
         specifier: ^1.1.0
         version: 1.5.0(@cloudflare/vite-plugin@2.0.0-beta.sha-52b0dc0e9(@types/node@26.6.11)(vite@8.3.3(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))(workerd@1.20261006.1))(cf@1.0.0-beta.16(@types/node@26.6.11))(vinext@1.4.7(@types/node@26.6.11)(@vitejs/plugin-react@6.3.1(vite@8.3.3(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(@vitejs/plugin-rsc@0.5.41(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@8.3.3(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@8.3.3(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))
@@ -542,8 +542,8 @@ packages:
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
 
-  '@fontsource-variable/geist@5.3.0':
-    resolution: {integrity: sha512-j0m+vLQuG5XAYoHtGCVu0spvlGreR3EzpECUVzkFmI1mTVnAO38l/NEPDCFgZ177JxzYJCLSmTQibIiYPilGrA==}
+  '@fontsource-variable/geist@5.3.1':
+    resolution: {integrity: sha512-s87HOQJ5W0CjbcUleorSPFCZHs/P8i/a3Pl/OWU6U0LAKJAY01HuwVe2JRshu0agZCQnuf8SYDZDp0RuBWN38w==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -4030,7 +4030,7 @@ snapshots:
 
   '@floating-ui/utils@0.2.12': {}
 
-  '@fontsource-variable/geist@5.3.0': {}
+  '@fontsource-variable/geist@5.3.1': {}
 
   '@img/colour@1.1.0': {}
 
