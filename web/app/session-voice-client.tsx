@@ -681,7 +681,7 @@ export default function SessionVoiceClient() {
     },
     ...[...new Set(providers.map((p) => p.provider))].map((p) => ({
       value: p,
-      label: p,
+      label: p === "openrouter" ? "OpenRouter" : p === "ollama" ? "Ollama" : p,
       disabled: !providers.some((x) => x.provider === p && x.available),
     })),
   ];
@@ -710,8 +710,8 @@ export default function SessionVoiceClient() {
           <CardHeader>
             <CardTitle>Talk to Devin</CardTitle>
             <CardDescription>
-              Start a voice conversation with a Devin coding session. It can read and
-              edit code in the repo you pick.
+              Start a voice conversation with a Devin coding session. Devin itself is
+              the brain and can read and edit code in the repo you pick.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
@@ -729,7 +729,7 @@ export default function SessionVoiceClient() {
                 <SelectTrigger className="w-full" aria-labelledby="repo-label">
                   <SelectValue placeholder="Pick a repo" />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent position="popper" className="max-h-80">
                   {workdirs.map((d, i) => (
                     <SelectItem key={d.path} value={d.path}>
                       {d.name}
@@ -740,8 +740,9 @@ export default function SessionVoiceClient() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <Button
+                className="sm:shrink-0"
                 onClick={() => startDevinConversation(resumeOffer)}
                 variant={devinVoiceActive ? "secondary" : "default"}
               >
@@ -751,36 +752,40 @@ export default function SessionVoiceClient() {
                     ? "Stop voice chat"
                     : "Start voice chat"}
               </Button>
-              <Input
-                className="min-w-40 flex-1"
-                placeholder="type or dictate, then Enter or Send"
-                value={devinText}
-                disabled={devinBusy}
-                onChange={(e) => setDevinText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void sendDevinText();
-                }}
-              />
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={devinBusy}
-                onClick={sendDevinText}
-              >
-                Send
-              </Button>
-              {devinBusy && (
-                <Button variant="destructive" size="sm" onClick={cancelDevin}>
-                  Cancel turn
+              <div className="flex min-w-0 flex-1 gap-2">
+                <Input
+                  className="min-w-0 flex-1"
+                  placeholder="type or dictate, then Enter or Send"
+                  value={devinText}
+                  disabled={devinBusy}
+                  onChange={(e) => setDevinText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void sendDevinText();
+                  }}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={devinBusy}
+                  onClick={sendDevinText}
+                >
+                  Send
                 </Button>
-              )}
-              <Button
-                variant={speakReplies ? "secondary" : "outline"}
-                size="sm"
-                onClick={toggleSpeakReplies}
-              >
-                Speak replies
-              </Button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {devinBusy && (
+                  <Button variant="destructive" size="sm" onClick={cancelDevin}>
+                    Cancel turn
+                  </Button>
+                )}
+                <Button
+                  variant={speakReplies ? "secondary" : "outline"}
+                  size="sm"
+                  onClick={toggleSpeakReplies}
+                >
+                  Speak replies
+                </Button>
+              </div>
             </div>
           </CardContent>
           {devinStatus && (
@@ -957,51 +962,71 @@ export default function SessionVoiceClient() {
             </Accordion>
           </Card>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm whitespace-nowrap text-muted-foreground">
-              Answered by
-            </span>
-            <Select value={engine} onValueChange={(v) => v && onEngineChange(v)}>
-              <SelectTrigger
-                size="sm"
-                className="min-w-0 flex-1 sm:w-44 sm:flex-none"
-                aria-label="Voice engine used by Discuss"
-              >
-                <SelectValue placeholder="Engine" />
-              </SelectTrigger>
-              <SelectContent>
-                {engineOptions.map((o) => (
-                  <SelectItem key={o.value} value={o.value} disabled={o.disabled}>
-                    {o.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select
-              value={brain}
-              onValueChange={(v) => v && onBrainChange(v)}
-              disabled={brainDisabled}
-            >
-              <SelectTrigger
-                size="sm"
-                className="min-w-0 flex-1 sm:w-64 sm:flex-none"
-                aria-label="Model used when the engine is OpenRouter or Ollama"
-              >
-                <SelectValue placeholder="Model" />
-              </SelectTrigger>
-              <SelectContent>
-                {brainOptions.map((p) => (
-                  <SelectItem
-                    key={`${p.provider}|${p.model}`}
-                    value={`${p.provider}|${p.model}`}
-                    disabled={!p.available}
+          <Card size="sm">
+            <CardHeader>
+              <CardTitle>Reader engine</CardTitle>
+              <CardDescription>
+                Used only by the Discuss buttons below. OpenRouter is cloud, Ollama is
+                local; Talk to Devin uses neither.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+              {elevenBlocked && (
+                <p className="text-xs text-muted-foreground">
+                  ElevenLabs is unavailable {elevenBlocked} The first available fallback
+                  is selected.
+                </p>
+              )}
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-52">
+                  <Label id="reader-engine-label">Engine</Label>
+                  <Select value={engine} onValueChange={(v) => v && onEngineChange(v)}>
+                    <SelectTrigger
+                      size="sm"
+                      className="w-full"
+                      aria-labelledby="reader-engine-label"
+                    >
+                      <SelectValue placeholder="Engine" />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      {engineOptions.map((o) => (
+                        <SelectItem key={o.value} value={o.value} disabled={o.disabled}>
+                          {o.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-72">
+                  <Label id="reader-model-label">Model</Label>
+                  <Select
+                    value={brain}
+                    onValueChange={(v) => v && onBrainChange(v)}
+                    disabled={brainDisabled}
                   >
-                    {p.available ? p.label : `${p.label} (unavailable)`}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+                    <SelectTrigger
+                      size="sm"
+                      className="w-full"
+                      aria-labelledby="reader-model-label"
+                    >
+                      <SelectValue placeholder="Model" />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      {brainOptions.map((p) => (
+                        <SelectItem
+                          key={`${p.provider}|${p.model}`}
+                          value={`${p.provider}|${p.model}`}
+                          disabled={!p.available}
+                        >
+                          {p.available ? p.label : `${p.label} (unavailable)`}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
 
           <div className="flex flex-col gap-3">
             {sessions.map((s) => (
