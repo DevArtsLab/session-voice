@@ -53,11 +53,12 @@ export function voiceInfo() {
 }
 
 function speechParts(text) {
-  const sentences =
-    String(text).match(/\S[^.!?;:\n]*(?:[.!?;:]+|$)/g) || [String(text)];
+  const input = String(text);
   const parts = [];
-  for (const sentence of sentences.map((x) => x.trim()).filter(Boolean)) {
-    let rest = sentence;
+  let sentence = "";
+  const addSentence = () => {
+    let rest = sentence.trim();
+    sentence = "";
     while (rest.length > 180) {
       let cut = Math.max(rest.lastIndexOf(",", 180), rest.lastIndexOf(" ", 180));
       if (cut < 80) cut = 180;
@@ -65,8 +66,20 @@ function speechParts(text) {
       rest = rest.slice(cut + 1).trim();
     }
     if (rest) parts.push(rest);
+  };
+  const boundaries = ".!?;:";
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === "\n") {
+      addSentence();
+      continue;
+    }
+    sentence += ch;
+    if (boundaries.includes(ch) && !boundaries.includes(input[i + 1] || ""))
+      addSentence();
   }
-  return parts;
+  addSentence();
+  return parts.length ? parts : [input];
 }
 
 export function speak(text) {
