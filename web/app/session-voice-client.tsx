@@ -892,7 +892,7 @@ export default function SessionVoiceClient() {
             </CardHeader>
             <CardContent className="flex flex-col gap-2.5">
               {outbox.map((i) => (
-                <div key={i.id} className="flex items-center gap-3">
+                <div key={i.id} className="flex flex-wrap items-center gap-2 sm:gap-3">
                   <span className="min-w-0 flex-1 text-sm">
                     {i.status === "sent"
                       ? `${i.session}: ${i.instruction}  (sent -> ${i.sentTo})`
@@ -957,14 +957,14 @@ export default function SessionVoiceClient() {
             </Accordion>
           </Card>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm whitespace-nowrap text-muted-foreground">
               Answered by
             </span>
             <Select value={engine} onValueChange={(v) => v && onEngineChange(v)}>
               <SelectTrigger
                 size="sm"
-                className="w-44"
+                className="min-w-0 flex-1 sm:w-44 sm:flex-none"
                 aria-label="Voice engine used by Discuss"
               >
                 <SelectValue placeholder="Engine" />
@@ -984,7 +984,7 @@ export default function SessionVoiceClient() {
             >
               <SelectTrigger
                 size="sm"
-                className="w-64"
+                className="min-w-0 flex-1 sm:w-64 sm:flex-none"
                 aria-label="Model used when the engine is OpenRouter or Ollama"
               >
                 <SelectValue placeholder="Model" />
