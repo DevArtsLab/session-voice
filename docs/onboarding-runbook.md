@@ -12,7 +12,7 @@ Telegraphic log of the working sequence, start to finish. Failed attempts omitte
 ## Stack
 
 - Backend: Python + FastAPI (`app.py`), uvicorn
-- Frontend: static HTML + `@elevenlabs/client` via esm.sh CDN, no bundler
+- Frontend: vinext app in `web/`; initial prototype used static HTML
 - Key loading: `python-dotenv` + `.env.local`
 - Sessions store: `data/sessions.json` (gitignored)
 - Agent id cache: `data/agent.json` (gitignored)
@@ -24,7 +24,7 @@ Telegraphic log of the working sequence, start to finish. Failed attempts omitte
 3. `client.conversational_ai.agents.create(...)`: name, `conversation_config.agent` (first_message, language, prompt{prompt, llm, temperature}), `tts.voice_id`
 4. Agent prompt uses `{{session_title}}` / `{{session_content}}` dynamic variables
 5. Browser: `Conversation.startSession({ agentId, dynamicVariables, clientTools, onMessage, onUserTranscript })`
-6. Serve: `uvicorn app:app --port 8000`, kill stale port first: `lsof -ti:8000 | xargs kill`
+6. Serve: current run commands live in `README.md`
 
 ## API notes
 
@@ -35,7 +35,7 @@ Telegraphic log of the working sequence, start to finish. Failed attempts omitte
 - Agent public by default -> browser can start session with agentId alone
 - Talk/edit links: `https://elevenlabs.io/app/talk-to?agent_id=<id>` / `https://elevenlabs.io/app/agents/agents/<id>`
 
-## Speech-to-text (transcribe.html)
+## Speech-to-text (`/transcribe`)
 
 - Mint token server-side: `client.tokens.single_use.create("realtime_scribe")` -> `token.token`, 15-min expiry
 - Browser: `Scribe.connect` from `@elevenlabs/client` esm, `commitStrategy: CommitStrategy.VAD`

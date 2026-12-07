@@ -25,8 +25,7 @@ load_dotenv(".env.local")
 
 from elevenlabs import ElevenLabs
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from devin_bridge import AcpBridge, AcpError
@@ -1190,11 +1189,3 @@ def delete_session(session_id: str):
     if len(remaining) == len(sessions):
         raise HTTPException(status_code=404, detail="not found")
     write_json(SESSIONS_FILE, remaining)
-
-
-@app.get("/")
-def index():
-    return FileResponse("public/index.html")
-
-
-app.mount("/", StaticFiles(directory="public"), name="static")
