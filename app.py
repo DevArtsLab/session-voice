@@ -836,7 +836,8 @@ def _tg_download(file_id: str) -> tuple[bytes, str]:
 
 _pending_perm = {}
 _PERM_TIMEOUT = 120
-_YES = {"yes", "yeah", "yep", "sure", "ok", "approve", "go"}
+_YES = {"yes", "yeah", "yep", "sure", "ok", "approve", "go", "once"}
+_YES_ALWAYS = {"always", "session"}
 _NO = {"no", "nope", "deny", "cancel", "stop", "dont"}
 
 
@@ -849,7 +850,7 @@ def _perm_hook(params, options):
     state = {"event": ev, "yes": None}
     _pending_perm[chat] = state
     try:
-        q = f"Devin wants to: {title[:200]}. Say yes or no."
+        q = f"Devin wants to run: {title[:200]}. Say yes once, always for this session, or no."
         try:
             _tg_voice(chat, q)
         except Exception as ve:
@@ -857,13 +858,25 @@ def _perm_hook(params, options):
         _tg_say(chat, q)
         if not ev.wait(_PERM_TIMEOUT) or not state["yes"]:
             return None
-        allow = next(
-            (o for o in options if str(o.get("kind", "")).startswith("allow")),
-            None,
-        )
-        return allow["optionId"] if allow else None
+        wants_session = state["yes"] == "always"
+        pool = [o for o in options if str(o.get("kind", "")).startswith("allow")]
+        if wants_session:
+            pick = next((o for o in pool if "session" in str(o.get("optionId", ""))), None)
+        else:
+            pick = next((o for o in pool if "session" not in str(o.get("optionId", ""))), None)
+        pick = pick or (pool[0] if pool else None)
+        return pick["optionId"] if pick else None
     finally:
         _pending_perm.pop(chat, None)
+
+
+def _perm_mode_apply(b) -> None:
+    try:
+        saved = Path("data/permission-mode.txt").read_text().strip()
+    except Exception:
+        saved = ""
+    b.permission_mode = saved or b.permission_mode
+    b.permission_hook = _perm_hook
 
 
 _MODE_COMMANDS = {
@@ -898,10 +911,11 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
         st = _pending_perm.get(chat_id)
         if st is not None and low:
             first = low.split()[0].strip(".!,")
-            if first in _YES or first in _NO:
-                st["yes"] = first in _YES
+            if first in _YES or first in _YES_ALWAYS or first in _NO:
+                st["yes"] = "always" if first in _YES_ALWAYS else first in _YES
                 st["event"].set()
-                _tg_say(chat_id, "approved" if st["yes"] else "denied")
+                ack = "approved for this session" if st["yes"] == "always" else "approved" if st["yes"] else "denied"
+                _tg_say(chat_id, ack)
                 return
             _tg_say(chat_id, "a permission question is waiting - say yes or no")
             return
@@ -910,10 +924,15 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
             b = _devin_bridge_for(TELEGRAM_CWD)
             b.permission_mode = _MODE_COMMANDS[cmd]
             b.permission_hook = _perm_hook
+            try:
+                Path("data").mkdir(exist_ok=True)
+                Path("data/permission-mode.txt").write_text(_MODE_COMMANDS[cmd])
+            except Exception:
+                pass
             _tg_say(chat_id, f"permission mode: {_MODE_COMMANDS[cmd]}")
             return
         bridge = _devin_bridge_for(TELEGRAM_CWD)
-        bridge.permission_hook = _perm_hook
+        _perm_mode_apply(bridge)
         reply = bridge.prompt(text).get("reply", "").strip() or "(no reply)"
         try:
             _tg_voice(chat_id, reply)
