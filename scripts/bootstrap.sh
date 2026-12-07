@@ -28,3 +28,4 @@ if git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "pre-commit config present; hooks not installed, custom core.hooksPath may be active"
   fi
 fi
+command -v uvx >/dev/null 2>&1 || echo "warning: uv not installed; make check requires it: https://docs.astral.sh/uv/"

@@ -395,9 +395,11 @@ export default function SessionVoiceClient() {
     browserRunningRef.current = true;
     setDevinTalkActive(true);
     setEndVisible(true);
-    convTitleRef.current = `devin ${cwd.split("/").filter(Boolean).pop()}`;
-    convPathRef.current = null;
-    convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
+    if (!resume) {
+      convTitleRef.current = `devin ${cwd.split("/").filter(Boolean).pop()}`;
+      convPathRef.current = null;
+      convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
+    }
     setResumeOffer(false);
     try {
       let kickoff;
