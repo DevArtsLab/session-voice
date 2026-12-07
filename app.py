@@ -4,6 +4,9 @@ import importlib.util
 import json
 import os
 import re
+import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -14,7 +17,6 @@ from pathlib import Path
 
 import httpx
 import jwt
-
 import truststore
 from dotenv import load_dotenv
 
@@ -72,11 +74,14 @@ Title: {{session_title}}
 Content:
 {{session_content}}"""
 
+
 def read_json(path: Path, fallback):
     return json.loads(path.read_text()) if path.exists() else fallback
 
+
 def write_json(path: Path, value) -> None:
     path.write_text(json.dumps(value, indent=2))
+
 
 def agent_config() -> dict:
     return {
@@ -108,7 +113,10 @@ def agent_config() -> dict:
                         "parameters": {
                             "type": "object",
                             "properties": {
-                                "session": {"type": "string", "description": "Name of the session or agent to instruct"},
+                                "session": {
+                                    "type": "string",
+                                    "description": "Name of the session or agent to instruct",
+                                },
                                 "instruction": {"type": "string", "description": "The task or instruction to send"},
                             },
                             "required": ["instruction"],
@@ -119,6 +127,7 @@ def agent_config() -> dict:
         },
         "tts": {"voice_id": "EXAVITQu4vr4xnSDxMaL"},
     }
+
 
 def ensure_agent() -> str:
     saved = read_json(AGENT_FILE, None)
@@ -139,13 +148,16 @@ def ensure_agent() -> str:
     write_json(AGENT_FILE, {"agent_id": agent_id, "name": AGENT_NAME, "config_version": AGENT_CONFIG_VERSION})
     return agent_id
 
+
 class SessionIn(BaseModel):
     title: str
     text: str
 
+
 class NoteIn(BaseModel):
     title: str
     text: str
+
 
 class InstructionIn(BaseModel):
     instruction: str
@@ -161,6 +173,7 @@ class SessionOut(BaseModel):
     text: str
     createdAt: str
 
+
 class OutboxItem(BaseModel):
     model_config = ConfigDict(extra="allow")
     id: str
@@ -169,16 +182,20 @@ class OutboxItem(BaseModel):
     status: str
     createdAt: str
 
+
 class PathOut(BaseModel):
     path: str
+
 
 class OutboxSendOut(BaseModel):
     status: str
     sentTo: str
     reply: str
 
+
 class TokenOut(BaseModel):
     token: str
+
 
 class DevinSessionOut(BaseModel):
     sessionId: str
@@ -186,11 +203,13 @@ class DevinSessionOut(BaseModel):
     model: str | None = None
     resumed: bool
 
+
 class WorkdirOut(BaseModel):
     path: str
     name: str
     repo: bool
     sessionId: str | None = None
+
 
 class DevinStatusOut(BaseModel):
     cwd: str
@@ -199,10 +218,12 @@ class DevinStatusOut(BaseModel):
     alive: bool
     resumed: bool
 
+
 class DevinChatOut(BaseModel):
     model_config = ConfigDict(extra="allow")
     reply: str
     model: str | None = None
+
 
 class ProviderOut(BaseModel):
     provider: str
@@ -210,9 +231,11 @@ class ProviderOut(BaseModel):
     label: str
     available: bool
 
+
 class LlmChatOut(BaseModel):
     reply: str
     model: str
+
 
 class QuotaOut(BaseModel):
     tier: str | None = None
@@ -221,16 +244,20 @@ class QuotaOut(BaseModel):
     remaining: int
     resetsAt: int | None = None
 
+
 class AgentOut(BaseModel):
     agentId: str
 
+
 class StatusOut(BaseModel):
     status: str
+
 
 class TranscribeSegmentOut(BaseModel):
     start: float
     end: float
     text: str
+
 
 class TranscribeOut(BaseModel):
     text: str
@@ -238,20 +265,24 @@ class TranscribeOut(BaseModel):
     duration: float | None = None
     segments: list[TranscribeSegmentOut]
 
+
 class TranscribeProviderOut(BaseModel):
     provider: str
     label: str
     available: bool
     note: str | None = None
 
+
 def slugify(title: str) -> str:
     slug = "".join(c.lower() if c.isalnum() else "-" for c in title).strip("-")
     return "-".join(s for s in slug.split("-") if s)[:60] or "note"
+
 
 _outbox_lock = threading.Lock()
 _bridges_lock = threading.Lock()
 OUTBOX_POLL_S = float(os.getenv("OUTBOX_POLL_SECONDS", "3"))
 OUTBOX_TARGET_CWD = os.getenv("OUTBOX_TARGET_CWD")
+
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -269,6 +300,7 @@ async def lifespan(_app):
             bridge.close()
         _devin_bridges.clear()
 
+
 app = FastAPI(lifespan=lifespan)
 
 AUTH_TOKEN = os.getenv("SESSION_VOICE_TOKEN")
@@ -278,11 +310,10 @@ if AUTH_TOKEN and not re.fullmatch(r"[ -~]+", AUTH_TOKEN):
 CF_ACCESS_TEAM = os.getenv("CF_ACCESS_TEAM_DOMAIN")
 CF_ACCESS_AUD = os.getenv("CF_ACCESS_AUD")
 _access_jwks = (
-    jwt.PyJWKClient(f"https://{CF_ACCESS_TEAM}/cdn-cgi/access/certs")
-    if CF_ACCESS_TEAM and CF_ACCESS_AUD
-    else None
+    jwt.PyJWKClient(f"https://{CF_ACCESS_TEAM}/cdn-cgi/access/certs") if CF_ACCESS_TEAM and CF_ACCESS_AUD else None
 )
 _LOOPBACK = ("127.0.0.1", "::1", "localhost")
+
 
 def _cf_access_ok(token: str) -> bool:
     try:
@@ -305,6 +336,7 @@ def _cf_access_ok(token: str) -> bool:
         return False
     return True
 
+
 @app.middleware("http")
 async def _require_token(request: Request, call_next):
     path = request.url.path
@@ -314,11 +346,7 @@ async def _require_token(request: Request, call_next):
     if path == "/api/telegram/webhook":
         return await call_next(request)
     token = request.headers.get("cf-access-jwt-assertion")
-    if (
-        _access_jwks is not None
-        and token
-        and await asyncio.to_thread(_cf_access_ok, token)
-    ):
+    if _access_jwks is not None and token and await asyncio.to_thread(_cf_access_ok, token):
         return await call_next(request)
     client = request.client.host if request.client else ""
     # cloudflared dials from loopback, so tunnel traffic only shows via this header.
@@ -333,6 +361,7 @@ async def _require_token(request: Request, call_next):
         )
     return await call_next(request)
 
+
 @app.post("/api/notes", status_code=201, response_model=PathOut)
 def save_note(body: NoteIn):
     notes_dir = Path("notes")
@@ -341,6 +370,7 @@ def save_note(body: NoteIn):
     path = notes_dir / f"{ts}-{slugify(body.title)}.md"
     path.write_text(f"# {body.title}\n\n{body.text}\n")
     return {"path": str(path)}
+
 
 @app.post("/api/instructions", status_code=201, response_model=OutboxItem)
 def send_instruction(body: InstructionIn):
@@ -357,12 +387,15 @@ def send_instruction(body: InstructionIn):
         write_json(OUTBOX_FILE, outbox)
     return item
 
+
 @app.get("/api/outbox", response_model=list[OutboxItem])
 def list_outbox():
     return read_json(OUTBOX_FILE, [])
 
+
 class OutboxSendIn(BaseModel):
     cwd: str | None = None
+
 
 def _outbox_update(item_id: str, **fields):
     with _outbox_lock:
@@ -373,6 +406,7 @@ def _outbox_update(item_id: str, **fields):
             write_json(OUTBOX_FILE, outbox)
     return item
 
+
 def _outbox_claim() -> dict | None:
     with _outbox_lock:
         outbox = read_json(OUTBOX_FILE, [])
@@ -382,6 +416,7 @@ def _outbox_claim() -> dict | None:
             write_json(OUTBOX_FILE, outbox)
     return item
 
+
 def _outbox_reset_stale() -> None:
     with _outbox_lock:
         outbox = read_json(OUTBOX_FILE, [])
@@ -390,6 +425,7 @@ def _outbox_reset_stale() -> None:
             i["status"] = "approved"
         if stale:
             write_json(OUTBOX_FILE, outbox)
+
 
 def _outbox_target(item: dict) -> str | None:
     name = item.get("session")
@@ -403,6 +439,7 @@ def _outbox_target(item: dict) -> str | None:
         if sibling.is_dir():
             return str(sibling)
     return OUTBOX_TARGET_CWD
+
 
 def _outbox_deliver(item: dict) -> None:
     try:
@@ -425,6 +462,7 @@ def _outbox_deliver(item: dict) -> None:
         reply=r.get("reply", "")[:300],
     )
 
+
 def _outbox_worker() -> None:
     while True:
         item = None
@@ -441,6 +479,7 @@ def _outbox_worker() -> None:
                 except Exception:
                     pass
             time.sleep(OUTBOX_POLL_S)
+
 
 @app.post("/api/outbox/{item_id}/send", response_model=OutboxSendOut)
 def outbox_send(item_id: str, body: OutboxSendIn):
@@ -471,6 +510,7 @@ def outbox_send(item_id: str, body: OutboxSendIn):
     )
     return {"status": "sent", "sentTo": bridge.cwd, "reply": r.get("reply", "")[:300]}
 
+
 @app.post("/api/outbox/{item_id}/approve", response_model=OutboxItem)
 def outbox_approve(item_id: str):
     with _outbox_lock:
@@ -484,6 +524,7 @@ def outbox_approve(item_id: str):
         write_json(OUTBOX_FILE, outbox)
     return item
 
+
 @app.get("/api/scribe-token", response_model=TokenOut)
 def scribe_token():
     try:
@@ -492,24 +533,27 @@ def scribe_token():
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
+
 # Local transcription via faster-whisper (SYSTRAN/faster-whisper). The model
 # is lazy-loaded on first /api/transcribe call; WHISPER_MODEL picks the size.
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
 _whisper_model = None
 _whisper_lock = threading.Lock()
 
+
 def whisper_available() -> bool:
     return importlib.util.find_spec("faster_whisper") is not None
+
 
 def _whisper():
     global _whisper_model
     with _whisper_lock:
         if _whisper_model is None:
             from faster_whisper import WhisperModel
-            _whisper_model = WhisperModel(
-                WHISPER_MODEL, device="cpu", compute_type="int8"
-            )
+
+            _whisper_model = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
     return _whisper_model
+
 
 @app.get("/api/transcribe/providers", response_model=list[TranscribeProviderOut])
 def transcribe_providers():
@@ -534,6 +578,7 @@ def transcribe_providers():
         },
     ]
 
+
 def _transcribe_bytes(data: bytes, suffix: str) -> dict:
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         tmp.write(data)
@@ -543,18 +588,17 @@ def _transcribe_bytes(data: bytes, suffix: str) -> dict:
     finally:
         Path(path).unlink(missing_ok=True)
 
+
 def _transcribe_file(path: str) -> dict:
     segments, info = _whisper().transcribe(path, vad_filter=True)
-    segs = [
-        {"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text}
-        for s in segments
-    ]
+    segs = [{"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text} for s in segments]
     return {
         "text": " ".join(s["text"].strip() for s in segs).strip(),
         "language": getattr(info, "language", None),
         "duration": getattr(info, "duration", None),
         "segments": segs,
     }
+
 
 @app.post("/api/transcribe", response_model=TranscribeOut)
 async def transcribe(file: UploadFile = File(...)):
@@ -567,14 +611,18 @@ async def transcribe(file: UploadFile = File(...)):
     data = await file.read()
     return await asyncio.to_thread(_transcribe_bytes, data, suffix)
 
+
 class DevinStartIn(BaseModel):
     cwd: str | None = None
+
 
 class DevinChatIn(BaseModel):
     text: str
     cwd: str | None = None
 
+
 _devin_bridges: dict[str, AcpBridge] = {}
+
 
 def _devin_remember(bridge: AcpBridge) -> None:
     sessions = read_json(DEVIN_SESSIONS_FILE, {})
@@ -584,14 +632,17 @@ def _devin_remember(bridge: AcpBridge) -> None:
     }
     write_json(DEVIN_SESSIONS_FILE, sessions)
 
+
 def _devin_forget(cwd: str) -> None:
     sessions = read_json(DEVIN_SESSIONS_FILE, {})
     if sessions.pop(cwd, None) is not None:
         write_json(DEVIN_SESSIONS_FILE, sessions)
 
+
 def _devin_saved_id(cwd: str) -> str | None:
     entry = read_json(DEVIN_SESSIONS_FILE, {}).get(cwd)
     return entry.get("sessionId") if entry else None
+
 
 def _devin_bridge_for(cwd: str | None) -> AcpBridge:
     d = Path(cwd).expanduser().resolve() if cwd else Path.cwd()
@@ -620,6 +671,7 @@ def _devin_bridge_for(cwd: str | None) -> AcpBridge:
             _devin_bridges[key] = bridge
     return bridge
 
+
 @app.post("/api/devin/session", status_code=201, response_model=DevinSessionOut)
 def devin_session(body: DevinStartIn):
     bridge = _devin_bridge_for(body.cwd)
@@ -629,6 +681,7 @@ def devin_session(body: DevinStartIn):
         "model": bridge.model,
         "resumed": getattr(bridge, "resumed", False),
     }
+
 
 @app.get("/api/devin/workdirs", response_model=list[WorkdirOut])
 def devin_workdirs():
@@ -653,6 +706,7 @@ def devin_workdirs():
     dirs.sort(key=lambda d: (d["path"] != str(cwd), d["name"]))
     return dirs
 
+
 @app.get("/api/devin/status", response_model=list[DevinStatusOut])
 def devin_status():
     with _bridges_lock:
@@ -667,6 +721,7 @@ def devin_status():
         }
         for k, b in bridges
     ]
+
 
 @app.post("/api/devin/chat", response_model=DevinChatOut)
 def devin_chat(body: DevinChatIn):
@@ -688,8 +743,10 @@ def devin_chat(body: DevinChatIn):
     except AcpError as e:
         raise HTTPException(status_code=502, detail=str(e))
 
+
 class DevinCancelIn(BaseModel):
     cwd: str | None = None
+
 
 @app.post("/api/devin/cancel", response_model=StatusOut)
 def devin_cancel(body: DevinCancelIn):
@@ -704,13 +761,13 @@ def devin_cancel(body: DevinCancelIn):
     bridge.cancel()
     return {"status": "cancel sent"}
 
+
 # Telegram updates authenticate via X-Telegram-Bot-Api-Secret-Token, not the app bearer.
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 TELEGRAM_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET")
-TELEGRAM_CHATS = {
-    int(x) for x in os.getenv("TELEGRAM_CHAT_IDS", "").split(",") if x.strip()
-}
+TELEGRAM_CHATS = {int(x) for x in os.getenv("TELEGRAM_CHAT_IDS", "").split(",") if x.strip()}
 TELEGRAM_CWD = os.getenv("TELEGRAM_CWD")
+
 
 def _tg(method: str, **payload) -> dict:
     if not TELEGRAM_TOKEN:
@@ -723,17 +780,132 @@ def _tg(method: str, **payload) -> dict:
     r.raise_for_status()
     return r.json()
 
+
 def _tg_say(chat_id: int, text: str) -> None:
     for i in range(0, max(len(text), 1), 3800):
         _tg("sendMessage", chat_id=chat_id, text=text[i : i + 3800] or "…")
 
+
+def _tg_upload(method: str, field: str, path: Path, **payload) -> dict:
+    with open(path, "rb") as f:
+        r = httpx.post(
+            f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/{method}",
+            data=payload,
+            files={field: (path.name, f)},
+            timeout=60,
+        )
+    r.raise_for_status()
+    return r.json()
+
+
+TELEGRAM_VOICE = os.getenv("TELEGRAM_VOICE", "1") != "0"
+_VOICE_MAX_CHARS = 1000
+
+PIPER_MODEL = os.getenv("PIPER_MODEL", os.path.expanduser("~/.local/share/piper/en_US-lessac-medium.onnx"))
+
+
+def _tg_voice(chat_id: int, text: str) -> None:
+    if not TELEGRAM_VOICE or not TELEGRAM_TOKEN:
+        return
+    if not (os.path.exists(PIPER_MODEL) and shutil.which("ffmpeg")):
+        return
+    snippet = text[:_VOICE_MAX_CHARS]
+    with tempfile.TemporaryDirectory() as d:
+        wav = Path(d) / "reply.wav"
+        ogg = Path(d) / "reply.ogg"
+        subprocess.run(
+            [sys.executable, "-m", "piper", "--model", PIPER_MODEL, "--output_file", str(wav)],
+            input=snippet.encode(),
+            check=True,
+            timeout=120,
+        )
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-c:a", "libopus", str(ogg)],
+            check=True,
+            timeout=120,
+        )
+        _tg_upload("sendVoice", "voice", ogg, chat_id=chat_id)
+
+
 def _tg_download(file_id: str) -> tuple[bytes, str]:
     path = _tg("getFile", file_id=file_id)["result"]["file_path"]
-    r = httpx.get(
-        f"https://api.telegram.org/file/bot{TELEGRAM_TOKEN}/{path}", timeout=60
-    )
+    r = httpx.get(f"https://api.telegram.org/file/bot{TELEGRAM_TOKEN}/{path}", timeout=60)
     r.raise_for_status()
     return r.content, Path(path).suffix or ".oga"
+
+
+_pending_perm = {}
+_PERM_TIMEOUT = 120
+_YES = {"yes", "yeah", "yep", "sure", "ok", "approve", "go", "once"}
+_YES_ALWAYS = {"always", "session"}
+_NO = {"no", "nope", "deny", "cancel", "stop", "dont"}
+
+
+def _redact(text) -> str:
+    return str(text).replace(TELEGRAM_TOKEN, "<redacted>") if TELEGRAM_TOKEN else str(text)
+
+
+def _perm_hook(params, options):
+    chat = next(iter(TELEGRAM_CHATS), None)
+    if chat is None:
+        return None
+    title = ((params.get("toolCall") or {}).get("title") or "run an action").strip().replace("\n", " ")
+    ev = threading.Event()
+    state = {"event": ev, "yes": None}
+    _pending_perm[chat] = state
+    try:
+        q = f"Devin wants to run: {title[:200]}. Say yes once, always for this session, or no."
+        try:
+            _tg_voice(chat, q)
+        except Exception as ve:
+            print(f"telegram voice failed: {_redact(repr(ve))}", flush=True)
+        _tg_say(chat, q)
+        if not ev.wait(_PERM_TIMEOUT) or not state["yes"]:
+            return None
+        wants_session = state["yes"] == "always"
+        pool = [o for o in options if str(o.get("kind", "")).startswith("allow")]
+
+        def once_pick():
+            return (
+                next(
+                    (o for o in pool if "once" in str(o.get("optionId", "")) or o.get("kind") == "allow_once"),
+                    None,
+                )
+                or next((o for o in pool if o.get("kind") != "allow_always"), None)
+                or (pool[0] if pool else None)
+            )
+
+        if wants_session:
+            pick = next((o for o in pool if "session" in str(o.get("optionId", ""))), None) or once_pick()
+        else:
+            pick = once_pick()
+        return pick["optionId"] if pick else None
+    finally:
+        _pending_perm.pop(chat, None)
+
+
+def _perm_mode_apply(b) -> None:
+    try:
+        saved = Path("data/permission-mode.txt").read_text().strip()
+    except Exception:
+        saved = ""
+    b.permission_mode = saved or b.permission_mode
+    b.permission_hook = _perm_hook
+
+
+_MODE_COMMANDS = {
+    "mode auto": "auto",
+    "auto mode": "auto",
+    "approve all": "auto",
+    "mode ask": "ask",
+    "ask mode": "ask",
+    "ask me": "ask",
+    "mode read only": "readonly",
+    "read only mode": "readonly",
+    "read only": "readonly",
+    "chat only": "readonly",
+}
+
 
 def _telegram_handle(chat_id: int, msg: dict) -> None:
     try:
@@ -749,14 +921,45 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
         if not text:
             _tg_say(chat_id, "send a voice note or text")
             return
+        low = text.lower().strip().strip(".!,")
+        st = _pending_perm.get(chat_id)
+        if st is not None and low:
+            first = low.split()[0].strip(".!,")
+            if first in _YES or first in _YES_ALWAYS or first in _NO:
+                st["yes"] = "always" if first in _YES_ALWAYS else first in _YES
+                st["event"].set()
+                ack = "approved for this session" if st["yes"] == "always" else "approved" if st["yes"] else "denied"
+                _tg_say(chat_id, ack)
+                return
+            _tg_say(chat_id, "a permission question is waiting - say yes or no")
+            return
+        cmd = low.replace("-", " ")
+        if cmd in _MODE_COMMANDS:
+            b = _devin_bridge_for(TELEGRAM_CWD)
+            b.permission_mode = _MODE_COMMANDS[cmd]
+            b.permission_hook = _perm_hook
+            try:
+                Path("data").mkdir(exist_ok=True)
+                Path("data/permission-mode.txt").write_text(_MODE_COMMANDS[cmd])
+            except Exception:
+                pass
+            _tg_say(chat_id, f"permission mode: {_MODE_COMMANDS[cmd]}")
+            return
         bridge = _devin_bridge_for(TELEGRAM_CWD)
+        _perm_mode_apply(bridge)
         reply = bridge.prompt(text).get("reply", "").strip() or "(no reply)"
+        try:
+            _tg_voice(chat_id, reply)
+        except Exception as ve:
+            print(f"telegram voice failed: {_redact(repr(ve))}", flush=True)
         _tg_say(chat_id, reply)
     except Exception as e:
+        print(f"telegram handle error: {_redact(repr(e))}", flush=True)
         try:
-            _tg_say(chat_id, f"error: {e}")
+            _tg_say(chat_id, f"error: {_redact(e)}")
         except Exception:
             pass
+
 
 @app.post("/api/telegram/webhook", response_model=StatusOut)
 async def telegram_webhook(request: Request):
@@ -772,13 +975,13 @@ async def telegram_webhook(request: Request):
     chat_id = (msg.get("chat") or {}).get("id")
     if chat_id not in TELEGRAM_CHATS:
         return {"status": "ignored"}
-    threading.Thread(
-        target=_telegram_handle, args=(chat_id, msg), daemon=True
-    ).start()
+    threading.Thread(target=_telegram_handle, args=(chat_id, msg), daemon=True).start()
     return {"status": "ok"}
+
 
 class TelegramWebhookIn(BaseModel):
     url: str | None = None
+
 
 @app.post("/api/telegram/set-webhook", response_model=StatusOut)
 def telegram_set_webhook(body: TelegramWebhookIn | None = None):
@@ -798,10 +1001,12 @@ def telegram_set_webhook(body: TelegramWebhookIn | None = None):
     )
     return {"status": "ok" if r.get("ok") else r.get("description", "failed")}
 
+
 class TranscriptIn(BaseModel):
     title: str
     text: str
     path: str | None = None
+
 
 @app.post("/api/transcripts", status_code=201, response_model=PathOut)
 def save_transcript(body: TranscriptIn):
@@ -817,11 +1022,13 @@ def save_transcript(body: TranscriptIn):
     path.write_text(f"# {body.title}\n\n{body.text}\n")
     return {"path": str(path)}
 
+
 class ChatIn(BaseModel):
     system: str
     messages: list[dict]
     provider: str | None = None
     model: str | None = None
+
 
 def llm_providers_list():
     return {
@@ -835,9 +1042,11 @@ def llm_providers_list():
         },
     }
 
+
 def openrouter_models():
     env = os.getenv("LLM_MODELS") or os.getenv("LLM_MODEL") or "openai/gpt-4o-mini"
     return [m.strip() for m in env.split(",") if m.strip()]
+
 
 def ollama_models():
     host = llm_providers_list()["ollama"]["base"].removesuffix("/v1")
@@ -846,6 +1055,7 @@ def ollama_models():
         return [m["name"] for m in r.json().get("models", [])]
     except Exception:
         return []
+
 
 @app.get("/api/llm/providers", response_model=list[ProviderOut])
 def llm_providers():
@@ -861,10 +1071,7 @@ def llm_providers():
     ]
     running = ollama_models()
     if running:
-        out += [
-            {"provider": "ollama", "model": m, "label": f"Ollama: {m}", "available": True}
-            for m in running
-        ]
+        out += [{"provider": "ollama", "model": m, "label": f"Ollama: {m}", "available": True} for m in running]
     else:
         out.append(
             {
@@ -876,6 +1083,7 @@ def llm_providers():
         )
     return out
 
+
 @app.post("/api/llm/chat", response_model=LlmChatOut)
 def llm_chat(body: ChatIn):
     pid = body.provider or "openrouter"
@@ -885,11 +1093,7 @@ def llm_chat(body: ChatIn):
     if pid == "openrouter":
         model = body.model or openrouter_models()[0]
     else:
-        model = (
-            body.model
-            or os.getenv("OLLAMA_MODEL")
-            or (ollama_models() or [None])[0]
-        )
+        model = body.model or os.getenv("OLLAMA_MODEL") or (ollama_models() or [None])[0]
         if not model:
             raise HTTPException(
                 status_code=503,
@@ -931,16 +1135,11 @@ def llm_chat(body: ChatIn):
         raise HTTPException(status_code=502, detail=r.text[:500])
     try:
         d = r.json()
-        content = (
-            d["message"]["content"]
-            if pid == "ollama"
-            else d["choices"][0]["message"]["content"]
-        )
+        content = d["message"]["content"] if pid == "ollama" else d["choices"][0]["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError):
-        raise HTTPException(
-            status_code=502, detail=f"malformed {pid} response: {r.text[:300]}"
-        )
+        raise HTTPException(status_code=502, detail=f"malformed {pid} response: {r.text[:300]}")
     return {"reply": content, "model": model}
+
 
 @app.get("/api/quota", response_model=QuotaOut)
 def quota():
@@ -956,6 +1155,7 @@ def quota():
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
+
 @app.get("/api/agent", response_model=AgentOut)
 def get_agent():
     try:
@@ -963,9 +1163,11 @@ def get_agent():
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
+
 @app.get("/api/sessions", response_model=list[SessionOut])
 def list_sessions():
     return read_json(SESSIONS_FILE, [])
+
 
 @app.post("/api/sessions", status_code=201, response_model=SessionOut)
 def create_session(body: SessionIn):
@@ -980,6 +1182,7 @@ def create_session(body: SessionIn):
     write_json(SESSIONS_FILE, sessions)
     return session
 
+
 @app.delete("/api/sessions/{session_id}", status_code=204)
 def delete_session(session_id: str):
     sessions = read_json(SESSIONS_FILE, [])
@@ -988,8 +1191,10 @@ def delete_session(session_id: str):
         raise HTTPException(status_code=404, detail="not found")
     write_json(SESSIONS_FILE, remaining)
 
+
 @app.get("/")
 def index():
     return FileResponse("public/index.html")
+
 
 app.mount("/", StaticFiles(directory="public"), name="static")

@@ -132,6 +132,13 @@
             style="width: 280px; max-width: 55vw"
             title="Model used when the engine is OpenRouter or Ollama"
           ></select>
+          <select
+            id="voice"
+            aria-label="Browser speech voice"
+            class="input"
+            style="width: 200px; max-width: 45vw"
+            title="Browser speech voice for non-ElevenLabs replies"
+          ></select>
         </div>
 
         <div id="sessions" class="stack"></div>
@@ -149,6 +156,7 @@
         apiFetch,
         currentBrain,
         llmProviders,
+        initVoiceSelect,
       } from "/browser-voice.js";
 
       const statusEl = document.getElementById("status");
@@ -783,6 +791,7 @@ ${s.text}`;
           }
         } catch {}
         initEngineSelect();
+        initVoiceSelect(document.getElementById("voice"));
         loadSessions();
         loadOutbox();
         loadDevinStatus();

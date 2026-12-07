@@ -19,7 +19,7 @@ Voice front-end for Devin plus an ElevenLabs session reader: talk to a real Devi
 scripts/bootstrap.sh
 ```
 
-`bootstrap.sh` links `.env.local` to the workspace config store and creates `.venv` with deps installed. On a fresh checkout, put the key in `config/env/projects/session-voice/.env.local` or run `npx -y @elevenlabs/cli@latest onboard connect --env-path .env.local` through the symlink.
+`bootstrap.sh` links `.env.local` to the workspace config store, creates `.venv` with deps installed, and installs Ruff pre-commit hooks when the local git hook path allows it. On a fresh checkout, put the key in `config/env/projects/session-voice/.env.local` or run `npx -y @elevenlabs/cli@latest onboard connect --env-path .env.local` through the symlink.
 
 ## Run
 
