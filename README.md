@@ -5,8 +5,7 @@ Voice front-end for Devin plus an ElevenLabs session reader: talk to a real Devi
 ## Stack
 
 - Backend: FastAPI + uvicorn (`app.py`), `devin_bridge.py` wraps `devin acp` (JSON-RPC over stdio) so Devin itself is the conversational brain — voice turns are real Devin session turns with full tool access in the target repo
-- Frontend: static HTML in `public/`, `@elevenlabs/client` via esm.sh CDN, no bundler
-- UI: shadcn new-york tokens in `public/ui.css`
+- Frontend: vinext app in `web/` (lab shadcn pattern), vite preview on :4180; no other frontend exists
 - SDK key: `ELEVENLABS_API_KEY` in `.env.local` (symlink to `config/env/projects/session-voice/.env.local`)
 - Browser-mode brain: pick once in the UI select (persisted in localStorage, shared by both pages). Providers: OpenRouter (`LLM_API_KEY`/`LLM_BASE_URL`, or shell `OPENROUTER_API_KEY`; models from comma-separated `LLM_MODELS`) and Ollama (installed models auto-detected; `OLLAMA_BASE_URL`/`OLLAMA_MODEL` overrides). "Discuss" (ElevenLabs) buttons disable when quota is exhausted
 - State: `data/*.json` (sessions, cached agent id, instruction outbox), gitignored
@@ -24,11 +23,11 @@ scripts/bootstrap.sh
 ## Run
 
 ```sh
-lsof -ti:8000 | xargs kill
-.venv/bin/uvicorn app:app --port 8000 --reload
+scripts/launchd.sh install   # api :8000 + web :4180 + tunnel, start at login
+scripts/launchd.sh restart   # rebuilds web/; doubles as deploy
 ```
 
-First line clears a stale listener if the port is busy. Requires a browser that can grant microphone access; open `http://localhost:8000` in Chrome or Safari.
+App: http://localhost:4180 local, https://voice.devartslab.com public. Manual dev: `.venv/bin/uvicorn app:app --port 8000` plus `pnpm dev` in `web/`.
 
 To also reach it from other devices on the same network: `scripts/serve-lan.sh` binds `0.0.0.0` and uses `SESSION_VOICE_TOKEN` (pinned in `.env.local`, else generated per run), printing both URLs plus the token. Every `/api/*` route then requires `Authorization: Bearer <token>`; open the printed `?token=` URL once per device (it stores the token) or enter it when prompted. Unset = open (localhost dev). Mic/voice only works over a secure context, so other devices get typed input unless the app is served over HTTPS.
 
@@ -37,7 +36,7 @@ To also reach it from other devices on the same network: `scripts/serve-lan.sh` 
 | Path               | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/`                | "Talk to Devin" starts a voice conversation with a persistent Devin session in the chosen repo (browser STT + TTS, no ElevenLabs credits; Devin edits code as you talk). Below: paste session text (title auto-generated as `YYYY-MM-DD <llm title>` when left blank), start a spoken breakdown. "Discuss" uses the ElevenLabs agent (client tools: `save_note` writes to `notes/`, `send_instruction` queues to `data/outbox.json`); "Discuss (browser)" uses browser SpeechRecognition + SpeechSynthesis + `/api/llm/chat`, no ElevenLabs credits. "Save transcript" writes the conversation log to `transcripts/`; also auto-saves on End/disconnect. |
-| `/transcribe.html` | Realtime STT from mic or shared tab/system audio, via Scribe ("Share meeting audio"/"Use microphone") or browser SpeechRecognition ("Browser STT"). Saves to `transcripts/`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `/transcribe` | Realtime STT from mic or shared tab/system audio, via Scribe ("Share meeting audio"/"Use microphone") or browser SpeechRecognition ("Browser STT"). Saves to `transcripts/`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 ## API
 

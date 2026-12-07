@@ -16,12 +16,12 @@ Keep a persistent voice channel to a Devin session while working away from the k
 
 ## Positioning
 
-Two surfaces, one engine. `app.py` (FastAPI) owns all state and integrations: ElevenLabs Conversational AI + Scribe realtime STT, browser Web Speech fallbacks, `devin acp` subprocess bridges, outbox, transcripts. The new `web/` app (vinext + Cloudflare, lab shadcn pattern) is the modern frontend over the same `/api/*`; `public/` is the legacy static frontend kept working until the migration completes.
+Two surfaces, one engine. `app.py` (FastAPI) owns all state and integrations: ElevenLabs Conversational AI + Scribe realtime STT, browser Web Speech fallbacks, `devin acp` subprocess bridges, outbox, transcripts. The `web/` app (vinext + Cloudflare, lab shadcn pattern) is the only frontend over `/api/*`; the legacy `public/` static frontend is removed.
 
 ## Operating Context
 
 - Lab platform repo; inherits workspace truth from `~/projects/devartslab/PRODUCT.md`.
-- Stack: FastAPI backend (port 8000) + vinext/Vite frontend (port 5173, proxies `/api`). Deploy: Cloudflare Worker for `web/`; backend port to a Worker is a deferred decision (D5 governs the frontend side).
+- Stack: FastAPI backend (port 8000) + vinext/Vite frontend (port 4180, proxies `/api`). Deploy: Cloudflare Worker for `web/`; backend port to a Worker is a deferred decision (D5 governs the frontend side).
 - Design system: radix-nova corpus, neutral tokens, Geist Variable, `dal-theme-mode` — consumed from `@devartslab` registry, never re-derived.
 - Devin continuity: `devin acp` subprocess per repo cwd, sessions persisted in `data/devin-sessions.json` for per-repo resume.
 - Secrets: `.env.local` symlinks into the workspace config store; nothing secret-shaped may live in the repo.
