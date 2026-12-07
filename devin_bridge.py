@@ -1,6 +1,6 @@
-
 import itertools
 import json
+import os
 import queue
 import shutil
 import subprocess
@@ -8,11 +8,14 @@ import threading
 import time
 from pathlib import Path
 
+
 class AcpError(Exception):
     pass
 
+
 def _devin_bin() -> str:
     return shutil.which("devin") or str(Path.home() / ".local/bin/devin")
+
 
 class AcpBridge:
     def __init__(self, cwd: str):
@@ -29,20 +32,26 @@ class AcpBridge:
         self.session_id: str | None = None
         self.model: str | None = None
         self.alive = True
+        self.permission_mode = os.environ.get("DEVIN_PERMISSION_MODE", "auto")
+        self.permission_hook = None
         self._ids = itertools.count(1)
         self._write_lock = threading.Lock()
         self._prompt_lock = threading.Lock()
         self._pending: dict[int, queue.Queue] = {}
         self._events: queue.Queue = queue.Queue()
         threading.Thread(target=self._read_loop, daemon=True).start()
-        self._rpc("initialize", {
-            "protocolVersion": 1,
-            "clientCapabilities": {
-                "fs": {"readTextFile": False, "writeTextFile": False},
-                "terminal": False,
+        self._rpc(
+            "initialize",
+            {
+                "protocolVersion": 1,
+                "clientCapabilities": {
+                    "fs": {"readTextFile": False, "writeTextFile": False},
+                    "terminal": False,
+                },
+                "clientInfo": {"name": "session-voice", "version": "1.0"},
             },
-            "clientInfo": {"name": "session-voice", "version": "1.0"},
-        }, timeout=30)
+            timeout=30,
+        )
 
     def _send(self, obj: dict) -> None:
         with self._write_lock:
@@ -86,10 +95,27 @@ class AcpBridge:
         rid, method, params = msg["id"], msg["method"], msg.get("params", {})
         if method == "session/request_permission":
             options = params.get("options", [])
-            chosen = next(
+            allow = next(
                 (o for o in options if str(o.get("kind", "")).startswith("allow")),
                 options[0] if options else None,
             )
+            reject = next(
+                (o for o in options if str(o.get("kind", "")).startswith("reject")),
+                None,
+            )
+            mode = self.permission_mode
+            if mode == "readonly":
+                chosen = reject
+            elif mode == "ask":
+                oid = None
+                if self.permission_hook:
+                    try:
+                        oid = self.permission_hook(params, options)
+                    except Exception:
+                        oid = None
+                chosen = next((o for o in options if o.get("optionId") == oid), reject) if oid else reject
+            else:
+                chosen = allow
             result = (
                 {"outcome": {"outcome": "selected", "optionId": chosen["optionId"]}}
                 if chosen
@@ -97,16 +123,16 @@ class AcpBridge:
             )
             self._send({"jsonrpc": "2.0", "id": rid, "result": result})
         else:
-            self._send({
-                "jsonrpc": "2.0",
-                "id": rid,
-                "error": {"code": -32601, "message": f"{method} not supported"},
-            })
+            self._send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": rid,
+                    "error": {"code": -32601, "message": f"{method} not supported"},
+                }
+            )
 
     def new_session(self) -> dict:
-        result = self._rpc(
-            "session/new", {"cwd": self.cwd, "mcpServers": []}, timeout=60
-        )
+        result = self._rpc("session/new", {"cwd": self.cwd, "mcpServers": []}, timeout=60)
         self.session_id = result["sessionId"]
         self._apply_config_options(result.get("configOptions", []))
         return result
@@ -126,18 +152,19 @@ class AcpBridge:
             if opt.get("category") == "model":
                 cur = opt.get("currentValue")
                 self.model = next(
-                    (o.get("name") for o in opt.get("options", [])
-                     if o.get("value") == cur),
+                    (o.get("name") for o in opt.get("options", []) if o.get("value") == cur),
                     cur,
                 )
 
     def cancel(self) -> None:
         if self.session_id:
-            self._send({
-                "jsonrpc": "2.0",
-                "method": "session/cancel",
-                "params": {"sessionId": self.session_id},
-            })
+            self._send(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "session/cancel",
+                    "params": {"sessionId": self.session_id},
+                }
+            )
 
     def prompt(self, text: str, timeout: float = 600) -> dict:
         if not self.session_id:
@@ -151,15 +178,17 @@ class AcpBridge:
         rid = next(self._ids)
         q: queue.Queue = queue.Queue()
         self._pending[rid] = q
-        self._send({
-            "jsonrpc": "2.0",
-            "id": rid,
-            "method": "session/prompt",
-            "params": {
-                "sessionId": self.session_id,
-                "prompt": [{"type": "text", "text": text}],
-            },
-        })
+        self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": rid,
+                "method": "session/prompt",
+                "params": {
+                    "sessionId": self.session_id,
+                    "prompt": [{"type": "text", "text": text}],
+                },
+            }
+        )
 
         chunks: list[str] = []
         activity: list[str] = []

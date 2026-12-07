@@ -84,6 +84,7 @@ export default function SessionVoiceClient() {
   const [endVisible, setEndVisible] = useState(false);
   const [saveDisabled, setSaveDisabled] = useState(true);
   const [devinVoiceActive, setDevinVoiceActive] = useState(false);
+  const [resumeOffer, setResumeOffer] = useState(false);
   const [speakReplies, setSpeakReplies] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newText, setNewText] = useState("");
@@ -357,10 +358,22 @@ export default function SessionVoiceClient() {
     } catch {}
   }
 
-  async function startDevinConversation() {
+  useEffect(() => {
+    const onVis = () => {
+      if (!document.hidden && devinVoiceActiveRef.current) {
+        setResumeOffer(true);
+        setStatus("Welcome back - tap Resume if voice stopped.");
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
+  async function startDevinConversation(resume = false) {
     const b = await bv();
-    if (devinVoiceActiveRef.current) {
+    if (devinVoiceActiveRef.current && !resume) {
       stopBrowserVoice();
+      setResumeOffer(false);
       return;
     }
     if (conversationRef.current) await conversationRef.current.endSession();
@@ -382,16 +395,24 @@ export default function SessionVoiceClient() {
     browserRunningRef.current = true;
     setDevinTalkActive(true);
     setEndVisible(true);
-    convTitleRef.current = `devin ${cwd.split("/").filter(Boolean).pop()}`;
-    convPathRef.current = null;
-    convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
+    if (!resume) {
+      convTitleRef.current = `devin ${cwd.split("/").filter(Boolean).pop()}`;
+      convPathRef.current = null;
+      convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
+    }
+    setResumeOffer(false);
     try {
-      setStatus("Briefing Devin...");
-      await devinChat(VOICE_PREAMBLE, cwd);
-      const kickoff = await devinChat(
-        "Say hi and ask what I want to work on. Keep it to one or two spoken sentences.",
-        cwd,
-      );
+      let kickoff;
+      if (resume) {
+        kickoff = { reply: "Welcome back. What next?" };
+      } else {
+        setStatus("Briefing Devin...");
+        await devinChat(VOICE_PREAMBLE, cwd);
+        kickoff = await devinChat(
+          "Say hi and ask what I want to work on. Keep it to one or two spoken sentences.",
+          cwd,
+        );
+      }
       await voiceLoop(kickoff.reply, async (heard) => {
         const out = await devinChat(heard, cwd);
         if (out.activity?.length) log("Tools", out.activity.join(" | "));
@@ -721,10 +742,14 @@ export default function SessionVoiceClient() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button
-                onClick={startDevinConversation}
+                onClick={() => startDevinConversation(resumeOffer)}
                 variant={devinVoiceActive ? "secondary" : "default"}
               >
-                {devinVoiceActive ? "Stop voice chat" : "Start voice chat"}
+                {resumeOffer
+                  ? "Resume voice chat"
+                  : devinVoiceActive
+                    ? "Stop voice chat"
+                    : "Start voice chat"}
               </Button>
               <Input
                 className="min-w-40 flex-1"

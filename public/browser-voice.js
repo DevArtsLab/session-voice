@@ -5,6 +5,7 @@ export const supported = !!(SpeechRecognition && window.speechSynthesis);
 
 let activeRecognition = null;
 
+const VOICE_KEY = "session-voice:voice";
 const VOICE_PREFERENCES = [
   "Google US English",
   "Microsoft Aria",
@@ -13,9 +14,21 @@ const VOICE_PREFERENCES = [
   "Karen",
 ];
 let pickedVoice = null;
+export function listVoices() {
+  if (!window.speechSynthesis) return [];
+  return speechSynthesis.getVoices().filter((v) => v.lang.startsWith("en"));
+}
 function pickVoice() {
   if (!window.speechSynthesis) return;
-  const en = speechSynthesis.getVoices().filter((v) => v.lang.startsWith("en"));
+  const en = listVoices();
+  const saved = localStorage.getItem(VOICE_KEY);
+  if (saved) {
+    const v = en.find((v) => v.name === saved);
+    if (v) {
+      pickedVoice = v;
+      return;
+    }
+  }
   // Prefer local voices: Chrome's remote voices (e.g. "Google US English")
   // silently stall on long utterances and never fire onend/onerror.
   const pick = (local) => {
@@ -30,6 +43,38 @@ function pickVoice() {
 if (window.speechSynthesis) {
   pickVoice();
   speechSynthesis.onvoiceschanged = pickVoice;
+}
+
+export function initVoiceSelect(el) {
+  if (!window.speechSynthesis) {
+    el.disabled = true;
+    return;
+  }
+  const fill = () => {
+    el.innerHTML = "";
+    const auto = document.createElement("option");
+    auto.value = "";
+    auto.textContent = "Auto (prefers local)";
+    el.append(auto);
+    for (const v of listVoices()) {
+      const o = document.createElement("option");
+      o.value = v.name;
+      o.textContent = v.localService ? v.name : `${v.name} (network)`;
+      el.append(o);
+    }
+    el.value = localStorage.getItem(VOICE_KEY) || "";
+  };
+  fill();
+  speechSynthesis.onvoiceschanged = () => {
+    pickVoice();
+    fill();
+  };
+  el.onchange = () => {
+    if (el.value) localStorage.setItem(VOICE_KEY, el.value);
+    else localStorage.removeItem(VOICE_KEY);
+    pickVoice();
+    speak(el.value ? `Voice: ${el.value}` : "Voice back to automatic").catch(() => {});
+  };
 }
 
 export function speak(text) {
