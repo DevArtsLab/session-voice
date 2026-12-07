@@ -73,7 +73,7 @@ export function initVoiceSelect(el) {
     if (el.value) localStorage.setItem(VOICE_KEY, el.value);
     else localStorage.removeItem(VOICE_KEY);
     pickVoice();
-    speak(el.value ? `Voice: ${el.value}` : "Voice back to automatic");
+    speak(el.value ? `Voice: ${el.value}` : "Voice back to automatic").catch(() => {});
   };
 }
 

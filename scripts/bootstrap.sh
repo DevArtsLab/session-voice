@@ -22,7 +22,7 @@ fi
 echo "venv ready -> $REPO/.venv"
 
 if git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  if uvx pre-commit install --install-hooks >/dev/null 2>&1; then
+  if uvx --no-build pre-commit install --install-hooks >/dev/null 2>&1; then
     echo "pre-commit hooks installed"
   else
     echo "pre-commit config present; hooks not installed, custom core.hooksPath may be active"
