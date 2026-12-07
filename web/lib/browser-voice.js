@@ -5,40 +5,76 @@ export const supported = !!(SpeechRecognition && window.speechSynthesis);
 
 let activeRecognition = null;
 
-const VOICE_PREFERENCES = [
-  "Google US English",
-  "Microsoft Aria",
-  "Samantha",
-  "Microsoft Zira",
-  "Karen",
-];
+const REMOTE_QUALITY_VOICES = ["Google US English", "Microsoft Aria"];
+const LOCAL_FALLBACK_VOICES = ["Samantha", "Microsoft Zira", "Karen"];
 let pickedVoice = null;
+let remoteVoice = null;
+let fallbackVoice = null;
+let preferRemoteVoice = true;
+let remoteStalls = 0;
 function pickVoice() {
   if (!window.speechSynthesis) return;
   const en = speechSynthesis.getVoices().filter((v) => v.lang.startsWith("en"));
-  // Prefer local voices: Chrome's remote voices (e.g. "Google US English")
-  // silently stall on long utterances and never fire onend/onerror.
-  const pick = (local) => {
-    for (const name of VOICE_PREFERENCES) {
+  const byName = (names, local) => {
+    for (const name of names) {
       const v = en.find((v) => v.name.includes(name) && (!local || v.localService));
       if (v) return v;
     }
   };
-  pickedVoice =
-    pick(true) || pick(false) || en.find((v) => v.localService) || en[0] || null;
+  remoteVoice = byName(REMOTE_QUALITY_VOICES, false) || null;
+  fallbackVoice =
+    en.find((v) => v.localService && v.lang === "en-US" && v.name.includes("Enhanced")) ||
+    byName(LOCAL_FALLBACK_VOICES, true) ||
+    en.find((v) => v.localService) ||
+    en[0] ||
+    null;
+  pickedVoice = (preferRemoteVoice && remoteVoice) || fallbackVoice;
 }
 if (window.speechSynthesis) {
   pickVoice();
   speechSynthesis.onvoiceschanged = pickVoice;
 }
 
+export function voiceInfo() {
+  return {
+    picked: pickedVoice && {
+      name: pickedVoice.name,
+      lang: pickedVoice.lang,
+      local: pickedVoice.localService,
+    },
+    remote: remoteVoice && { name: remoteVoice.name, local: remoteVoice.localService },
+    fallback: fallbackVoice && {
+      name: fallbackVoice.name,
+      local: fallbackVoice.localService,
+    },
+    preferRemoteVoice,
+    remoteStalls,
+  };
+}
+
+function speechParts(text) {
+  const sentences =
+    String(text).match(/\S[^.!?;:\n]*(?:[.!?;:]+|$)/g) || [String(text)];
+  const parts = [];
+  for (const sentence of sentences.map((x) => x.trim()).filter(Boolean)) {
+    let rest = sentence;
+    while (rest.length > 180) {
+      let cut = Math.max(rest.lastIndexOf(",", 180), rest.lastIndexOf(" ", 180));
+      if (cut < 80) cut = 180;
+      parts.push(rest.slice(0, cut + 1).trim());
+      rest = rest.slice(cut + 1).trim();
+    }
+    if (rest) parts.push(rest);
+  }
+  return parts;
+}
+
 export function speak(text) {
   return new Promise((resolve) => {
     if (!window.speechSynthesis) return resolve("no-tts");
-    const parts = String(text).match(/[^.!?;:\n]+[.!?;:]*/g) || [
-      String(text),
-    ];
+    const parts = speechParts(text);
     let i = 0;
+    let turn = 0;
     let finished = false;
     let timer = null;
     const finish = (v) => {
@@ -48,32 +84,50 @@ export function speak(text) {
       resolve(v);
     };
     const next = () => {
+      if (finished) return;
       if (i >= parts.length) return finish(null);
-      const u = new SpeechSynthesisUtterance(parts[i++].trim());
+      const id = ++turn;
+      const u = new SpeechSynthesisUtterance(parts[i++]);
       if (pickedVoice) u.voice = pickedVoice;
       u.rate = 1.05;
-      u.onend = () => {
+      let advanced = false;
+      const advance = (result) => {
+        if (advanced || finished || id !== turn) return;
+        advanced = true;
         clearTimeout(timer);
-        next();
-      };
-      u.onerror = (e) => {
-        clearTimeout(timer);
-        if (e.error === "interrupted" || e.error === "canceled")
+        if (result === "interrupted" || result === "canceled")
           return finish("interrupted");
         next();
       };
+      const remoteFailure = () => {
+        if (!u.voice || u.voice.localService) return;
+        remoteStalls += 1;
+        if (remoteStalls >= 2) {
+          preferRemoteVoice = false;
+          pickVoice();
+        }
+      };
+      u.onend = () => {
+        if (u.voice && !u.voice.localService) remoteStalls = 0;
+        advance();
+      };
+      u.onerror = (e) => {
+        if (e.error !== "interrupted" && e.error !== "canceled") remoteFailure();
+        advance(e.error);
+      };
       speechSynthesis.resume();
       speechSynthesis.speak(u);
-      // Watchdog: remote voices sometimes never fire onend; skip ahead instead
-      // of leaving the queue stuck forever.
+      // Remote voices can miss onend; repeated stalls fall back to the local voice.
       timer = setTimeout(
         () => {
+          if (finished || id !== turn) return;
+          remoteFailure();
           try {
             speechSynthesis.cancel();
           } catch {}
-          next();
+          advance();
         },
-        Math.max(8000, u.text.length * 120),
+        Math.max(5000, u.text.length * 120),
       );
     };
     speechSynthesis.cancel();

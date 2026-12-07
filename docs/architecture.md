@@ -3,7 +3,7 @@
 How the moving parts connect: what talks to what, which traffic flows through
 the backend versus around it, and who owns which state. Setup, env vars, page
 descriptions, and the endpoint list live in `README.md`; operational gotchas
-live in `.agents/AGENTS.md`. This file does not repeat them.
+live in `AGENTS.md`. This file does not repeat them.
 
 ## Topology
 
@@ -14,7 +14,7 @@ worker), and three kinds of upstream peers.
 ```
                       +--------------------------------------------+
                       | uvicorn :8000 - app.py (single process)    |
-                      | serves public/ and /api/*                  |
+                      | serves /api/* only                         |
                       +----+---------------+-----------+-----------+
         JSON-RPC stdio|               | HTTP      | HTTP
                       v               v           v
@@ -83,17 +83,19 @@ mic -> browser SpeechRecognition
 Credit-free substitute for the ElevenLabs path: same companion prompt shape,
 no tools, turns proxied through the backend.
 
-### Transcribe (/transcribe.html)
+### Transcribe (/transcribe)
 
 ```
 mic or shared tab audio -> Scribe realtime   (token from /api/scribe-token)
                         or browser SpeechRecognition
+                        or 8-second MediaRecorder chunks -> POST /api/transcribe
+                                                           -> local faster-whisper
                         -> transcript view -> POST /api/transcripts
 ```
 
 ## Shared turn loop
 
-`voiceLoop(opening, send)` in `index.html` is the one loop behind both
+`voiceLoop(opening, send)` in `web/app/session-voice-client.tsx` is the one loop behind both
 browser-voice pipelines: speak reply -> listen -> `send(heard)` -> repeat.
 The injected `send` is the only difference between them (`devinChat` vs.
 `ask(brain)`). The ElevenLabs pipeline does not use it - the SDK manages its

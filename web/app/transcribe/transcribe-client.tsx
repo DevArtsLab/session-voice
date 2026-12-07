@@ -20,14 +20,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { api, type Provider } from "@/lib/api";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { api } from "@/lib/api";
 
 const TARGET_RATE = 16000;
 
@@ -63,7 +56,7 @@ function SourceCard({
         </CardAction>
         <CardDescription className="text-xs">{desc}</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex-1">
         <dl className="flex flex-col gap-2 border-t border-border pt-3">
           {rows.map(([dt, dd]) => (
             <div key={dt} className="flex items-baseline justify-between gap-3">
@@ -77,9 +70,9 @@ function SourceCard({
         {actions.map((a) => (
           <Button
             key={a.label}
-            variant={a.variant ?? "outline"}
+            variant={a.disabled ? "outline" : (a.variant ?? "outline")}
             size="sm"
-            className="min-w-24 flex-1"
+            className="min-w-36 flex-1"
             disabled={a.disabled}
             title={a.title}
             onClick={a.onClick}
@@ -123,12 +116,9 @@ export default function TranscribeClient() {
   const [transcript, setTranscript] = useState("");
   const [stopDisabled, setStopDisabled] = useState(true);
   const [saveDisabled, setSaveDisabled] = useState(true);
-  const [scribeDisabled, setScribeDisabled] = useState(false);
-  const [scribeTitle, setScribeTitle] = useState("");
+  const [scribeDisabled, setScribeDisabled] = useState(true);
+  const [scribeTitle, setScribeTitle] = useState("Checking ElevenLabs quota.");
   const [title, setTitle] = useState("");
-  const [providers, setProviders] = useState<Provider[]>([]);
-  const [brain, setBrain] = useState("");
-
   const connectionRef = useRef<any>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -434,15 +424,6 @@ export default function TranscribeClient() {
     void (async () => {
       await bv();
       if (!mounted) return;
-      const ps = await api.providers();
-      setProviders(ps);
-      const saved = localStorage.getItem("session-voice:brain");
-      const usable = (v: string | null) =>
-        ps.some((p: any) => p.available && v === `${p.provider}|${p.model}`);
-      const first = ps.find((p: any) => p.available);
-      setBrain(
-        usable(saved) ? saved! : first ? `${first.provider}|${first.model}` : "",
-      );
       try {
         const q = await api.quota();
         if (!mounted) return;
@@ -454,8 +435,16 @@ export default function TranscribeClient() {
           setScribeTitle(
             `ElevenLabs quota exhausted (${q.used}/${q.limit} credits). ${when}`,
           );
+        } else {
+          setScribeDisabled(false);
+          setScribeTitle("");
         }
-      } catch {}
+      } catch {
+        if (mounted) {
+          setScribeDisabled(true);
+          setScribeTitle("Could not check ElevenLabs quota.");
+        }
+      }
       try {
         const tps = await api.transcribeProviders();
         if (!mounted) return;
@@ -470,7 +459,6 @@ export default function TranscribeClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const brainDisabled = !providers.some((p) => p.available);
   const whisperTitle =
     whisperAvail === false ? "pip install faster-whisper in .venv" : undefined;
   const sourceCards = [
@@ -518,7 +506,7 @@ export default function TranscribeClient() {
       title: "Local Whisper",
       badge: "Self-hosted",
       badgeVariant: "outline" as const,
-      desc: "faster-whisper on the configured API host. No credits; audio is uploaded to that host.",
+      desc: "faster-whisper runs in the app backend (standard install: 127.0.0.1:8000). No transcription cloud.",
       rows: [
         ["Accuracy", "High"],
         ["Cost", "None"],
@@ -557,7 +545,7 @@ export default function TranscribeClient() {
         linkLabel="Session Voice"
       />
 
-      <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
+      <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6">
         <section className="flex flex-col gap-4">
           <div>
             <h2 className="text-base font-semibold tracking-tight">
@@ -568,7 +556,7 @@ export default function TranscribeClient() {
               and uses the browser's recognition service.
             </p>
           </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
             {sourceCards.map((c) => (
               <SourceCard key={c.title} {...c} />
             ))}
@@ -671,37 +659,6 @@ export default function TranscribeClient() {
             </Button>
           </CardFooter>
         </Card>
-
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span>Shared voice model (also used by &quot;Discuss (browser)&quot;):</span>
-          <Select
-            value={brain}
-            onValueChange={(v) => {
-              if (!v) return;
-              setBrain(v);
-              localStorage.setItem("session-voice:brain", v);
-            }}
-            disabled={brainDisabled}
-          >
-            <SelectTrigger
-              size="sm"
-              aria-label="Model used by Discuss (browser) on the sessions page. STT itself is browser-native."
-            >
-              <SelectValue placeholder="Model" />
-            </SelectTrigger>
-            <SelectContent>
-              {providers.map((p) => (
-                <SelectItem
-                  key={`${p.provider}|${p.model}`}
-                  value={`${p.provider}|${p.model}`}
-                  disabled={!p.available}
-                >
-                  {p.available ? p.label : `${p.label} (unavailable)`}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
       </div>
     </>
   );
