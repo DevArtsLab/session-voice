@@ -19,10 +19,12 @@ Voice front-end for Devin, session reader, and live transcription:
 - ElevenLabs paths: use `ELEVENLABS_API_KEY` from `.env.local`; stop when quota is exhausted.
 - Runtime output: gitignored `data/`, `notes/`, `transcripts/`.
 
-## Reference
+## Requirements
 
-- Architecture and pipeline detail: `docs/architecture.md`.
-- Agent-facing operational notes: `AGENTS.md`.
+- Python 3.12 or 3.13.
+- Node.js and pnpm for the frontend.
+- Devin CLI for Talk to Devin and queued-instruction delivery.
+- Optional: ElevenLabs, OpenRouter, Ollama, faster-whisper, Cloudflare Tunnel, Telegram.
 
 ## Setup
 
@@ -30,42 +32,34 @@ Voice front-end for Devin, session reader, and live transcription:
 scripts/bootstrap.sh
 ```
 
-- `bootstrap.sh`: links `.env.local` to the workspace config store, creates `.venv` with dependencies, installs Ruff pre-commit hooks when the local git hook path allows it.
-- Fresh checkout key location: `config/env/projects/session-voice/.env.local`.
-- Alternative: run this through the symlink:
+- Creates `.env.local` in the checkout when it does not exist.
+- Optional external env store: set `WORKSPACE_CONFIG` before running bootstrap to link `.env.local` into `$WORKSPACE_CONFIG/env/projects/<checkout-name>/`.
+- Creates `.venv`, installs Python dependencies, installs web dependencies, and installs Ruff pre-commit hooks when the local git hook path allows it.
+- Add keys to `.env.local`; never commit it.
+
+ElevenLabs setup:
 
 ```sh
 npx -y @elevenlabs/cli@latest onboard connect --env-path .env.local
 ```
 
+Common environment variables:
+
+| Variable                              | Purpose                                                                                     |
+| ------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `ELEVENLABS_API_KEY`                  | ElevenLabs voice and Scribe transcription.                                                  |
+| `LLM_API_KEY` or `OPENROUTER_API_KEY` | OpenRouter reader models.                                                                   |
+| `LLM_MODELS`                          | Comma-separated OpenRouter model list.                                                      |
+| `OLLAMA_BASE_URL`                     | Ollama URL; default `http://localhost:11434/v1`.                                            |
+| `SESSION_VOICE_TOKEN`                 | API bearer token for LAN or remote access.                                                  |
+| `SESSION_VOICE_REPOS_ROOT`            | Directory scanned for sibling git repositories; default is the checkout's parent directory. |
+| `OUTBOX_TARGET_CWD`                   | Fallback repository path for queued instructions.                                           |
+| `OUTBOX_POLL_SECONDS`                 | Approved-instruction polling interval; default `3`.                                         |
+| `WHISPER_MODEL`                       | Local faster-whisper model; default `base`.                                                 |
+
+Repository picker behavior: lists git repositories directly under `SESSION_VOICE_REPOS_ROOT`, plus this checkout. Names are sorted alphabetically. Queued instructions resolve their `session` field as a repository directory name under the same root, or as a live bridge with that directory name.
+
 ## Run
-
-```sh
-scripts/launchd.sh install
-scripts/launchd.sh restart
-scripts/launchd.sh stop
-scripts/launchd.sh status
-```
-
-- `install`: writes and loads three LaunchAgents: api on `:8000`, web on `:4180`, Cloudflare tunnel.
-- macOS: starts the services at login and keeps them alive.
-- `restart`: rebuilds `web/` and restarts all three services.
-- `stop`: unloads all three services without uninstalling; plists stay, services relaunch at next login or `install`.
-- `status`: prints run state per service.
-
-Disable auto-start at login without uninstalling:
-
-```sh
-launchctl disable gui/$(id -u)/com.devartslab.session-voice-api
-launchctl disable gui/$(id -u)/com.devartslab.session-voice-web
-launchctl disable gui/$(id -u)/com.devartslab.session-voice-tunnel
-```
-
-- Disabled services stay off across logins; `install` fails with `Bootstrap failed: 5` while disabled.
-- Re-enable: same commands with `enable` instead of `disable`, then `scripts/launchd.sh install`.
-- Local UI: http://localhost:4180.
-- Tunnel UI: https://voice.devartslab.com.
-- `:8000`: API-only.
 
 Manual development:
 
@@ -74,10 +68,39 @@ Manual development:
 pnpm --dir web dev
 ```
 
+Optional macOS launchd services:
+
+```sh
+scripts/launchd.sh install
+scripts/launchd.sh restart
+scripts/launchd.sh stop
+scripts/launchd.sh status
+```
+
+- `install`: writes and loads api and web services; api listens on `SESSION_VOICE_API_PORT` (default `8000`), web on `SESSION_VOICE_WEB_PORT` (default `4180`).
+- Labels default to `local.session-voice-api` and `local.session-voice-web`; override with `SESSION_VOICE_LABEL_BASE`.
+- Tunnel service is optional. It is included when `SESSION_VOICE_TUNNEL_CONFIG` points to a cloudflared config or when the default `$HOME/.cloudflared/session-voice.yml` exists.
+- Logs default to `$HOME/Library/Logs/session-voice`; override with `SESSION_VOICE_LOG_DIR`.
+- `restart`: rebuilds the frontend before restarting services.
+- `stop`: unloads services without uninstalling; `uninstall` removes the generated plists.
+
+Disable auto-start at login without uninstalling, substituting the configured label base:
+
+```sh
+launchctl disable gui/$(id -u)/local.session-voice-api
+launchctl disable gui/$(id -u)/local.session-voice-web
+launchctl disable gui/$(id -u)/local.session-voice-tunnel
+```
+
+- Re-enable: same commands with `enable` instead of `disable`, then `scripts/launchd.sh install`.
+- Local UI: http://localhost:4180.
+- `:8000`: API-only.
+
 ## LAN access
 
 - `scripts/serve-lan.sh`: binds `0.0.0.0`.
-- Token: uses `SESSION_VOICE_TOKEN` from `.env.local` when set; otherwise generates one per run.
+- Token: uses `SESSION_VOICE_TOKEN` from `.env.local` when set.
+- Token storage: macOS Keychain when available, otherwise gitignored `data/lan-token`.
 - Output: prints local and LAN URLs plus the token.
 - API auth: every `/api/*` route requires `Authorization: Bearer <token>`.
 - Browser access: open the printed `?token=` URL once per device or enter the token when prompted.
@@ -115,10 +138,15 @@ pnpm --dir web dev
 | `POST /api/outbox/{id}/approve`  | Approve one queued instruction for worker dispatch.               |
 | `POST /api/outbox/{id}/send`     | Manually dispatch or retry one instruction.                       |
 | `POST /api/transcripts`          | Save transcript markdown to `transcripts/`.                       |
-| `GET /api/devin/workdirs`        | List sibling git repos and saved Devin session ids.               |
+| `GET /api/devin/workdirs`        | List selectable git repositories and saved Devin session ids.     |
 | `POST /api/devin/session`        | Start or resume a Devin ACP bridge for a repo path.               |
 | `POST /api/devin/chat`           | Send one text turn to a Devin session; return reply and activity. |
 | `POST /api/devin/cancel`         | Cancel an in-flight Devin turn.                                   |
 | `GET /api/devin/status`          | List live bridges: cwd, session id, alive state.                  |
 | `POST /api/telegram/webhook`     | Telegram bot webhook; separate secret-gated channel.              |
 | `POST /api/telegram/set-webhook` | Register the Telegram webhook.                                    |
+
+## Reference
+
+- Architecture and pipeline detail: `docs/architecture.md`.
+- Agent-facing operational notes: `AGENTS.md`.

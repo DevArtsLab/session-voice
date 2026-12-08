@@ -65,6 +65,9 @@ const forSpeech = (t: string) =>
     .replace(/\[([^\[\]()]*)\]\(([^()]*)\)/g, "$1")
     .replace(/[#*_>|]/g, " ");
 
+const pathTail = (path: string | null | undefined) =>
+  (path || "").split(/[\\/]/).filter(Boolean).pop() || path || "?";
+
 export default function SessionVoiceClient() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [statusText, setStatusText] = useState("");
@@ -730,10 +733,10 @@ export default function SessionVoiceClient() {
                   <SelectValue placeholder="Pick a repo" />
                 </SelectTrigger>
                 <SelectContent position="popper" className="max-h-80">
-                  {workdirs.map((d, i) => (
+                  {workdirs.map((d) => (
                     <SelectItem key={d.path} value={d.path}>
                       {d.name}
-                      {i === 0 ? " (this project)" : ""}
+                      {d.current ? " (this project)" : ""}
                       {d.sessionId ? ` - resumes ${d.sessionId}` : ""}
                     </SelectItem>
                   ))}
@@ -891,8 +894,8 @@ export default function SessionVoiceClient() {
             <CardHeader>
               <CardTitle>Instructions queued for Devin</CardTitle>
               <CardDescription>
-                Instructions saved during a conversation wait here until you approve
-                them for delivery.
+                Instructions saved in this installation wait here until you approve them
+                for delivery.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-2.5">
@@ -900,7 +903,7 @@ export default function SessionVoiceClient() {
                 <div key={i.id} className="flex flex-wrap items-center gap-2 sm:gap-3">
                   <span className="min-w-0 flex-1 text-sm">
                     {i.status === "sent"
-                      ? `${i.session}: ${i.instruction}  (sent -> ${i.sentTo})`
+                      ? `${i.session}: ${i.instruction}  (sent -> ${pathTail(i.sentTo)})`
                       : i.status === "failed"
                         ? `${i.session}: ${i.instruction}  (failed: ${i.error || "?"})`
                         : i.status === "processing"

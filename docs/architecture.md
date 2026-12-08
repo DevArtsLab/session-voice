@@ -57,6 +57,13 @@ Bridges are keyed by cwd (`_devin_bridges`), so one repo keeps one
 conversation; a second repo spawns a second subprocess. Devin's own session
 store holds the history - nothing Devin-side is persisted here.
 
+Repository discovery is anchored at the installation directory (`APP_ROOT`), not
+the caller's shell cwd. `/api/devin/workdirs` lists git repositories directly
+under `SESSION_VOICE_REPOS_ROOT` (default: `APP_ROOT.parent`) plus `APP_ROOT`
+itself. Queued instructions resolve `session` as a directory name in the same
+root, falling back only to `OUTBOX_TARGET_CWD`; unresolved named targets fail
+instead of writing to the wrong repository.
+
 ### Discuss a session (ElevenLabs)
 
 ```
@@ -103,15 +110,15 @@ own turns over the websocket.
 
 ## State ownership
 
-| State                  | Home                     | Written by                          |
-| ---------------------- | ------------------------ | ----------------------------------- |
-| Session library        | `data/sessions.json`     | `/api/sessions` POST/DELETE         |
-| Provisioned agent id   | `data/agent.json`        | `ensure_agent()` (versioned config) |
+| State                  | Home                     | Written by                                                  |
+| ---------------------- | ------------------------ | ----------------------------------------------------------- |
+| Session library        | `data/sessions.json`     | `/api/sessions` POST/DELETE                                 |
+| Provisioned agent id   | `data/agent.json`        | `ensure_agent()` (versioned config)                         |
 | Instruction queue      | `data/outbox.json`       | `/api/instructions`, outbox worker, `/api/outbox/{id}/send` |
-| Spoken artifacts       | `transcripts/`, `notes/` | `/api/transcripts`, `/api/notes`    |
-| Devin conversation     | Devin's own store        | `devin acp` (outside this repo)     |
-| Brain/provider choice  | browser localStorage     | UI select                           |
-| Transcript file handle | `convPath` in page JS    | `saveConversation()`                |
+| Spoken artifacts       | `transcripts/`, `notes/` | `/api/transcripts`, `/api/notes`                            |
+| Devin conversation     | Devin's own store        | `devin acp` (outside this repo)                             |
+| Brain/provider choice  | browser localStorage     | UI select                                                   |
+| Transcript file handle | `convPath` in page JS    | `saveConversation()`                                        |
 
 ## Transcript file lifecycle
 

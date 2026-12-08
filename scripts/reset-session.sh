@@ -2,7 +2,7 @@
 # forget the Devin session link for a repo; next prompt starts fresh
 set -eu
 cd "$(dirname "$0")/.."
-REPO="${1:-session-voice}"
+REPO="${1:-$(basename "$(pwd)")}"
 python3 - "$REPO" <<'PY'
 import json, pathlib, sys
 p = pathlib.Path("data/devin-sessions.json")

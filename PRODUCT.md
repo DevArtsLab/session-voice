@@ -8,7 +8,7 @@ adaptive
 
 ## Users
 
-Single internal user: the lab operator. Session Voice is a personal voice companion for long working sessions — talking to Devin and dictating transcripts hands-free. Not a client deliverable; external quality bar still applies because it is the reference implementation for the lab's web pattern.
+Individual operators running a self-hosted voice companion on their own machine. Session Voice is a personal tool for long working sessions: talking to Devin, queuing coding instructions, and dictating transcripts hands-free.
 
 ## Product Purpose
 
@@ -16,23 +16,24 @@ Keep a persistent voice channel to a Devin session while working away from the k
 
 ## Positioning
 
-Two surfaces, one engine. `app.py` (FastAPI) owns all state and integrations: ElevenLabs Conversational AI + Scribe realtime STT, browser Web Speech fallbacks, `devin acp` subprocess bridges, outbox, transcripts. The `web/` app (vinext + Cloudflare, lab shadcn pattern) is the only frontend over `/api/*`.
+Two surfaces, one engine. `app.py` (FastAPI) owns all state and integrations: ElevenLabs Conversational AI + Scribe realtime STT, browser Web Speech fallbacks, `devin acp` subprocess bridges, outbox, transcripts. The `web/` app (vinext + Cloudflare, shadcn pattern) is the only frontend over `/api/*`.
 
 ## Operating Context
 
-- Lab platform repo; inherits workspace truth from `~/projects/devartslab/PRODUCT.md`.
-- Stack: FastAPI backend (port 8000) + vinext/Vite frontend (port 4180, proxies `/api`). Deploy: Cloudflare Worker for `web/`; backend port to a Worker is a deferred decision (D5 governs the frontend side).
-- Design system: radix-nova corpus, neutral tokens, Geist Variable, `dal-theme-mode` — consumed from `@devartslab` registry, never re-derived.
+- Self-contained public repository; the checkout can live anywhere.
+- Stack: FastAPI backend (port 8000) + vinext/Vite frontend (port 4180, proxies `/api`). Deploy: Cloudflare Worker for `web/`; the backend origin is configured through `API_ORIGIN`.
+- Repository discovery: git checkouts directly under `SESSION_VOICE_REPOS_ROOT`, defaulting to the checkout's parent directory.
+- Design system: public radix-nova corpus, neutral tokens, Geist Variable, vendored components.
 - Devin continuity: `devin acp` subprocess per repo cwd, sessions persisted in `data/devin-sessions.json` for per-repo resume.
-- Secrets: `.env.local` symlinks into the workspace config store; nothing secret-shaped may live in the repo.
+- Secrets: `.env.local` is untracked local configuration; nothing secret-shaped may live in the repo.
 
 ## Capabilities and Constraints
 
 - Voice replies are spoken, not read: 1-3 short sentences, no lists or dumps in TTS paths (AGENTS.md response style is contract, not preference).
 - ElevenLabs quota is finite: always keep the free browser-STT/Discuss paths working; `/api/quota` at 0 must degrade, not break.
-- `web/` only talks to `app.py` through `/api/*` — frontend never touches ElevenLabs, Devin, or the filesystem directly.
+- `web/` only talks to `app.py` through `/api/*`: frontend never touches ElevenLabs, Devin, or the filesystem directly.
 - Response parsing is typed: `lib/api.ts` zod schemas are the contract for every endpoint; no untyped fetch.
 
 ## Brand Commitments
 
-Internal tool: follows lab tokens and component corpus exactly; no app-specific palette, font, or chrome. Voice/status affordances (live dot, session metadata) are the only sanctioned deviations from stock components.
+Single-purpose local tool: stock radix-nova tokens and component corpus; no app-specific palette, font, or chrome. Voice/status affordances (live dot, session metadata) are the only sanctioned deviations from stock components.

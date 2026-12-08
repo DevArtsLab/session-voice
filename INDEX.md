@@ -22,12 +22,12 @@
 | `.pre-commit-config.yaml` | Ruff pre-commit hook config |
 | `.sonarcloud.properties` | SonarCloud automatic-analysis config |
 | `.gitignore` | Ignore rules |
-| `.env.local` | Symlink to workspace config store env; never a real file |
+| `.env.local` | Untracked local env file; may be a user-managed symlink |
 | `.browser-ctl/` | Playwright-core helper for controlling a local Chrome debug session |
 | `app.py` | FastAPI app: sessions, transcription, LLM reader, quota, notes, transcripts, outbox worker, Telegram channel |
 | `devin_bridge.py` | Devin ACP subprocess bridge: JSON-RPC stdio, per-repo sessions, prompt serialization, permission auto-answer |
 | `requirements.txt` | Python deps: fastapi, uvicorn, elevenlabs, python-dotenv, truststore |
-| `scripts/` | `bootstrap.sh`, `launchd.sh`, `serve-lan.sh`, `verify.sh`, `reset-session.sh` |
+| `scripts/` | Portable setup, launchd, LAN, verification, and session-reset scripts |
 | `web/` | vinext frontend: session voice page, live transcript page, shared browser voice engine, shadcn components |
 | `docs/` | Design/onboarding docs: `architecture.md`, `onboarding-runbook.md`, `agent-prompt-draft.md` |
 | `data/` | Runtime state (sessions, agent id, outbox); gitignored |
