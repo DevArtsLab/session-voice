@@ -827,19 +827,21 @@ export default function SessionVoiceClient() {
             <CardFooter className="flex flex-col items-start gap-2 text-xs text-muted-foreground">
               {devinStatus && <div>{devinStatus}</div>}
               {devinTimings.length > 0 && (
-                <details className="w-full">
-                  <summary className="cursor-pointer font-medium text-foreground">
-                    Recent turn timing
-                  </summary>
-                  <div className="mt-1 grid w-full gap-1">
-                    {devinTimings.map((row) => (
-                      <div key={row.id} className="flex justify-between gap-4 font-mono">
-                        <span className="min-w-0 truncate">{row.label}</span>
-                        <span>{row.ms == null ? "-" : `${row.ms} ms`}</span>
-                      </div>
-                    ))}
-                  </div>
-                </details>
+                <Accordion type="single" collapsible className="w-full">
+                  <AccordionItem value="timing" className="border-b-0">
+                    <AccordionTrigger className="py-1 text-xs hover:no-underline">
+                      Recent turn timing
+                    </AccordionTrigger>
+                    <AccordionContent className="grid w-full gap-1 pb-1">
+                      {devinTimings.map((row) => (
+                        <div key={row.id} className="flex justify-between gap-4 font-mono">
+                          <span className="min-w-0 truncate">{row.label}</span>
+                          <span>{row.ms == null ? "-" : `${row.ms} ms`}</span>
+                        </div>
+                      ))}
+                    </AccordionContent>
+                  </AccordionItem>
+                </Accordion>
               )}
             </CardFooter>
           )}
