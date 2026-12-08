@@ -228,6 +228,7 @@ class DevinChatOut(BaseModel):
     model_config = ConfigDict(extra="allow")
     reply: str
     model: str | None = None
+    timing: dict | None = None
 
 
 class ProviderOut(BaseModel):
