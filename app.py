@@ -21,7 +21,8 @@ import truststore
 from dotenv import load_dotenv
 
 truststore.inject_into_ssl()
-load_dotenv(".env.local")
+APP_ROOT = Path(__file__).resolve().parent
+load_dotenv(APP_ROOT / ".env.local")
 
 from elevenlabs import ElevenLabs
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
@@ -30,7 +31,7 @@ from pydantic import BaseModel, ConfigDict
 
 from devin_bridge import AcpBridge, AcpError
 
-DATA_DIR = Path("data")
+DATA_DIR = APP_ROOT / "data"
 SESSIONS_FILE = DATA_DIR / "sessions.json"
 AGENT_FILE = DATA_DIR / "agent.json"
 OUTBOX_FILE = DATA_DIR / "outbox.json"
@@ -40,7 +41,7 @@ DATA_DIR.mkdir(exist_ok=True)
 client = ElevenLabs()
 
 AGENT_NAME = "Session Breakdown Companion"
-AGENT_CONFIG_VERSION = 4
+AGENT_CONFIG_VERSION = 5
 AGENT_PROMPT = """# Role and personality
 You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
 
@@ -65,7 +66,7 @@ You are embedded in a chat app. The user has many long open sessions and no time
 
 # Tools
 - save_note(title, text): writes a markdown file into the project's notes folder. Use when the user asks you to write down, document, or draft something.
-- send_instruction(session, instruction): queues an instruction for the coding agent working on a named session. Use when the user wants a task executed in another session. Delivery needs the user's approval in the app: say it is queued awaiting approval, never that it ran.
+- send_instruction(session, instruction): queues an instruction for the coding agent working in a named repository directory. Use when the user wants a task executed in another repository. Delivery needs the user's approval in the app: say it is queued awaiting approval, never that it ran.
 
 # Session
 Title: {{session_title}}
@@ -108,13 +109,13 @@ def agent_config() -> dict:
                     {
                         "type": "client",
                         "name": "send_instruction",
-                        "description": "Queue an instruction for the coding agent working on a named session",
+                        "description": "Queue an instruction for the coding agent working in a named repository directory",
                         "parameters": {
                             "type": "object",
                             "properties": {
                                 "session": {
                                     "type": "string",
-                                    "description": "Name of the session or agent to instruct",
+                                    "description": "Name of the target repository directory",
                                 },
                                 "instruction": {"type": "string", "description": "The task or instruction to send"},
                             },
@@ -180,6 +181,10 @@ class OutboxItem(BaseModel):
     instruction: str
     status: str
     createdAt: str
+    sentTo: str | None = None
+    sentAt: str | None = None
+    reply: str | None = None
+    error: str | None = None
 
 
 class PathOut(BaseModel):
@@ -207,6 +212,7 @@ class WorkdirOut(BaseModel):
     path: str
     name: str
     repo: bool
+    current: bool
     sessionId: str | None = None
 
 
@@ -281,6 +287,11 @@ _outbox_lock = threading.Lock()
 _bridges_lock = threading.Lock()
 OUTBOX_POLL_S = float(os.getenv("OUTBOX_POLL_SECONDS", "3"))
 OUTBOX_TARGET_CWD = os.getenv("OUTBOX_TARGET_CWD")
+
+
+def _repos_root() -> Path:
+    configured = os.getenv("SESSION_VOICE_REPOS_ROOT")
+    return Path(configured).expanduser().resolve() if configured else APP_ROOT.parent
 
 
 @asynccontextmanager
@@ -428,16 +439,21 @@ def _outbox_reset_stale() -> None:
 
 def _outbox_target(item: dict) -> str | None:
     name = item.get("session")
-    if name and Path(name).name == name and name not in (".", ".."):
-        with _bridges_lock:
-            keys = list(_devin_bridges)
-        for key in keys:
-            if Path(key).name == name:
-                return key
-        sibling = Path.cwd().parent / name
-        if sibling.is_dir():
-            return str(sibling)
-    return OUTBOX_TARGET_CWD
+    if not name:
+        return OUTBOX_TARGET_CWD
+    if Path(name).name != name or name in (".", ".."):
+        raise HTTPException(status_code=400, detail="session must be a repository directory name")
+    with _bridges_lock:
+        keys = list(_devin_bridges)
+    for key in keys:
+        if Path(key).name == name:
+            return key
+    sibling = _repos_root() / name
+    if sibling.is_dir():
+        return str(sibling.resolve())
+    if OUTBOX_TARGET_CWD:
+        return OUTBOX_TARGET_CWD
+    raise HTTPException(status_code=404, detail=f"repository not found: {name}")
 
 
 def _outbox_deliver(item: dict) -> None:
@@ -644,7 +660,7 @@ def _devin_saved_id(cwd: str) -> str | None:
 
 
 def _devin_bridge_for(cwd: str | None) -> AcpBridge:
-    d = Path(cwd).expanduser().resolve() if cwd else Path.cwd()
+    d = Path(cwd).expanduser().resolve() if cwd else APP_ROOT
     if not d.is_dir():
         raise HTTPException(status_code=400, detail=f"not a directory: {d}")
     key = str(d)
@@ -684,14 +700,19 @@ def devin_session(body: DevinStartIn):
 
 @app.get("/api/devin/workdirs", response_model=list[WorkdirOut])
 def devin_workdirs():
-    cwd = Path.cwd()
+    cwd = APP_ROOT
+    root = _repos_root()
     saved = read_json(DEVIN_SESSIONS_FILE, {})
+    candidates = {cwd}
+    try:
+        if root.is_dir():
+            candidates.update(p.resolve() for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
+    except OSError:
+        pass
     dirs = []
-    for p in sorted(cwd.parent.iterdir()):
-        if not p.is_dir() or p.name.startswith("."):
-            continue
+    for p in candidates:
         is_repo = (p / ".git").exists()
-        entry = saved.get(str(p.resolve()))
+        entry = saved.get(str(p))
         if p != cwd and not is_repo and not entry:
             continue
         dirs.append(
@@ -699,10 +720,11 @@ def devin_workdirs():
                 "path": str(p),
                 "name": p.name,
                 "repo": is_repo,
+                "current": p == cwd,
                 "sessionId": entry["sessionId"] if entry else None,
             }
         )
-    dirs.sort(key=lambda d: (d["path"] != str(cwd), d["name"]))
+    dirs.sort(key=lambda d: (d["name"].casefold(), d["name"]))
     return dirs
 
 

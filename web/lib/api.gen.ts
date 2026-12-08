@@ -29,6 +29,10 @@ const OutboxItem = z
     instruction: z.string(),
     status: z.string(),
     createdAt: z.string(),
+    sentTo: z.union([z.string(), z.null()]).optional(),
+    sentAt: z.union([z.string(), z.null()]).optional(),
+    reply: z.union([z.string(), z.null()]).optional(),
+    error: z.union([z.string(), z.null()]).optional(),
   })
   .passthrough();
 const OutboxSendIn = z
@@ -78,6 +82,7 @@ const WorkdirOut = z
     path: z.string(),
     name: z.string(),
     repo: z.boolean(),
+    current: z.boolean(),
     sessionId: z.union([z.string(), z.null()]).optional(),
   })
   .passthrough();

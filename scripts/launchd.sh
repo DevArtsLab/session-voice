@@ -1,21 +1,65 @@
 #!/bin/sh
-# Manage the three session-voice launchd services (api, web, tunnel).
-# Usage: scripts/launchd.sh install | restart | stop | status | uninstall
+# Manage optional macOS launchd services for the api, web, and tunnel processes.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-LABEL_BASE=com.devartslab.session-voice
+
+if [ "$(uname -s)" != "Darwin" ]; then
+  echo "launchd services are only available on macOS" >&2
+  exit 1
+fi
+
+if [ -f "$ROOT/.env.local" ]; then
+  set -a
+  . "$ROOT/.env.local"
+  set +a
+fi
+
 AGENTS_DIR="$HOME/Library/LaunchAgents"
-LOG_DIR="$HOME/Library/Logs/session-voice"
-NODE_BIN="$HOME/.local/share/mise/installs/node/lts/bin"
-SVC_PATH="$HOME/.local/bin:$NODE_BIN:/usr/local/bin:/usr/bin:/bin"
+if [ -z "${SESSION_VOICE_LABEL_BASE:-}" ] && [ -f "$AGENTS_DIR/com.devartslab.session-voice-api.plist" ]; then
+  LABEL_BASE=com.devartslab.session-voice
+else
+  LABEL_BASE=${SESSION_VOICE_LABEL_BASE:-local.session-voice}
+fi
+API_PORT=${SESSION_VOICE_API_PORT:-8000}
+WEB_PORT=${SESSION_VOICE_WEB_PORT:-4180}
+LOG_DIR=${SESSION_VOICE_LOG_DIR:-"$HOME/Library/Logs/session-voice"}
+
+PNPM_BIN=$(command -v pnpm 2>/dev/null || true)
+if [ -z "$PNPM_BIN" ]; then
+  echo "error: pnpm is required" >&2
+  exit 1
+fi
+PNPM_DIR=$(dirname "$PNPM_BIN")
+SVC_PATH="$PNPM_DIR:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+
+TUNNEL_CONFIG=${SESSION_VOICE_TUNNEL_CONFIG:-"$HOME/.cloudflared/session-voice.yml"}
+TUNNEL_WANTED=0
+if [ -n "${SESSION_VOICE_TUNNEL_CONFIG:-}" ] || [ -f "$TUNNEL_CONFIG" ]; then
+  TUNNEL_WANTED=1
+fi
+
+CLOUDFLARED_BIN=${CLOUDFLARED_BIN:-}
+if [ -z "$CLOUDFLARED_BIN" ]; then
+  if command -v cloudflared >/dev/null 2>&1; then
+    CLOUDFLARED_BIN=$(command -v cloudflared)
+  elif [ -x /opt/homebrew/bin/cloudflared ]; then
+    CLOUDFLARED_BIN=/opt/homebrew/bin/cloudflared
+  elif [ -x /usr/local/bin/cloudflared ]; then
+    CLOUDFLARED_BIN=/usr/local/bin/cloudflared
+  fi
+fi
+if [ "$TUNNEL_WANTED" -eq 1 ] && [ -z "$CLOUDFLARED_BIN" ]; then
+  echo "error: cloudflared is required for the configured tunnel" >&2
+  exit 1
+fi
 
 plist_write() { # name program-args...
   name=$1; shift
   args=""
   for a in "$@"; do
-    args="$args    <string>$(printf '%s' "$a" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')</string>
-"
+    escaped=$(printf '%s' "$a" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+    args="$args    <string>$escaped</string>"
   done
   cat > "$AGENTS_DIR/$LABEL_BASE-$name.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -49,11 +93,17 @@ $args  </array>
 EOF
 }
 
+build_web() {
+  (cd "$ROOT/web" && "$PNPM_BIN" build)
+}
+
 render() {
   mkdir -p "$AGENTS_DIR" "$LOG_DIR"
-  plist_write api "$ROOT/.venv/bin/uvicorn" app:app --host 127.0.0.1 --port 8000
-  plist_write web /bin/sh -c "cd '$ROOT/web' && pnpm build && exec pnpm exec vite preview --host 127.0.0.1 --port 4180 --strictPort"
-  plist_write tunnel /usr/local/bin/cloudflared tunnel --config "$HOME/.cloudflared/session-voice.yml" run
+  plist_write api "$ROOT/.venv/bin/uvicorn" app:app --host 127.0.0.1 --port "$API_PORT"
+  plist_write web "$PNPM_BIN" --dir "$ROOT/web" exec vite preview --host 127.0.0.1 --port "$WEB_PORT" --strictPort
+  if [ "$TUNNEL_WANTED" -eq 1 ]; then
+    plist_write tunnel "$CLOUDFLARED_BIN" tunnel --config "$TUNNEL_CONFIG" run
+  fi
 }
 
 boot() { # load-or-reload one service
@@ -63,18 +113,25 @@ boot() { # load-or-reload one service
 
 case "${1:-}" in
   install)
+    build_web
     render
-    for s in api web tunnel; do boot "$s"; done
-    echo "installed: $LABEL_BASE-{api,web,tunnel}"
+    for s in api web; do boot "$s"; done
+    if [ "$TUNNEL_WANTED" -eq 1 ]; then boot tunnel; fi
+    echo "installed: $LABEL_BASE-api, $LABEL_BASE-web$( [ "$TUNNEL_WANTED" -eq 1 ] && printf ', %s' "$LABEL_BASE-tunnel" )"
     ;;
   restart)
-    for s in api web tunnel; do launchctl kickstart -k "gui/$(id -u)/$LABEL_BASE-$s"; done
+    build_web
+    for s in api web tunnel; do
+      if [ -f "$AGENTS_DIR/$LABEL_BASE-$s.plist" ]; then
+        launchctl kickstart -k "gui/$(id -u)/$LABEL_BASE-$s"
+      fi
+    done
     echo "restarted"
     ;;
   status)
     for s in api web tunnel; do
-      printf '%-8s ' "$s"
-      launchctl print "gui/$(id -u)/$LABEL_BASE-$s" 2>/dev/null | sed -n 's/^ *state = //p' | head -1 || echo "not loaded"
+      state=$(launchctl print "gui/$(id -u)/$LABEL_BASE-$s" 2>/dev/null | sed -n 's/^[[:space:]]*state = //p' | head -1 || true)
+      printf '%-8s %s\n' "$s" "${state:-not loaded}"
     done
     ;;
   stop)

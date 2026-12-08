@@ -1,13 +1,13 @@
 "use client";
 
-// Lab-owned theme provider (replaces next-themes for SPA use).
+// Theme provider (replaces next-themes for SPA use).
 // API surface kept identical: theme / resolvedTheme / setTheme.
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 type Theme = "light" | "dark" | "system";
 type Resolved = "light" | "dark";
 
-const STORAGE_KEY = "dal-theme-mode";
+const STORAGE_KEY = "session-voice-theme-mode";
 
 const ThemeContext = createContext<{
   theme: Theme;
