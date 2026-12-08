@@ -1,6 +1,6 @@
 #!/bin/sh
 # Manage the three session-voice launchd services (api, web, tunnel).
-# Usage: scripts/launchd.sh install | restart | status | uninstall
+# Usage: scripts/launchd.sh install | restart | stop | status | uninstall
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -77,6 +77,10 @@ case "${1:-}" in
       launchctl print "gui/$(id -u)/$LABEL_BASE-$s" 2>/dev/null | sed -n 's/^ *state = //p' | head -1 || echo "not loaded"
     done
     ;;
+  stop)
+    for s in api web tunnel; do launchctl bootout "gui/$(id -u)/$LABEL_BASE-$s" 2>/dev/null || true; done
+    echo "stopped"
+    ;;
   uninstall)
     for s in api web tunnel; do
       launchctl bootout "gui/$(id -u)/$LABEL_BASE-$s" 2>/dev/null || true
@@ -85,7 +89,7 @@ case "${1:-}" in
     echo "uninstalled"
     ;;
   *)
-    echo "usage: $0 install | restart | status | uninstall" >&2
+    echo "usage: $0 install | restart | stop | status | uninstall" >&2
     exit 2
     ;;
 esac
