@@ -43,11 +43,26 @@ npx -y @elevenlabs/cli@latest onboard connect --env-path .env.local
 ```sh
 scripts/launchd.sh install
 scripts/launchd.sh restart
+scripts/launchd.sh stop
+scripts/launchd.sh status
 ```
 
 - `install`: writes and loads three LaunchAgents: api on `:8000`, web on `:4180`, Cloudflare tunnel.
 - macOS: starts the services at login and keeps them alive.
 - `restart`: rebuilds `web/` and restarts all three services.
+- `stop`: unloads all three services without uninstalling; plists stay, services relaunch at next login or `install`.
+- `status`: prints run state per service.
+
+Disable auto-start at login without uninstalling:
+
+```sh
+launchctl disable gui/$(id -u)/com.devartslab.session-voice-api
+launchctl disable gui/$(id -u)/com.devartslab.session-voice-web
+launchctl disable gui/$(id -u)/com.devartslab.session-voice-tunnel
+```
+
+- Disabled services stay off across logins; `install` fails with `Bootstrap failed: 5` while disabled.
+- Re-enable: same commands with `enable` instead of `disable`, then `scripts/launchd.sh install`.
 - Local UI: http://localhost:4180.
 - Tunnel UI: https://voice.devartslab.com.
 - `:8000`: API-only.
@@ -70,10 +85,10 @@ pnpm --dir web dev
 
 ## Pages
 
-| Path          | Purpose |
-| ------------- | ------- |
+| Path          | Purpose                                                                                                                                                                               |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/`           | Talk to Devin in a selected repo; save long text sessions and discuss them through the selected reader engine; review and approve queued instructions; save conversation transcripts. |
-| `/transcribe` | Realtime speech-to-text from mic or shared tab/system audio through ElevenLabs Scribe, browser speech recognition, or local faster-whisper; save transcripts. |
+| `/transcribe` | Realtime speech-to-text from mic or shared tab/system audio through ElevenLabs Scribe, browser speech recognition, or local faster-whisper; save transcripts.                         |
 
 - Reader-engine scope: engine and model selects on `/` affect only session-reader Discuss buttons.
 - OpenRouter: cloud provider.
@@ -84,26 +99,26 @@ pnpm --dir web dev
 
 ## API
 
-| Endpoint | Purpose |
-| -------- | ------- |
-| `GET /api/agent` | Ensure the ElevenLabs convai agent exists; return `agentId`. |
-| `GET/POST/DELETE /api/sessions` | Session library CRUD. |
-| `GET /api/scribe-token` | Mint a single-use realtime Scribe token. |
-| `GET /api/transcribe/providers` | Report transcription provider availability. |
-| `POST /api/transcribe` | Transcribe multipart audio with local faster-whisper. |
-| `GET /api/llm/providers` | List OpenRouter and Ollama reader models. |
-| `POST /api/llm/chat` | Reader chat completion; optional `provider` and `model`. |
-| `GET /api/quota` | ElevenLabs credit usage, remaining credits, reset time. |
-| `POST /api/notes` | Write markdown to `notes/`. |
-| `POST /api/instructions` | Queue an instruction for a Devin session. |
-| `GET /api/outbox` | List queued, approved, processing, sent, and failed instructions. |
-| `POST /api/outbox/{id}/approve` | Approve one queued instruction for worker dispatch. |
-| `POST /api/outbox/{id}/send` | Manually dispatch or retry one instruction. |
-| `POST /api/transcripts` | Save transcript markdown to `transcripts/`. |
-| `GET /api/devin/workdirs` | List sibling git repos and saved Devin session ids. |
-| `POST /api/devin/session` | Start or resume a Devin ACP bridge for a repo path. |
-| `POST /api/devin/chat` | Send one text turn to a Devin session; return reply and activity. |
-| `POST /api/devin/cancel` | Cancel an in-flight Devin turn. |
-| `GET /api/devin/status` | List live bridges: cwd, session id, alive state. |
-| `POST /api/telegram/webhook` | Telegram bot webhook; separate secret-gated channel. |
-| `POST /api/telegram/set-webhook` | Register the Telegram webhook. |
+| Endpoint                         | Purpose                                                           |
+| -------------------------------- | ----------------------------------------------------------------- |
+| `GET /api/agent`                 | Ensure the ElevenLabs convai agent exists; return `agentId`.      |
+| `GET/POST/DELETE /api/sessions`  | Session library CRUD.                                             |
+| `GET /api/scribe-token`          | Mint a single-use realtime Scribe token.                          |
+| `GET /api/transcribe/providers`  | Report transcription provider availability.                       |
+| `POST /api/transcribe`           | Transcribe multipart audio with local faster-whisper.             |
+| `GET /api/llm/providers`         | List OpenRouter and Ollama reader models.                         |
+| `POST /api/llm/chat`             | Reader chat completion; optional `provider` and `model`.          |
+| `GET /api/quota`                 | ElevenLabs credit usage, remaining credits, reset time.           |
+| `POST /api/notes`                | Write markdown to `notes/`.                                       |
+| `POST /api/instructions`         | Queue an instruction for a Devin session.                         |
+| `GET /api/outbox`                | List queued, approved, processing, sent, and failed instructions. |
+| `POST /api/outbox/{id}/approve`  | Approve one queued instruction for worker dispatch.               |
+| `POST /api/outbox/{id}/send`     | Manually dispatch or retry one instruction.                       |
+| `POST /api/transcripts`          | Save transcript markdown to `transcripts/`.                       |
+| `GET /api/devin/workdirs`        | List sibling git repos and saved Devin session ids.               |
+| `POST /api/devin/session`        | Start or resume a Devin ACP bridge for a repo path.               |
+| `POST /api/devin/chat`           | Send one text turn to a Devin session; return reply and activity. |
+| `POST /api/devin/cancel`         | Cancel an in-flight Devin turn.                                   |
+| `GET /api/devin/status`          | List live bridges: cwd, session id, alive state.                  |
+| `POST /api/telegram/webhook`     | Telegram bot webhook; separate secret-gated channel.              |
+| `POST /api/telegram/set-webhook` | Register the Telegram webhook.                                    |
