@@ -39,8 +39,10 @@ import {
 } from "@/lib/api";
 
 type Msg = { id: number; who: string; msg: string; live?: boolean };
+type TimingRow = { id: number; label: string; ms: number | null };
 
 let msgId = 0;
+let timingRowId = 0;
 
 const companionSystem = (s: Session) =>
   `You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
@@ -94,6 +96,7 @@ export default function SessionVoiceClient() {
   const [sendingOutbox, setSendingOutbox] = useState<string | null>(null);
   const [micMuted, setMicMuted] = useState(false);
   const [devinBusy, setDevinBusy] = useState(false);
+  const [devinTimings, setDevinTimings] = useState<TimingRow[]>([]);
 
   const bvRef = useRef<any>(null);
   const elRef = useRef<any>(null);
@@ -290,15 +293,41 @@ export default function SessionVoiceClient() {
     setEndVisible(false);
   }
 
+  const recordDevinTimings = (rows: Omit<TimingRow, "id">[]) => {
+    if (!rows.length) return;
+    setDevinTimings((current) =>
+      [...current, ...rows.map((row) => ({ ...row, id: ++timingRowId }))].slice(-30),
+    );
+  };
+
   async function devinChat(text: string, cwd: string | null) {
     if (devinBusyRef.current) throw new Error("Devin is already working on a turn");
     devinBusyRef.current = true;
     activeDevinCwdRef.current = cwd;
     setDevinBusy(true);
+    const clientStarted = performance.now();
     try {
       const res = await api.devinChat(text, cwd);
+      const clientMs = Math.round(performance.now() - clientStarted);
       const d: any = await res.json();
       if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+      const rows: Omit<TimingRow, "id">[] = [
+        { label: "browser round trip", ms: clientMs },
+      ];
+      const t = d.timing;
+      if (t) {
+        rows.push(
+          { label: "network/http overhead", ms: Math.max(0, clientMs - (t.totalMs || 0) - (t.lockWaitMs || 0)) },
+          { label: "server prompt total", ms: t.totalMs ?? null },
+          { label: "prompt lock wait", ms: t.lockWaitMs ?? null },
+          { label: "event preflight", ms: t.preflightMs ?? null },
+          { label: "ACP response wait", ms: t.responseMs ?? null },
+          { label: "first protocol update", ms: t.firstUpdateMs ?? null },
+        );
+        for (const tool of t.tools || [])
+          rows.push({ label: `tool: ${tool.title}`, ms: tool.ms ?? null });
+      }
+      recordDevinTimings(rows);
       return d;
     } finally {
       activeDevinCwdRef.current = null;
@@ -332,9 +361,12 @@ export default function SessionVoiceClient() {
 
   const ensureDevin = async () => {
     const cwd = devinCwdRef.current;
+    const started = performance.now();
     const res = await api.devinSession(cwd || null);
+    const ms = Math.round(performance.now() - started);
     const d: any = await res.json();
     if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+    recordDevinTimings([{ label: "ensure Devin session", ms }]);
     showDevinStatus(d);
     return d.cwd;
   };
@@ -417,6 +449,7 @@ export default function SessionVoiceClient() {
         );
       }
       await voiceLoop(kickoff.reply, async (heard) => {
+        setDevinTimings([]);
         const out = await devinChat(heard, cwd);
         if (out.activity?.length) log("Tools", out.activity.join(" | "));
         return out;
@@ -433,6 +466,7 @@ export default function SessionVoiceClient() {
     const text = devinText.trim();
     if (!text) return;
     setDevinText("");
+    setDevinTimings([]);
     log("You", text);
     try {
       setStatus("Devin is working...");
@@ -768,7 +802,6 @@ export default function SessionVoiceClient() {
                 />
                 <Button
                   variant="outline"
-                  size="sm"
                   disabled={devinBusy}
                   onClick={sendDevinText}
                 >
@@ -777,13 +810,12 @@ export default function SessionVoiceClient() {
               </div>
               <div className="flex flex-wrap gap-2">
                 {devinBusy && (
-                  <Button variant="destructive" size="sm" onClick={cancelDevin}>
+                  <Button variant="destructive" onClick={cancelDevin}>
                     Cancel turn
                   </Button>
                 )}
                 <Button
                   variant={speakReplies ? "secondary" : "outline"}
-                  size="sm"
                   onClick={toggleSpeakReplies}
                 >
                   Speak replies
@@ -791,9 +823,24 @@ export default function SessionVoiceClient() {
               </div>
             </div>
           </CardContent>
-          {devinStatus && (
-            <CardFooter className="text-xs text-muted-foreground">
-              {devinStatus}
+          {(devinStatus || devinTimings.length > 0) && (
+            <CardFooter className="flex flex-col items-start gap-2 text-xs text-muted-foreground">
+              {devinStatus && <div>{devinStatus}</div>}
+              {devinTimings.length > 0 && (
+                <details className="w-full">
+                  <summary className="cursor-pointer font-medium text-foreground">
+                    Recent turn timing
+                  </summary>
+                  <div className="mt-1 grid w-full gap-1">
+                    {devinTimings.map((row) => (
+                      <div key={row.id} className="flex justify-between gap-4 font-mono">
+                        <span className="min-w-0 truncate">{row.label}</span>
+                        <span>{row.ms == null ? "-" : `${row.ms} ms`}</span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
             </CardFooter>
           )}
         </Card>

@@ -102,6 +102,7 @@ const DevinChatOut = z
   .object({
     reply: z.string(),
     model: z.union([z.string(), z.null()]).optional(),
+    timing: z.unknown().optional(),
   })
   .passthrough();
 const DevinCancelIn = z

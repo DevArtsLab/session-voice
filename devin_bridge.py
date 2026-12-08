@@ -88,7 +88,7 @@ class AcpBridge:
                 if q:
                     q.put(msg)
             else:
-                self._events.put(msg)
+                self._events.put((time.perf_counter(), msg))
         self.alive = False
 
     def _handle_request(self, msg: dict) -> None:
@@ -169,11 +169,16 @@ class AcpBridge:
     def prompt(self, text: str, timeout: float = 600) -> dict:
         if not self.session_id:
             raise AcpError("no session; call new_session() first")
+        lock_started = time.perf_counter()
         with self._prompt_lock:
-            return self._prompt_turn(text, timeout)
+            lock_wait_ms = round((time.perf_counter() - lock_started) * 1000)
+            return self._prompt_turn(text, timeout, lock_wait_ms)
 
-    def _prompt_turn(self, text: str, timeout: float) -> dict:
+    def _prompt_turn(self, text: str, timeout: float, lock_wait_ms: int = 0) -> dict:
+        started = time.perf_counter()
+        drain_started = time.perf_counter()
         self._drain_events([], [])
+        preflight_ms = round((time.perf_counter() - drain_started) * 1000)
 
         rid = next(self._ids)
         q: queue.Queue = queue.Queue()
@@ -190,37 +195,63 @@ class AcpBridge:
             }
         )
 
+        sent_at = time.perf_counter()
         chunks: list[str] = []
         activity: list[str] = []
+        timing = {"start": started, "tools": {}}
         deadline = time.time() + timeout
         while True:
             if time.time() > deadline:
                 raise AcpError(f"prompt: no response in {timeout:.0f}s")
-            self._drain_events(chunks, activity)
+            self._drain_events(chunks, activity, timing)
             try:
                 msg = q.get(timeout=0.25)
-                self._drain_events(chunks, activity)
+                self._drain_events(chunks, activity, timing)
                 if "error" in msg:
                     raise AcpError(f"prompt: {msg['error'].get('message', msg['error'])}")
+                total_ms = round((time.perf_counter() - started) * 1000)
+                response_ms = round((time.perf_counter() - sent_at) * 1000)
+                tools = []
+                for rec in timing["tools"].values():
+                    end_ms = rec.get("endMs", total_ms)
+                    tools.append(
+                        {
+                            "title": rec.get("title") or "tool",
+                            "ms": max(0, round(end_ms - rec.get("startMs", 0))),
+                        }
+                    )
+                tools.sort(key=lambda t: t["ms"], reverse=True)
                 return {
                     "reply": "".join(chunks).strip(),
                     "activity": activity[-8:],
                     "stopReason": msg.get("result", {}).get("stopReason"),
+                    "timing": {
+                        "totalMs": total_ms,
+                        "lockWaitMs": lock_wait_ms,
+                        "preflightMs": preflight_ms,
+                        "firstUpdateMs": timing.get("firstUpdateMs"),
+                        "responseMs": response_ms,
+                        "tools": tools[:8],
+                    },
                 }
             except queue.Empty:
                 if not self.alive:
                     raise AcpError("devin acp process exited")
 
-    def _drain_events(self, chunks: list, activity: list) -> None:
+    def _drain_events(self, chunks: list, activity: list, timing: dict | None = None) -> None:
         while True:
             try:
-                msg = self._events.get_nowait()
+                received_at, msg = self._events.get_nowait()
             except queue.Empty:
                 return
             if msg.get("method") != "session/update":
                 continue
             update = msg.get("params", {}).get("update", {})
             kind = update.get("sessionUpdate")
+            elapsed_ms = 0
+            if timing is not None:
+                elapsed_ms = round((received_at - timing["start"]) * 1000)
+                timing.setdefault("firstUpdateMs", elapsed_ms)
             if kind == "agent_message_chunk":
                 text = update.get("content", {}).get("text", "")
                 if text:
@@ -231,6 +262,14 @@ class AcpBridge:
                 title = update.get("title")
                 if title and title not in activity:
                     activity.append(title)
+                if timing is not None:
+                    tool_id = update.get("toolCallId") or update.get("id") or title or "tool"
+                    rec = timing["tools"].setdefault(tool_id, {"startMs": elapsed_ms})
+                    if title:
+                        rec["title"] = title
+                    status = str(update.get("status", "")).lower()
+                    if status in ("completed", "complete", "failed", "error", "cancelled", "canceled"):
+                        rec["endMs"] = elapsed_ms
 
     def close(self) -> None:
         try:
