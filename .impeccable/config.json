@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "docs/diagrams/panel.html"
+        ],
+        "createdAt": "2026-12-09T19:35:13.326Z",
+        "reason": "vendored uiui design system (MIT, user-selected); page uses no glowing shadow; library accent-ghost halos are authored focus/selected patterns"
+      }
+    ]
+  }
+}
