@@ -82,7 +82,7 @@ instead of writing to the wrong repository.
 ```
 pasted text -> Conversation.startSession(dynamicVariables:
              session_title, session_content)
-mic <-> ElevenLabs convai websocket (agent prompt = AGENT_PROMPT in app.py)
+mic <-> ElevenLabs convai websocket (agent prompt = AGENT_PROMPT in voice.py)
 agent tool call -> clientTools.save_note        -> POST /api/notes
                 -> clientTools.send_instruction -> POST /api/instructions
                                                -> outbox worker -> AcpBridge.prompt
@@ -101,7 +101,9 @@ mic -> browser SpeechRecognition
 ```
 
 Credit-free substitute for the ElevenLabs path: same companion prompt shape,
-no tools, turns proxied through the backend.
+turns proxied through the backend. The voice loop passes `tools:true`, so the
+talk model gets a read-only tool set (list_files, read_file, search_files,
+outbox_status) and hands any write or command to Devin via send_instruction.
 
 ### Transcribe (/transcribe)
 

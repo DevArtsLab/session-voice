@@ -1,6 +1,6 @@
 # Agent Guide
 
-Voice companion for long sessions: FastAPI backend, static HTML frontend, ElevenLabs Conversational AI + Scribe realtime STT. Setup and run: README.md. `app.py` is the composition root (bootstrap + lifespan + middleware); domain code lives in `voice` (ElevenLabs agent), `devin_api`/`devin_runtime` (ACP bridges), `outbox` (instruction queue), `llm` (providers + tool loop), `transcribe`, `telegram_api`, `files_api` (notes/transcripts/sessions), `models`, `auth`, `store` (paths + JSON helpers).
+Voice companion for long sessions: FastAPI backend, vinext frontend in `web/`, ElevenLabs Conversational AI + Scribe realtime STT. Setup and run: README.md. `app.py` is the composition root (bootstrap + lifespan + middleware); domain code lives in `voice` (ElevenLabs agent), `devin_api`/`devin_runtime` (ACP bridges), `outbox` (instruction queue), `llm` (providers + tool loop), `transcribe`, `telegram_api`, `files_api` (notes/transcripts/sessions), `models`, `auth`, `store` (paths + JSON helpers).
 
 ## Response style
 

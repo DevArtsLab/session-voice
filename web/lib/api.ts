@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-// Schemas are generated from app.py's OpenAPI spec (pydantic response models
-// are the source of truth): `pnpm gen:api` regenerates lib/api.gen.ts.
+// Schemas are generated from the FastAPI OpenAPI spec (pydantic models in
+// models.py are the source of truth): `pnpm gen:api` regenerates lib/api.gen.ts.
 import { schemas } from "@/lib/api.gen";
 
 export const SessionSchema = schemas.SessionOut;

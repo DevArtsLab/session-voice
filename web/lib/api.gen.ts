@@ -16,6 +16,98 @@ const HTTPValidationError = z
   .object({ detail: z.array(ValidationError) })
   .partial()
   .passthrough();
+const TranscriptIn = z
+  .object({
+    title: z.string(),
+    text: z.string(),
+    path: z.union([z.string(), z.null()]).optional(),
+  })
+  .passthrough();
+const SessionOut = z
+  .object({
+    id: z.string(),
+    title: z.string(),
+    text: z.string(),
+    createdAt: z.string(),
+  })
+  .passthrough();
+const SessionIn = z
+  .object({ title: z.string(), text: z.string() })
+  .passthrough();
+const TokenOut = z.object({ token: z.string() }).passthrough();
+const QuotaOut = z
+  .object({
+    tier: z.union([z.string(), z.null()]).optional(),
+    used: z.union([z.number(), z.null()]).optional(),
+    limit: z.union([z.number(), z.null()]).optional(),
+    remaining: z.number().int(),
+    resetsAt: z.union([z.number(), z.null()]).optional(),
+  })
+  .passthrough();
+const AgentOut = z.object({ agentId: z.string() }).passthrough();
+const DevinStartIn = z
+  .object({ cwd: z.union([z.string(), z.null()]) })
+  .partial()
+  .passthrough();
+const DevinSessionOut = z
+  .object({
+    sessionId: z.string(),
+    cwd: z.string(),
+    model: z.union([z.string(), z.null()]).optional(),
+    resumed: z.boolean(),
+  })
+  .passthrough();
+const WorkdirOut = z
+  .object({
+    path: z.string(),
+    name: z.string(),
+    repo: z.boolean(),
+    current: z.boolean(),
+    sessionId: z.union([z.string(), z.null()]).optional(),
+  })
+  .passthrough();
+const cwd = z.union([z.string(), z.null()]).optional();
+const DevinConversationOut = z
+  .object({
+    sessionId: z.string(),
+    title: z.union([z.string(), z.null()]).optional(),
+    model: z.union([z.string(), z.null()]).optional(),
+    cwd: z.string(),
+    updatedAt: z.string(),
+  })
+  .passthrough();
+const DevinLoadIn = z
+  .object({
+    sessionId: z.string(),
+    cwd: z.union([z.string(), z.null()]).optional(),
+  })
+  .passthrough();
+const DevinStatusOut = z
+  .object({
+    cwd: z.string(),
+    sessionId: z.string(),
+    model: z.union([z.string(), z.null()]).optional(),
+    alive: z.boolean(),
+    resumed: z.boolean(),
+  })
+  .passthrough();
+const DevinChatIn = z
+  .object({ text: z.string(), cwd: z.union([z.string(), z.null()]).optional() })
+  .passthrough();
+const DevinChatOut = z
+  .object({
+    reply: z.string(),
+    model: z.union([z.string(), z.null()]).optional(),
+    timing: z
+      .union([z.object({}).partial().passthrough(), z.null()])
+      .optional(),
+  })
+  .passthrough();
+const DevinCancelIn = z
+  .object({ cwd: z.union([z.string(), z.null()]) })
+  .partial()
+  .passthrough();
+const StatusOut = z.object({ status: z.string() }).passthrough();
 const InstructionIn = z
   .object({
     instruction: z.string(),
@@ -42,7 +134,31 @@ const OutboxSendIn = z
 const OutboxSendOut = z
   .object({ status: z.string(), sentTo: z.string(), reply: z.string() })
   .passthrough();
-const TokenOut = z.object({ token: z.string() }).passthrough();
+const ProviderOut = z
+  .object({
+    provider: z.string(),
+    model: z.string(),
+    label: z.string(),
+    available: z.boolean(),
+  })
+  .passthrough();
+const ChatIn = z
+  .object({
+    system: z.string(),
+    messages: z.array(z.object({}).partial().passthrough()),
+    provider: z.union([z.string(), z.null()]).optional(),
+    model: z.union([z.string(), z.null()]).optional(),
+    tools: z.union([z.boolean(), z.null()]).optional(),
+    cwd: z.union([z.string(), z.null()]).optional(),
+  })
+  .passthrough();
+const LlmChatOut = z
+  .object({
+    reply: z.string(),
+    model: z.string(),
+    actions: z.array(z.string()).optional().default([]),
+  })
+  .passthrough();
 const TranscribeProviderOut = z
   .object({
     provider: z.string(),
@@ -65,139 +181,53 @@ const TranscribeOut = z
     segments: z.array(TranscribeSegmentOut),
   })
   .passthrough();
-const DevinStartIn = z
-  .object({ cwd: z.union([z.string(), z.null()]) })
+const TelegramWebhookIn = z
+  .object({ url: z.union([z.string(), z.null()]) })
   .partial()
   .passthrough();
-const DevinSessionOut = z
-  .object({
-    sessionId: z.string(),
-    cwd: z.string(),
-    model: z.union([z.string(), z.null()]).optional(),
-    resumed: z.boolean(),
-  })
-  .passthrough();
-const WorkdirOut = z
-  .object({
-    path: z.string(),
-    name: z.string(),
-    repo: z.boolean(),
-    current: z.boolean(),
-    sessionId: z.union([z.string(), z.null()]).optional(),
-  })
-  .passthrough();
-const DevinStatusOut = z
-  .object({
-    cwd: z.string(),
-    sessionId: z.string(),
-    model: z.union([z.string(), z.null()]).optional(),
-    alive: z.boolean(),
-    resumed: z.boolean(),
-  })
-  .passthrough();
-const DevinChatIn = z
-  .object({ text: z.string(), cwd: z.union([z.string(), z.null()]).optional() })
-  .passthrough();
-const DevinChatOut = z
-  .object({
-    reply: z.string(),
-    model: z.union([z.string(), z.null()]).optional(),
-    timing: z.unknown().optional(),
-  })
-  .passthrough();
-const DevinCancelIn = z
-  .object({ cwd: z.union([z.string(), z.null()]) })
-  .partial()
-  .passthrough();
-const StatusOut = z.object({ status: z.string() }).passthrough();
-const TranscriptIn = z
-  .object({
-    title: z.string(),
-    text: z.string(),
-    path: z.union([z.string(), z.null()]).optional(),
-  })
-  .passthrough();
-const ProviderOut = z
-  .object({
-    provider: z.string(),
-    model: z.string(),
-    label: z.string(),
-    available: z.boolean(),
-  })
-  .passthrough();
-const ChatIn = z
-  .object({
-    system: z.string(),
-    messages: z.array(z.object({}).partial().passthrough()),
-    provider: z.union([z.string(), z.null()]).optional(),
-    model: z.union([z.string(), z.null()]).optional(),
-  })
-  .passthrough();
-const LlmChatOut = z
-  .object({ reply: z.string(), model: z.string() })
-  .passthrough();
-const QuotaOut = z
-  .object({
-    tier: z.union([z.string(), z.null()]).optional(),
-    used: z.union([z.number(), z.null()]).optional(),
-    limit: z.union([z.number(), z.null()]).optional(),
-    remaining: z.number().int(),
-    resetsAt: z.union([z.number(), z.null()]).optional(),
-  })
-  .passthrough();
-const AgentOut = z.object({ agentId: z.string() }).passthrough();
-const SessionOut = z
-  .object({
-    id: z.string(),
-    title: z.string(),
-    text: z.string(),
-    createdAt: z.string(),
-  })
-  .passthrough();
-const SessionIn = z
-  .object({ title: z.string(), text: z.string() })
-  .passthrough();
+const telegram_set_webhook_api_telegram_set_webhook_post_Body = z.union([
+  TelegramWebhookIn,
+  z.null(),
+]);
 
 export const schemas = {
   NoteIn,
   PathOut,
   ValidationError,
   HTTPValidationError,
-  InstructionIn,
-  OutboxItem,
-  OutboxSendIn,
-  OutboxSendOut,
+  TranscriptIn,
+  SessionOut,
+  SessionIn,
   TokenOut,
-  TranscribeProviderOut,
-  Body_transcribe_api_transcribe_post,
-  TranscribeSegmentOut,
-  TranscribeOut,
+  QuotaOut,
+  AgentOut,
   DevinStartIn,
   DevinSessionOut,
   WorkdirOut,
+  cwd,
+  DevinConversationOut,
+  DevinLoadIn,
   DevinStatusOut,
   DevinChatIn,
   DevinChatOut,
   DevinCancelIn,
   StatusOut,
-  TranscriptIn,
+  InstructionIn,
+  OutboxItem,
+  OutboxSendIn,
+  OutboxSendOut,
   ProviderOut,
   ChatIn,
   LlmChatOut,
-  QuotaOut,
-  AgentOut,
-  SessionOut,
-  SessionIn,
+  TranscribeProviderOut,
+  Body_transcribe_api_transcribe_post,
+  TranscribeSegmentOut,
+  TranscribeOut,
+  TelegramWebhookIn,
+  telegram_set_webhook_api_telegram_set_webhook_post_Body,
 };
 
 const endpoints = makeApi([
-  {
-    method: "get",
-    path: "/",
-    alias: "index__get",
-    requestFormat: "json",
-    response: z.unknown(),
-  },
   {
     method: "get",
     path: "/api/agent",
@@ -242,6 +272,9 @@ const endpoints = makeApi([
       .object({
         reply: z.string(),
         model: z.union([z.string(), z.null()]).optional(),
+        timing: z
+          .union([z.object({}).partial().passthrough(), z.null()])
+          .optional(),
       })
       .passthrough(),
     errors: [
@@ -265,6 +298,74 @@ const endpoints = makeApi([
       },
     ],
     response: DevinSessionOut,
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/api/devin/session/load",
+    alias: "devin_session_load_api_devin_session_load_post",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: DevinLoadIn,
+      },
+    ],
+    response: DevinSessionOut,
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/api/devin/session/new",
+    alias: "devin_session_new_api_devin_session_new_post",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: DevinStartIn,
+      },
+    ],
+    response: DevinSessionOut,
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/api/devin/sessions",
+    alias: "devin_sessions_api_devin_sessions_get",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "cwd",
+        type: "Query",
+        schema: cwd,
+      },
+      {
+        name: "limit",
+        type: "Query",
+        schema: z.number().int().optional().default(50),
+      },
+    ],
+    response: z.array(DevinConversationOut),
     errors: [
       {
         status: 422,
@@ -306,6 +407,10 @@ const endpoints = makeApi([
         instruction: z.string(),
         status: z.string(),
         createdAt: z.string(),
+        sentTo: z.union([z.string(), z.null()]).optional(),
+        sentAt: z.union([z.string(), z.null()]).optional(),
+        reply: z.union([z.string(), z.null()]).optional(),
+        error: z.union([z.string(), z.null()]).optional(),
       })
       .passthrough(),
     errors: [
@@ -391,6 +496,10 @@ const endpoints = makeApi([
         instruction: z.string(),
         status: z.string(),
         createdAt: z.string(),
+        sentTo: z.union([z.string(), z.null()]).optional(),
+        sentAt: z.union([z.string(), z.null()]).optional(),
+        reply: z.union([z.string(), z.null()]).optional(),
+        error: z.union([z.string(), z.null()]).optional(),
       })
       .passthrough(),
     errors: [
@@ -496,6 +605,34 @@ const endpoints = makeApi([
         schema: HTTPValidationError,
       },
     ],
+  },
+  {
+    method: "post",
+    path: "/api/telegram/set-webhook",
+    alias: "telegram_set_webhook_api_telegram_set_webhook_post",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: telegram_set_webhook_api_telegram_set_webhook_post_Body,
+      },
+    ],
+    response: z.object({ status: z.string() }).passthrough(),
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/api/telegram/webhook",
+    alias: "telegram_webhook_api_telegram_webhook_post",
+    requestFormat: "json",
+    response: z.object({ status: z.string() }).passthrough(),
   },
   {
     method: "post",
