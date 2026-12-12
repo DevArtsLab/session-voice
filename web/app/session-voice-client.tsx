@@ -53,6 +53,8 @@ Goal: open with ONE sentence on what this session is actually about, then ask wh
 
 Rules: the session text is a transcript snapshot, chronological top to bottom. Work described as planned or future may already be done; do not present old plans as pending tasks. If asked about current state, say what you know rather than guessing.
 
+Tools: you are read-only. list_files browses directories, search_files finds text across the workspace by regex, read_file reads files and pages long ones via start_line. When the user asks about a folder, repo, or where something lives, call list_files or search_files first instead of asking for exact paths. For ANY file change or command, hand it to the Devin coding agent with send_instruction and say it is queued awaiting approval, never that it ran. When the user asks what happened to an instruction, call outbox_status and report its status and Devin's reply. If no tool was called, do not claim an action happened.
+
 Session title: ${s.title}
 
 Session content:
@@ -247,6 +249,62 @@ export default function SessionVoiceClient() {
     setStatus("Ended");
   }
 
+  async function startCodeConversation() {
+    const b = await bv();
+    if (conversationRef.current) await conversationRef.current.endSession();
+    stopBrowserVoice();
+    if (!b.SpeechRecognition || !window.speechSynthesis) {
+      setStatus(
+        "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).",
+      );
+      return;
+    }
+    const brain = currentBrain();
+    if (brain.provider !== "openrouter") {
+      setStatus("Pick an OpenRouter model in the brain dropdown for voice coding.");
+      return;
+    }
+    const cwd = devinCwdRef.current;
+    const repoName = cwd.split("/").filter(Boolean).pop() || cwd;
+    browserRunningRef.current = true;
+    setEndVisible(true);
+    convTitleRef.current = `voice code ${repoName}`;
+    convPathRef.current = null;
+    convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
+    const system = `You are a coding agent in a live voice conversation.
+
+Working directory: ${cwd} (repo: ${repoName}). Paths for read_file and write_file are relative to this repo unless absolute.
+
+Rules for every reply: plain spoken English, at most 3 sentences, no markdown or code blocks, describe code in words, one short line about what you are doing before long work.
+
+Tools: you are read-only. list_files browses directories, search_files finds text by regex, read_file reads files and pages long ones via start_line. For ANY file change or command, call send_instruction with session "${repoName}" and say it is queued awaiting approval, never that it ran. When asked what happened to an instruction, call outbox_status and report status and reply. Never claim an action you did not perform via a tool.`;
+    const opts = { ...brain, tools: true, cwd };
+    const messages: { role: string; content: string }[] = [];
+    try {
+      const opening = await b.ask(
+        system,
+        [
+          {
+            role: "user",
+            content: `Say ready and name the repo you are working in (${repoName}).`,
+          },
+        ],
+        opts,
+      );
+      messages.push({ role: "assistant", content: opening });
+      await voiceLoop(opening, async (heard) => {
+        messages.push({ role: "user", content: heard });
+        const r = await b.ask(system, messages, opts);
+        messages.push({ role: "assistant", content: r });
+        return r;
+      });
+    } catch (e: any) {
+      setStatus(`Error: ${e?.message || e}`);
+    }
+    browserRunningRef.current = false;
+    setEndVisible(false);
+  }
+
   async function startBrowserConversation(session: Session) {
     const b = await bv();
     if (conversationRef.current) await conversationRef.current.endSession();
@@ -282,7 +340,10 @@ export default function SessionVoiceClient() {
       messages.push({ role: "assistant", content: opening });
       await voiceLoop(opening, async (heard) => {
         messages.push({ role: "user", content: heard });
-        const r = await b.ask(system, messages, currentBrain());
+        const r = await b.ask(system, messages, {
+          ...currentBrain(),
+          tools: true,
+        });
         messages.push({ role: "assistant", content: r });
         return r;
       });
@@ -317,7 +378,10 @@ export default function SessionVoiceClient() {
       const t = d.timing;
       if (t) {
         rows.push(
-          { label: "network/http overhead", ms: Math.max(0, clientMs - (t.totalMs || 0) - (t.lockWaitMs || 0)) },
+          {
+            label: "network/http overhead",
+            ms: Math.max(0, clientMs - (t.totalMs || 0) - (t.lockWaitMs || 0)),
+          },
           { label: "server prompt total", ms: t.totalMs ?? null },
           { label: "prompt lock wait", ms: t.lockWaitMs ?? null },
           { label: "event preflight", ms: t.preflightMs ?? null },
@@ -789,6 +853,14 @@ export default function SessionVoiceClient() {
                     ? "Stop voice chat"
                     : "Start voice chat"}
               </Button>
+              <Button
+                className="sm:shrink-0"
+                variant="outline"
+                title="Talk and edit this repo with the OpenRouter brain picked below"
+                onClick={() => startCodeConversation()}
+              >
+                Voice code
+              </Button>
               <div className="flex min-w-0 flex-1 gap-2">
                 <Input
                   className="min-w-0 flex-1"
@@ -800,11 +872,7 @@ export default function SessionVoiceClient() {
                     if (e.key === "Enter") void sendDevinText();
                   }}
                 />
-                <Button
-                  variant="outline"
-                  disabled={devinBusy}
-                  onClick={sendDevinText}
-                >
+                <Button variant="outline" disabled={devinBusy} onClick={sendDevinText}>
                   Send
                 </Button>
               </div>
@@ -834,7 +902,10 @@ export default function SessionVoiceClient() {
                     </AccordionTrigger>
                     <AccordionContent className="grid w-full gap-1 pb-1">
                       {devinTimings.map((row) => (
-                        <div key={row.id} className="flex justify-between gap-4 font-mono">
+                        <div
+                          key={row.id}
+                          className="flex justify-between gap-4 font-mono"
+                        >
                           <span className="min-w-0 truncate">{row.label}</span>
                           <span>{row.ms == null ? "-" : `${row.ms} ms`}</span>
                         </div>
