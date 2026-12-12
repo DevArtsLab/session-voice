@@ -1,0 +1,361 @@
+import json
+import os
+import re
+from pathlib import Path
+
+import httpx
+from fastapi import APIRouter, HTTPException
+
+from models import ChatIn, LlmChatOut, ProviderOut
+from outbox import _outbox_enqueue
+from store import OUTBOX_FILE, _repos_root, read_json
+
+router = APIRouter()
+
+
+def llm_providers_list():
+    return {
+        "openrouter": {
+            "base": os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1"),
+            "key": os.getenv("LLM_API_KEY") or os.getenv("OPENROUTER_API_KEY"),
+        },
+        "ollama": {
+            "base": os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
+            "key": "ollama",
+        },
+    }
+
+
+def openrouter_models():
+    env = os.getenv("LLM_MODELS") or os.getenv("LLM_MODEL") or "openai/gpt-4o-mini"
+    return [m.strip() for m in env.split(",") if m.strip()]
+
+
+def ollama_models():
+    host = llm_providers_list()["ollama"]["base"].removesuffix("/v1")
+    try:
+        r = httpx.get(f"{host}/api/tags", timeout=2)
+        return [m["name"] for m in r.json().get("models", [])]
+    except Exception:
+        return []
+
+
+@router.get("/api/llm/providers", response_model=list[ProviderOut])
+def llm_providers():
+    cfg = llm_providers_list()
+    out = [
+        {
+            "provider": "openrouter",
+            "model": m,
+            "label": f"OpenRouter: {m}",
+            "available": bool(cfg["openrouter"]["key"]),
+        }
+        for m in openrouter_models()
+    ]
+    running = ollama_models()
+    if running:
+        out += [{"provider": "ollama", "model": m, "label": f"Ollama: {m}", "available": True} for m in running]
+    else:
+        out.append(
+            {
+                "provider": "ollama",
+                "model": "",
+                "label": "Ollama: not running",
+                "available": False,
+            }
+        )
+    return out
+
+
+LLM_TOOL_MAX_ROUNDS = 6
+_LLM_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read a file under the workspace root by line range. Returns the requested lines plus total line count; page large files by raising start_line.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Path relative to the working directory"},
+                    "start_line": {"type": "integer", "description": "1-based line to start from; default 1"},
+                    "max_lines": {"type": "integer", "description": "Lines to return; default 200, max 500"},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_files",
+            "description": "List entries in a directory under the workspace root. Names of directories end with /. Use to browse folders and discover file paths before reading. Returns at most 200 entries.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Directory path relative to the working directory; use . for the working directory itself",
+                    }
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_files",
+            "description": "Search file contents under the workspace root with a regular expression. Returns matches as path:line: text, at most 100 matches. Use to find where something is defined, used, or mentioned.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Regular expression to search for"},
+                    "path": {
+                        "type": "string",
+                        "description": "Directory or file to search, relative to the working directory; default .",
+                    },
+                },
+                "required": ["pattern"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "outbox_status",
+            "description": "Check what happened to instructions handed to the Devin agent. Returns recent outbox items with status (queued, approved, processing, sent, failed), the reply Devin gave, and any error. Use after send_instruction when the user asks what happened.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_instruction",
+            "description": "Queue a coding instruction for the Devin agent working in a named repository directory. Use for anything beyond a trivial local edit. Delivery needs the user's approval; say it is queued, never that it ran.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "session": {"type": "string", "description": "Name of the target repository directory"},
+                    "instruction": {"type": "string", "description": "The instruction to run"},
+                },
+                "required": ["session", "instruction"],
+            },
+        },
+    },
+]
+
+
+def _llm_tool_path(raw: str, base: Path) -> Path:
+    p = Path(raw)
+    p = p if p.is_absolute() else base / p
+    resolved = p.resolve()
+    root = _repos_root()
+    if resolved != root and root not in resolved.parents:
+        raise ValueError(f"path outside workspace root: {raw}")
+    return resolved
+
+
+_SEARCH_SKIP_DIRS = {
+    ".git",
+    "node_modules",
+    "dist",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".next",
+    ".turbo",
+    ".wrangler",
+    ".playwright-mcp",
+}
+
+
+def _iter_search_files(root: Path):
+    if root.is_file():
+        yield root
+        return
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in _SEARCH_SKIP_DIRS]
+        for fn in filenames:
+            yield Path(dirpath) / fn
+
+
+def _search_files(root: Path, pattern: str) -> str:
+    try:
+        rx = re.compile(pattern)
+    except re.error as e:
+        return json.dumps({"error": f"bad regex: {e}"})
+    matches: list[str] = []
+    truncated = False
+    for fp in _iter_search_files(root):
+        try:
+            if fp.stat().st_size > 512_000:
+                continue
+            text = fp.read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        per_file = 0
+        for i, line in enumerate(text.splitlines(), 1):
+            if rx.search(line):
+                matches.append(f"{fp.relative_to(_repos_root())}:{i}: {line.strip()[:200]}")
+                per_file += 1
+            if per_file >= 5 or len(matches) >= 100:
+                break
+        if len(matches) >= 100:
+            truncated = True
+            break
+    return json.dumps({"matches": matches, "truncated": truncated})
+
+
+def _llm_tool_run(name: str, args: dict, base: Path) -> str:
+    if name == "read_file":
+        p = _llm_tool_path(str(args.get("path", "")), base)
+        if not p.is_file():
+            return json.dumps({"error": f"not a file: {args.get('path')}"})
+        try:
+            lines = p.read_text().splitlines()
+        except UnicodeDecodeError:
+            return json.dumps({"error": f"binary or unreadable file: {args.get('path')}"})
+        start = max(1, int(args.get("start_line") or 1))
+        limit = min(500, max(1, int(args.get("max_lines") or 200)))
+        chunk = lines[start - 1 : start - 1 + limit]
+        return json.dumps(
+            {
+                "path": str(p),
+                "start_line": start,
+                "returned_lines": len(chunk),
+                "total_lines": len(lines),
+                "more": start - 1 + limit < len(lines),
+                "content": "\n".join(chunk),
+            }
+        )
+    if name == "search_files":
+        p = _llm_tool_path(str(args.get("path") or "."), base)
+        if not p.exists():
+            return json.dumps({"error": f"no such path: {args.get('path')}"})
+        return _search_files(p, str(args.get("pattern", "")))
+    if name == "list_files":
+        p = _llm_tool_path(str(args.get("path") or "."), base)
+        if not p.is_dir():
+            return json.dumps({"error": f"not a directory: {args.get('path')}"})
+        entries = sorted(e.name + ("/" if e.is_dir() else "") for e in p.iterdir())
+        return json.dumps({"path": str(p), "entries": entries[:200], "truncated": len(entries) > 200})
+    if name == "outbox_status":
+        items = read_json(OUTBOX_FILE, [])[-10:]
+        return json.dumps(
+            {
+                "items": [
+                    {
+                        k: i.get(k)
+                        for k in ("id", "session", "instruction", "status", "sentTo", "sentAt", "reply", "error")
+                    }
+                    for i in items
+                ]
+            }
+        )
+    if name == "send_instruction":
+        session = str(args.get("session", "")).strip()
+        instruction = str(args.get("instruction", "")).strip()
+        if not session or not instruction:
+            return json.dumps({"error": "session and instruction required"})
+        item = _outbox_enqueue(session, instruction)
+        return json.dumps({"queued": item["id"], "session": session, "note": "queued; runs after user approval"})
+    return json.dumps({"error": f"unknown tool {name}"})
+
+
+def _llm_tool_loop(cfg: dict, model: str, msgs: list[dict], base: Path) -> tuple[str, list[str]]:
+    actions: list[str] = []
+    for _ in range(LLM_TOOL_MAX_ROUNDS):
+        r = httpx.post(
+            f"{cfg['base']}/chat/completions",
+            headers={"Authorization": f"Bearer {cfg['key']}"},
+            json={"model": model, "temperature": 0.4, "messages": msgs, "tools": _LLM_TOOLS},
+            timeout=120,
+        )
+        if r.status_code != 200:
+            raise HTTPException(status_code=502, detail=r.text[:500])
+        try:
+            msg = r.json()["choices"][0]["message"]
+        except (ValueError, KeyError, IndexError, TypeError):
+            raise HTTPException(status_code=502, detail=f"malformed openrouter response: {r.text[:300]}")
+        calls = msg.get("tool_calls") or []
+        if not calls:
+            return (msg.get("content") or "").strip(), actions
+        msgs.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")})
+        for call in calls:
+            fn = call.get("function", {})
+            name = fn.get("name", "?")
+            try:
+                args = json.loads(fn.get("arguments") or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            try:
+                result = _llm_tool_run(name, args, base)
+            except Exception as e:
+                result = json.dumps({"error": str(e)[:300]})
+            actions.append(name)
+            msgs.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": result})
+    raise HTTPException(status_code=502, detail="tool loop exceeded max rounds")
+
+
+@router.post("/api/llm/chat", response_model=LlmChatOut)
+def llm_chat(body: ChatIn):
+    pid = body.provider or "openrouter"
+    cfg = llm_providers_list().get(pid)
+    if not cfg:
+        raise HTTPException(status_code=400, detail=f"unknown provider {pid!r}")
+    if pid == "openrouter":
+        model = body.model or openrouter_models()[0]
+    else:
+        model = body.model or os.getenv("OLLAMA_MODEL") or (ollama_models() or [None])[0]
+        if not model:
+            raise HTTPException(
+                status_code=503,
+                detail="ollama not reachable and no OLLAMA_MODEL set",
+            )
+    if not cfg["key"]:
+        raise HTTPException(
+            status_code=503,
+            detail="no LLM key: set LLM_API_KEY or OPENROUTER_API_KEY",
+        )
+    msgs = [{"role": "system", "content": body.system}] + body.messages
+    if body.tools:
+        if pid != "openrouter":
+            raise HTTPException(status_code=400, detail="tools only supported on openrouter")
+        base = _llm_tool_path(".", _repos_root() / (body.cwd or "."))
+        reply, actions = _llm_tool_loop(cfg, model, msgs, base)
+        return {"reply": reply, "model": model, "actions": actions}
+    try:
+        if pid == "ollama":
+            host = cfg["base"].removesuffix("/v1")
+            r = httpx.post(
+                f"{host}/api/chat",
+                json={
+                    "model": model,
+                    "stream": False,
+                    "think": False,
+                    "messages": msgs,
+                },
+                timeout=120,
+            )
+        else:
+            r = httpx.post(
+                f"{cfg['base']}/chat/completions",
+                headers={"Authorization": f"Bearer {cfg['key']}"},
+                json={
+                    "model": model,
+                    "temperature": 0.4,
+                    "messages": msgs,
+                },
+                timeout=120,
+            )
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"{pid} unreachable: {e}")
+    if r.status_code != 200:
+        raise HTTPException(status_code=502, detail=r.text[:500])
+    try:
+        d = r.json()
+        content = d["message"]["content"] if pid == "ollama" else d["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise HTTPException(status_code=502, detail=f"malformed {pid} response: {r.text[:300]}")
+    return {"reply": content, "model": model}

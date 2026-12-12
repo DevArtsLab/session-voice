@@ -1,6 +1,6 @@
 # Agent Guide
 
-Voice companion for long sessions: FastAPI backend, static HTML frontend, ElevenLabs Conversational AI + Scribe realtime STT. Setup and run: README.md.
+Voice companion for long sessions: FastAPI backend, static HTML frontend, ElevenLabs Conversational AI + Scribe realtime STT. Setup and run: README.md. `app.py` is the composition root (bootstrap + lifespan + middleware); domain code lives in `voice` (ElevenLabs agent), `devin_api`/`devin_runtime` (ACP bridges), `outbox` (instruction queue), `llm` (providers + tool loop), `transcribe`, `telegram_api`, `files_api` (notes/transcripts/sessions), `models`, `auth`, `store` (paths + JSON helpers).
 
 ## Response style
 
@@ -19,7 +19,7 @@ Voice companion for long sessions: FastAPI backend, static HTML frontend, Eleven
 - `truststore.inject_into_ssl()` must precede the `elevenlabs` import (corp TLS interception)
 - `load_dotenv(".env.local")` must precede `from elevenlabs import ElevenLabs` (key read at import time)
 - `.env.local` is untracked local configuration; it may be a real file or a user-managed symlink
-- Agent id cached in `data/agent.json`; bump `config_version` in `app.py` to force a config update
+- Agent id cached in `data/agent.json`; bump `AGENT_CONFIG_VERSION` in `voice.py` to force a config update
 - `notes/`, `data/`, `transcripts/` are agent/user runtime output, all gitignored; tracked docs live in `docs/`
 - Browser-speech paths (no ElevenLabs credits): Web Speech API + `/api/llm/chat`; the vinext app in `web/` is the only frontend
 - Local STT: `POST /api/transcribe` (multipart audio) runs faster-whisper locally — lazy-loads `WHISPER_MODEL` (default `base`) on first call, `pip install faster-whisper` required. `/api/transcribe/providers` reports availability; the transcribe page cycles MediaRecorder every 8s for near-realtime output

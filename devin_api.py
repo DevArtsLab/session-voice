@@ -1,0 +1,217 @@
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
+
+from devin_bridge import AcpBridge, AcpError
+from devin_runtime import (
+    _bridges_lock,
+    _devin_bridge_for,
+    _devin_bridges,
+    _devin_db_query,
+    _devin_remember,
+    _devin_session_row,
+    _same_dir,
+)
+from models import (
+    DevinCancelIn,
+    DevinChatIn,
+    DevinChatOut,
+    DevinConversationOut,
+    DevinLoadIn,
+    DevinSessionOut,
+    DevinStartIn,
+    DevinStatusOut,
+    StatusOut,
+    WorkdirOut,
+)
+from store import APP_ROOT, DEVIN_SESSIONS_FILE, _repos_root, read_json
+
+router = APIRouter()
+
+
+@router.post("/api/devin/session", status_code=201, response_model=DevinSessionOut)
+def devin_session(body: DevinStartIn):
+    bridge = _devin_bridge_for(body.cwd)
+    return {
+        "sessionId": bridge.session_id,
+        "cwd": bridge.cwd,
+        "model": bridge.model,
+        "resumed": getattr(bridge, "resumed", False),
+    }
+
+
+@router.get("/api/devin/workdirs", response_model=list[WorkdirOut])
+def devin_workdirs():
+    cwd = APP_ROOT
+    root = _repos_root()
+    saved = read_json(DEVIN_SESSIONS_FILE, {})
+    candidates = {cwd, root.resolve()}
+    try:
+        if root.is_dir():
+            candidates.update(p.resolve() for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
+    except OSError:
+        pass
+    dirs = []
+    for p in candidates:
+        is_repo = (p / ".git").exists()
+        entry = saved.get(str(p))
+        if p != cwd and not is_repo and not entry:
+            continue
+        dirs.append(
+            {
+                "path": str(p),
+                "name": p.name,
+                "repo": is_repo,
+                "current": p == cwd,
+                "sessionId": entry["sessionId"] if entry else None,
+            }
+        )
+    dirs.sort(key=lambda d: (d["name"].casefold(), d["name"]))
+    return dirs
+
+
+@router.get("/api/devin/sessions", response_model=list[DevinConversationOut])
+def devin_sessions(cwd: str | None = None, limit: int = 50):
+    limit = max(1, min(limit, 200))
+    rows = _devin_db_query(
+        "SELECT id, title, model, working_directory, last_activity_at"
+        " FROM sessions WHERE hidden = 0"
+        " ORDER BY last_activity_at DESC LIMIT ?",
+        (limit * 4 if cwd else limit,),
+    )
+    out = []
+    for sid, title, model, wd, ts in rows:
+        if cwd and not _same_dir(wd, cwd):
+            continue
+        if ts and ts > 1e11:
+            ts = ts / 1000
+        out.append(
+            {
+                "sessionId": sid,
+                "title": title,
+                "model": model,
+                "cwd": wd,
+                "updatedAt": datetime.fromtimestamp(ts or 0, timezone.utc).isoformat(),
+            }
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+@router.post("/api/devin/session/load", response_model=DevinSessionOut)
+def devin_session_load(body: DevinLoadIn):
+    row = _devin_session_row(body.sessionId)
+    base = (row[0] if row else None) or body.cwd
+    d = Path(base).expanduser().resolve() if base else APP_ROOT
+    if not d.is_dir():
+        raise HTTPException(status_code=400, detail=f"not a directory: {d}")
+    key = str(d)
+    with _bridges_lock:
+        bridge = _devin_bridges.get(key)
+        if bridge and bridge.alive and bridge.session_id == body.sessionId:
+            return {
+                "sessionId": bridge.session_id,
+                "cwd": bridge.cwd,
+                "model": bridge.model,
+                "resumed": True,
+            }
+        try:
+            if bridge and bridge.alive:
+                try:
+                    bridge.load_session(body.sessionId)
+                except AcpError:
+                    bridge.close()
+                    _devin_bridges.pop(key, None)
+                    bridge = None
+            if not bridge:
+                bridge = AcpBridge(key)
+                bridge.load_session(body.sessionId)
+                _devin_bridges[key] = bridge
+            bridge.resumed = True
+            _devin_remember(bridge)
+        except (AcpError, OSError) as e:
+            raise HTTPException(status_code=502, detail=f"devin acp load failed: {e}")
+    return {
+        "sessionId": bridge.session_id,
+        "cwd": bridge.cwd,
+        "model": bridge.model,
+        "resumed": True,
+    }
+
+
+@router.post("/api/devin/session/new", status_code=201, response_model=DevinSessionOut)
+def devin_session_new(body: DevinStartIn):
+    d = Path(body.cwd).expanduser().resolve() if body.cwd else APP_ROOT
+    if not d.is_dir():
+        raise HTTPException(status_code=400, detail=f"not a directory: {d}")
+    key = str(d)
+    with _bridges_lock:
+        bridge = _devin_bridges.get(key)
+        try:
+            if not bridge or not bridge.alive:
+                bridge = AcpBridge(key)
+                _devin_bridges[key] = bridge
+            bridge.new_session()
+            bridge.resumed = False
+            _devin_remember(bridge)
+        except (AcpError, OSError) as e:
+            raise HTTPException(status_code=502, detail=f"devin acp failed: {e}")
+    return {
+        "sessionId": bridge.session_id,
+        "cwd": bridge.cwd,
+        "model": bridge.model,
+        "resumed": False,
+    }
+
+
+@router.get("/api/devin/status", response_model=list[DevinStatusOut])
+def devin_status():
+    with _bridges_lock:
+        bridges = list(_devin_bridges.items())
+    return [
+        {
+            "cwd": k,
+            "sessionId": b.session_id,
+            "model": b.model,
+            "alive": b.alive,
+            "resumed": getattr(b, "resumed", False),
+        }
+        for k, b in bridges
+    ]
+
+
+@router.post("/api/devin/chat", response_model=DevinChatOut)
+def devin_chat(body: DevinChatIn):
+    if body.cwd:
+        bridge = _devin_bridge_for(body.cwd)
+    else:
+        with _bridges_lock:
+            bridge = next(iter(_devin_bridges.values()), None)
+        if not bridge or not bridge.alive:
+            raise HTTPException(
+                status_code=400,
+                detail="no live devin session; POST /api/devin/session first or pass cwd",
+            )
+    try:
+        r = bridge.prompt(body.text)
+        r["model"] = bridge.model
+        _devin_remember(bridge)
+        return r
+    except AcpError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/api/devin/cancel", response_model=StatusOut)
+def devin_cancel(body: DevinCancelIn):
+    with _bridges_lock:
+        if body.cwd:
+            d = Path(body.cwd).expanduser().resolve()
+            bridge = _devin_bridges.get(str(d))
+        else:
+            bridge = next(iter(_devin_bridges.values()), None)
+    if not bridge or not bridge.alive:
+        raise HTTPException(status_code=404, detail="no live devin session")
+    bridge.cancel()
+    return {"status": "cancel sent"}
