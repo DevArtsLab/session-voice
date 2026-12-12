@@ -5,15 +5,15 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 
 from models import NoteIn, PathOut, SessionIn, SessionOut, TranscriptIn
-from store import SESSIONS_FILE, read_json, slugify, write_json
+from store import NOTES_DIR, SESSIONS_FILE, TRANSCRIPTS_DIR, read_json, slugify, write_json
 
 router = APIRouter()
 
 
 @router.post("/api/notes", status_code=201, response_model=PathOut)
 def save_note(body: NoteIn):
-    notes_dir = Path("notes")
-    notes_dir.mkdir(exist_ok=True)
+    NOTES_DIR.mkdir(exist_ok=True)
+    notes_dir = NOTES_DIR
     ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     path = notes_dir / f"{ts}-{slugify(body.title)}.md"
     path.write_text(f"# {body.title}\n\n{body.text}\n")
@@ -22,8 +22,8 @@ def save_note(body: NoteIn):
 
 @router.post("/api/transcripts", status_code=201, response_model=PathOut)
 def save_transcript(body: TranscriptIn):
-    transcripts_dir = Path("transcripts")
-    transcripts_dir.mkdir(exist_ok=True)
+    TRANSCRIPTS_DIR.mkdir(exist_ok=True)
+    transcripts_dir = TRANSCRIPTS_DIR
     if body.path:
         existing = transcripts_dir / Path(body.path).name
         if existing.suffix == ".md" and existing.exists():

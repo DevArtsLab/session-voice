@@ -4,6 +4,9 @@ from pathlib import Path
 
 APP_ROOT = Path(__file__).resolve().parent
 DATA_DIR = APP_ROOT / "data"
+NOTES_DIR = APP_ROOT / "notes"
+TRANSCRIPTS_DIR = APP_ROOT / "transcripts"
+PERMISSION_MODE_FILE = DATA_DIR / "permission-mode.txt"
 SESSIONS_FILE = DATA_DIR / "sessions.json"
 AGENT_FILE = DATA_DIR / "agent.json"
 OUTBOX_FILE = DATA_DIR / "outbox.json"
