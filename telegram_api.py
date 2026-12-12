@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from devin_runtime import _devin_bridge_for
 from models import StatusOut, TelegramWebhookIn
+from store import DATA_DIR, PERMISSION_MODE_FILE
 from transcribe import _transcribe_bytes, whisper_available
 
 router = APIRouter()
@@ -140,7 +141,7 @@ def _perm_hook(params, options):
 
 def _perm_mode_apply(b) -> None:
     try:
-        saved = Path("data/permission-mode.txt").read_text().strip()
+        saved = PERMISSION_MODE_FILE.read_text().strip()
     except Exception:
         saved = ""
     b.permission_mode = saved or b.permission_mode
@@ -193,8 +194,8 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
             b.permission_mode = _MODE_COMMANDS[cmd]
             b.permission_hook = _perm_hook
             try:
-                Path("data").mkdir(exist_ok=True)
-                Path("data/permission-mode.txt").write_text(_MODE_COMMANDS[cmd])
+                DATA_DIR.mkdir(exist_ok=True)
+                PERMISSION_MODE_FILE.write_text(_MODE_COMMANDS[cmd])
             except Exception:
                 pass
             _tg_say(chat_id, f"permission mode: {_MODE_COMMANDS[cmd]}")
