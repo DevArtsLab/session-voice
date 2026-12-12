@@ -16,7 +16,7 @@ Keep a persistent voice channel to a Devin session while working away from the k
 
 ## Positioning
 
-Two surfaces, one engine. `app.py` (FastAPI) owns all state and integrations: ElevenLabs Conversational AI + Scribe realtime STT, browser Web Speech fallbacks, `devin acp` subprocess bridges, outbox, transcripts. The `web/` app (vinext + Cloudflare, shadcn pattern) is the only frontend over `/api/*`.
+Two surfaces, one engine. The FastAPI backend (`app.py` wiring domain routers) owns all state and integrations: ElevenLabs Conversational AI + Scribe realtime STT, browser Web Speech fallbacks, `devin acp` subprocess bridges, outbox, transcripts. The `web/` app (vinext + Cloudflare, shadcn pattern) is the only frontend over `/api/*`.
 
 ## Operating Context
 
@@ -32,7 +32,7 @@ Two surfaces, one engine. `app.py` (FastAPI) owns all state and integrations: El
 - Voice replies are spoken, not read: 1-3 short sentences, no lists or dumps in TTS paths (AGENTS.md response style is contract, not preference).
 - ElevenLabs quota is finite: always keep the free browser-STT/Discuss paths working; `/api/quota` at 0 must degrade, not break.
 - `web/` only talks to `app.py` through `/api/*`: frontend never touches ElevenLabs, Devin, or the filesystem directly.
-- Response parsing is typed: `lib/api.ts` zod schemas are the contract for every endpoint; no untyped fetch.
+- Response parsing is typed: `web/lib/api.ts` re-exports zod schemas generated into `web/lib/api.gen.ts` from the OpenAPI spec; no untyped fetch.
 
 ## Brand Commitments
 
