@@ -26,7 +26,7 @@ Voice front-end for Devin, session reader, and live transcription:
 
 ## Stack
 
-- Backend: FastAPI + uvicorn in `app.py`.
+- Backend: FastAPI + uvicorn. `app.py` bootstraps and wires routers: `voice`, `devin_api`, `outbox`, `llm`, `transcribe`, `telegram_api`, `files_api`; shared state in `store`, `devin_runtime`, `auth`, `models`.
 - Backend ownership: state, credentials, Devin ACP bridges, outbox delivery, notes, transcripts.
 - Devin bridge: `devin_bridge.py` wraps `devin acp` as newline-delimited JSON-RPC over stdio.
 - Frontend: vinext app in `web/`; only browser UI.
