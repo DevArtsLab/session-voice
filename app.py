@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,21 @@ truststore.inject_into_ssl()
 APP_ROOT = Path(__file__).resolve().parent
 load_dotenv(APP_ROOT / ".env.local")
 
+from secretstore import resolve_into_environ
+
+_from_keychain = resolve_into_environ(
+    [
+        "ELEVENLABS_API_KEY",
+        "LLM_API_KEY",
+        "OPENROUTER_API_KEY",
+        "SESSION_VOICE_TOKEN",
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_WEBHOOK_SECRET",
+    ]
+)
+if _from_keychain:
+    print(f"secrets resolved from keychain: {', '.join(_from_keychain)}")
+
 from elevenlabs import ElevenLabs
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
@@ -36,6 +52,10 @@ SESSIONS_FILE = DATA_DIR / "sessions.json"
 AGENT_FILE = DATA_DIR / "agent.json"
 OUTBOX_FILE = DATA_DIR / "outbox.json"
 DEVIN_SESSIONS_FILE = DATA_DIR / "devin-sessions.json"
+DEVIN_CLI_DB = Path(
+    os.getenv("DEVIN_SESSIONS_DB")
+    or Path(os.getenv("DEVIN_SESSIONS_DIR", Path.home() / ".local/share/devin/cli")) / "sessions.db"
+)
 DATA_DIR.mkdir(exist_ok=True)
 
 client = ElevenLabs()
@@ -224,6 +244,14 @@ class DevinStatusOut(BaseModel):
     resumed: bool
 
 
+class DevinConversationOut(BaseModel):
+    sessionId: str
+    title: str | None = None
+    model: str | None = None
+    cwd: str
+    updatedAt: str
+
+
 class DevinChatOut(BaseModel):
     model_config = ConfigDict(extra="allow")
     reply: str
@@ -241,6 +269,7 @@ class ProviderOut(BaseModel):
 class LlmChatOut(BaseModel):
     reply: str
     model: str
+    actions: list[str] = []
 
 
 class QuotaOut(BaseModel):
@@ -297,12 +326,10 @@ def _repos_root() -> Path:
 
 @asynccontextmanager
 async def lifespan(_app):
-    if not AUTH_TOKEN:
-        print(
-            "WARNING: SESSION_VOICE_TOKEN is unset - /api/ endpoints are open. "
-            "Only localhost clients are allowed; remote requests will be refused. "
-            "Set a token (see serve-lan.sh) before exposing this server on a network."
-        )
+    if AUTH_MODE == "local":
+        print("WARNING: AUTH_MODE=local - /api/ endpoints accept loopback clients only.")
+    elif AUTH_MODE == "token" and not AUTH_TOKEN:
+        print("WARNING: SESSION_VOICE_TOKEN is unset; set it (see serve-lan.sh) before exposing this server.")
     _outbox_reset_stale()
     threading.Thread(target=_outbox_worker, daemon=True).start()
     yield
@@ -320,10 +347,23 @@ if AUTH_TOKEN and not re.fullmatch(r"[ -~]+", AUTH_TOKEN):
 
 CF_ACCESS_TEAM = os.getenv("CF_ACCESS_TEAM_DOMAIN")
 CF_ACCESS_AUD = os.getenv("CF_ACCESS_AUD")
-_access_jwks = (
-    jwt.PyJWKClient(f"https://{CF_ACCESS_TEAM}/cdn-cgi/access/certs") if CF_ACCESS_TEAM and CF_ACCESS_AUD else None
-)
+
+# Declared auth mode: access (Cloudflare Access JWT), token (bearer), or
+# local (loopback only). Missing config hard-fails rather than downgrading.
+AUTH_MODE = os.getenv("AUTH_MODE", "").strip().lower()
+if not AUTH_MODE:
+    AUTH_MODE = "access" if CF_ACCESS_TEAM and CF_ACCESS_AUD else ("token" if AUTH_TOKEN else "local")
+if AUTH_MODE not in {"access", "token", "local"}:
+    raise RuntimeError(f"unknown AUTH_MODE {AUTH_MODE!r}: expected access, token, or local")
+if AUTH_MODE == "access" and not (CF_ACCESS_TEAM and CF_ACCESS_AUD):
+    raise RuntimeError("AUTH_MODE=access requires CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD")
+if AUTH_MODE == "token" and not AUTH_TOKEN:
+    raise RuntimeError("AUTH_MODE=token requires SESSION_VOICE_TOKEN")
+print(f"auth mode: {AUTH_MODE}")
+
+_access_jwks = jwt.PyJWKClient(f"https://{CF_ACCESS_TEAM}/cdn-cgi/access/certs") if AUTH_MODE == "access" else None
 _LOOPBACK = ("127.0.0.1", "::1", "localhost")
+_AUTH_EXEMPT = {"/api/telegram/webhook"}  # exact match; enforces its own TELEGRAM_WEBHOOK_SECRET
 
 
 def _cf_access_ok(token: str) -> bool:
@@ -348,29 +388,42 @@ def _cf_access_ok(token: str) -> bool:
     return True
 
 
+def _auth_deny(request: Request, status: int, detail: str, reason: str) -> JSONResponse:
+    client = request.client.host if request.client else "-"
+    via_cf = "cf-connecting-ip" in request.headers
+    print(f"auth deny: mode={AUTH_MODE} path={request.url.path} client={client} via_cf={via_cf} reason={reason}")
+    return JSONResponse({"detail": detail}, status_code=status)
+
+
 @app.middleware("http")
 async def _require_token(request: Request, call_next):
     path = request.url.path
-    if not path.startswith("/api/"):
-        return await call_next(request)
-    # Exact match: a prefix would also exempt set-webhook, which needs auth.
-    if path == "/api/telegram/webhook":
-        return await call_next(request)
-    token = request.headers.get("cf-access-jwt-assertion")
-    if _access_jwks is not None and token and await asyncio.to_thread(_cf_access_ok, token):
+    if not path.startswith("/api/") or path in _AUTH_EXEMPT:
         return await call_next(request)
     client = request.client.host if request.client else ""
     # cloudflared dials from loopback, so tunnel traffic only shows via this header.
     via_cf = "cf-connecting-ip" in request.headers
-    if AUTH_TOKEN:
-        if request.headers.get("authorization") != f"Bearer {AUTH_TOKEN}":
-            return JSONResponse({"detail": "unauthorized"}, status_code=401)
-    elif via_cf or client not in _LOOPBACK:
-        return JSONResponse(
-            {"detail": "remote access requires SESSION_VOICE_TOKEN"},
-            status_code=403,
-        )
-    return await call_next(request)
+    local = client in _LOOPBACK and not via_cf
+
+    if AUTH_MODE == "local":
+        if local:
+            return await call_next(request)
+        return _auth_deny(request, 403, "local mode: loopback clients only", "not-loopback")
+
+    if AUTH_MODE == "token":
+        auth = request.headers.get("authorization", "")
+        if auth.startswith("Bearer ") and hmac.compare_digest(auth[7:], AUTH_TOKEN):
+            return await call_next(request)
+        return _auth_deny(request, 401, "unauthorized", "bad-bearer")
+
+    # access: remote requests need a valid Access JWT that arrived via the
+    # tunnel; loopback (local dev) stays open.
+    if local:
+        return await call_next(request)
+    token = request.headers.get("cf-access-jwt-assertion")
+    if token and via_cf and await asyncio.to_thread(_cf_access_ok, token):
+        return await call_next(request)
+    return _auth_deny(request, 401, "unauthorized", "no-valid-access-jwt")
 
 
 @app.post("/api/notes", status_code=201, response_model=PathOut)
@@ -383,12 +436,11 @@ def save_note(body: NoteIn):
     return {"path": str(path)}
 
 
-@app.post("/api/instructions", status_code=201, response_model=OutboxItem)
-def send_instruction(body: InstructionIn):
+def _outbox_enqueue(session: str, instruction: str) -> dict:
     item = {
         "id": str(uuid.uuid4()),
-        "session": body.session,
-        "instruction": body.instruction,
+        "session": session,
+        "instruction": instruction,
         "status": "queued",
         "createdAt": datetime.now(timezone.utc).isoformat(),
     }
@@ -397,6 +449,11 @@ def send_instruction(body: InstructionIn):
         outbox.append(item)
         write_json(OUTBOX_FILE, outbox)
     return item
+
+
+@app.post("/api/instructions", status_code=201, response_model=OutboxItem)
+def send_instruction(body: InstructionIn):
+    return _outbox_enqueue(body.session, body.instruction)
 
 
 @app.get("/api/outbox", response_model=list[OutboxItem])
@@ -475,7 +532,7 @@ def _outbox_deliver(item: dict) -> None:
         status="sent",
         sentTo=bridge.cwd,
         sentAt=datetime.now(timezone.utc).isoformat(),
-        reply=r.get("reply", "")[:300],
+        reply=r.get("reply", "")[:2000],
     )
 
 
@@ -522,9 +579,9 @@ def outbox_send(item_id: str, body: OutboxSendIn):
         status="sent",
         sentTo=bridge.cwd,
         sentAt=datetime.now(timezone.utc).isoformat(),
-        reply=r.get("reply", "")[:300],
+        reply=r.get("reply", "")[:2000],
     )
-    return {"status": "sent", "sentTo": bridge.cwd, "reply": r.get("reply", "")[:300]}
+    return {"status": "sent", "sentTo": bridge.cwd, "reply": r.get("reply", "")[:2000]}
 
 
 @app.post("/api/outbox/{item_id}/approve", response_model=OutboxItem)
@@ -632,6 +689,11 @@ class DevinStartIn(BaseModel):
     cwd: str | None = None
 
 
+class DevinLoadIn(BaseModel):
+    sessionId: str
+    cwd: str | None = None
+
+
 class DevinChatIn(BaseModel):
     text: str
     cwd: str | None = None
@@ -704,7 +766,7 @@ def devin_workdirs():
     cwd = APP_ROOT
     root = _repos_root()
     saved = read_json(DEVIN_SESSIONS_FILE, {})
-    candidates = {cwd}
+    candidates = {cwd, root.resolve()}
     try:
         if root.is_dir():
             candidates.update(p.resolve() for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
@@ -727,6 +789,126 @@ def devin_workdirs():
         )
     dirs.sort(key=lambda d: (d["name"].casefold(), d["name"]))
     return dirs
+
+
+def _devin_db_query(sql: str, params: tuple = ()) -> list:
+    if not DEVIN_CLI_DB.exists():
+        return []
+    try:
+        con = sqlite3.connect(f"file:{DEVIN_CLI_DB}?mode=ro", uri=True)
+        try:
+            return con.execute(sql, params).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        raise HTTPException(status_code=502, detail=f"devin sessions db: {e}")
+
+
+def _devin_session_row(session_id: str) -> tuple | None:
+    rows = _devin_db_query("SELECT working_directory FROM sessions WHERE id = ?", (session_id,))
+    return rows[0] if rows else None
+
+
+def _same_dir(a: str, b: str) -> bool:
+    try:
+        return Path(a).expanduser().resolve() == Path(b).expanduser().resolve()
+    except OSError:
+        return a == b
+
+
+@app.get("/api/devin/sessions", response_model=list[DevinConversationOut])
+def devin_sessions(cwd: str | None = None, limit: int = 50):
+    limit = max(1, min(limit, 200))
+    rows = _devin_db_query(
+        "SELECT id, title, model, working_directory, last_activity_at"
+        " FROM sessions WHERE hidden = 0"
+        " ORDER BY last_activity_at DESC LIMIT ?",
+        (limit * 4 if cwd else limit,),
+    )
+    out = []
+    for sid, title, model, wd, ts in rows:
+        if cwd and not _same_dir(wd, cwd):
+            continue
+        if ts and ts > 1e11:
+            ts = ts / 1000
+        out.append(
+            {
+                "sessionId": sid,
+                "title": title,
+                "model": model,
+                "cwd": wd,
+                "updatedAt": datetime.fromtimestamp(ts or 0, timezone.utc).isoformat(),
+            }
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+@app.post("/api/devin/session/load", response_model=DevinSessionOut)
+def devin_session_load(body: DevinLoadIn):
+    row = _devin_session_row(body.sessionId)
+    base = (row[0] if row else None) or body.cwd
+    d = Path(base).expanduser().resolve() if base else APP_ROOT
+    if not d.is_dir():
+        raise HTTPException(status_code=400, detail=f"not a directory: {d}")
+    key = str(d)
+    with _bridges_lock:
+        bridge = _devin_bridges.get(key)
+        if bridge and bridge.alive and bridge.session_id == body.sessionId:
+            return {
+                "sessionId": bridge.session_id,
+                "cwd": bridge.cwd,
+                "model": bridge.model,
+                "resumed": True,
+            }
+        try:
+            if bridge and bridge.alive:
+                try:
+                    bridge.load_session(body.sessionId)
+                except AcpError:
+                    bridge.close()
+                    _devin_bridges.pop(key, None)
+                    bridge = None
+            if not bridge:
+                bridge = AcpBridge(key)
+                bridge.load_session(body.sessionId)
+                _devin_bridges[key] = bridge
+            bridge.resumed = True
+            _devin_remember(bridge)
+        except (AcpError, OSError) as e:
+            raise HTTPException(status_code=502, detail=f"devin acp load failed: {e}")
+    return {
+        "sessionId": bridge.session_id,
+        "cwd": bridge.cwd,
+        "model": bridge.model,
+        "resumed": True,
+    }
+
+
+@app.post("/api/devin/session/new", status_code=201, response_model=DevinSessionOut)
+def devin_session_new(body: DevinStartIn):
+    d = Path(body.cwd).expanduser().resolve() if body.cwd else APP_ROOT
+    if not d.is_dir():
+        raise HTTPException(status_code=400, detail=f"not a directory: {d}")
+    key = str(d)
+    with _bridges_lock:
+        bridge = _devin_bridges.get(key)
+        try:
+            if not bridge or not bridge.alive:
+                bridge = AcpBridge(key)
+                _devin_bridges[key] = bridge
+            bridge.new_session()
+            bridge.resumed = False
+            _devin_remember(bridge)
+        except (AcpError, OSError) as e:
+            raise HTTPException(status_code=502, detail=f"devin acp failed: {e}")
+    return {
+        "sessionId": bridge.session_id,
+        "cwd": bridge.cwd,
+        "model": bridge.model,
+        "resumed": False,
+    }
 
 
 @app.get("/api/devin/status", response_model=list[DevinStatusOut])
@@ -1050,6 +1232,8 @@ class ChatIn(BaseModel):
     messages: list[dict]
     provider: str | None = None
     model: str | None = None
+    tools: bool | None = None
+    cwd: str | None = None
 
 
 def llm_providers_list():
@@ -1106,6 +1290,237 @@ def llm_providers():
     return out
 
 
+LLM_TOOL_MAX_ROUNDS = 6
+_LLM_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read a file under the workspace root by line range. Returns the requested lines plus total line count; page large files by raising start_line.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Path relative to the working directory"},
+                    "start_line": {"type": "integer", "description": "1-based line to start from; default 1"},
+                    "max_lines": {"type": "integer", "description": "Lines to return; default 200, max 500"},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_files",
+            "description": "List entries in a directory under the workspace root. Names of directories end with /. Use to browse folders and discover file paths before reading. Returns at most 200 entries.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Directory path relative to the working directory; use . for the working directory itself",
+                    }
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_files",
+            "description": "Search file contents under the workspace root with a regular expression. Returns matches as path:line: text, at most 100 matches. Use to find where something is defined, used, or mentioned.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Regular expression to search for"},
+                    "path": {
+                        "type": "string",
+                        "description": "Directory or file to search, relative to the working directory; default .",
+                    },
+                },
+                "required": ["pattern"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "outbox_status",
+            "description": "Check what happened to instructions handed to the Devin agent. Returns recent outbox items with status (queued, approved, processing, sent, failed), the reply Devin gave, and any error. Use after send_instruction when the user asks what happened.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_instruction",
+            "description": "Queue a coding instruction for the Devin agent working in a named repository directory. Use for anything beyond a trivial local edit. Delivery needs the user's approval; say it is queued, never that it ran.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "session": {"type": "string", "description": "Name of the target repository directory"},
+                    "instruction": {"type": "string", "description": "The instruction to run"},
+                },
+                "required": ["session", "instruction"],
+            },
+        },
+    },
+]
+
+
+def _llm_tool_path(raw: str, base: Path) -> Path:
+    p = Path(raw)
+    p = p if p.is_absolute() else base / p
+    resolved = p.resolve()
+    root = _repos_root()
+    if resolved != root and root not in resolved.parents:
+        raise ValueError(f"path outside workspace root: {raw}")
+    return resolved
+
+
+_SEARCH_SKIP_DIRS = {
+    ".git",
+    "node_modules",
+    "dist",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".next",
+    ".turbo",
+    ".wrangler",
+    ".playwright-mcp",
+}
+
+
+def _iter_search_files(root: Path):
+    if root.is_file():
+        yield root
+        return
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in _SEARCH_SKIP_DIRS]
+        for fn in filenames:
+            yield Path(dirpath) / fn
+
+
+def _search_files(root: Path, pattern: str) -> str:
+    try:
+        rx = re.compile(pattern)
+    except re.error as e:
+        return json.dumps({"error": f"bad regex: {e}"})
+    matches: list[str] = []
+    truncated = False
+    for fp in _iter_search_files(root):
+        try:
+            if fp.stat().st_size > 512_000:
+                continue
+            text = fp.read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        per_file = 0
+        for i, line in enumerate(text.splitlines(), 1):
+            if rx.search(line):
+                matches.append(f"{fp.relative_to(_repos_root())}:{i}: {line.strip()[:200]}")
+                per_file += 1
+            if per_file >= 5 or len(matches) >= 100:
+                break
+        if len(matches) >= 100:
+            truncated = True
+            break
+    return json.dumps({"matches": matches, "truncated": truncated})
+
+
+def _llm_tool_run(name: str, args: dict, base: Path) -> str:
+    if name == "read_file":
+        p = _llm_tool_path(str(args.get("path", "")), base)
+        if not p.is_file():
+            return json.dumps({"error": f"not a file: {args.get('path')}"})
+        try:
+            lines = p.read_text().splitlines()
+        except UnicodeDecodeError:
+            return json.dumps({"error": f"binary or unreadable file: {args.get('path')}"})
+        start = max(1, int(args.get("start_line") or 1))
+        limit = min(500, max(1, int(args.get("max_lines") or 200)))
+        chunk = lines[start - 1 : start - 1 + limit]
+        return json.dumps(
+            {
+                "path": str(p),
+                "start_line": start,
+                "returned_lines": len(chunk),
+                "total_lines": len(lines),
+                "more": start - 1 + limit < len(lines),
+                "content": "\n".join(chunk),
+            }
+        )
+    if name == "search_files":
+        p = _llm_tool_path(str(args.get("path") or "."), base)
+        if not p.exists():
+            return json.dumps({"error": f"no such path: {args.get('path')}"})
+        return _search_files(p, str(args.get("pattern", "")))
+    if name == "list_files":
+        p = _llm_tool_path(str(args.get("path") or "."), base)
+        if not p.is_dir():
+            return json.dumps({"error": f"not a directory: {args.get('path')}"})
+        entries = sorted(e.name + ("/" if e.is_dir() else "") for e in p.iterdir())
+        return json.dumps({"path": str(p), "entries": entries[:200], "truncated": len(entries) > 200})
+    if name == "outbox_status":
+        items = read_json(OUTBOX_FILE, [])[-10:]
+        return json.dumps(
+            {
+                "items": [
+                    {
+                        k: i.get(k)
+                        for k in ("id", "session", "instruction", "status", "sentTo", "sentAt", "reply", "error")
+                    }
+                    for i in items
+                ]
+            }
+        )
+    if name == "send_instruction":
+        session = str(args.get("session", "")).strip()
+        instruction = str(args.get("instruction", "")).strip()
+        if not session or not instruction:
+            return json.dumps({"error": "session and instruction required"})
+        item = _outbox_enqueue(session, instruction)
+        return json.dumps({"queued": item["id"], "session": session, "note": "queued; runs after user approval"})
+    return json.dumps({"error": f"unknown tool {name}"})
+
+
+def _llm_tool_loop(cfg: dict, model: str, msgs: list[dict], base: Path) -> tuple[str, list[str]]:
+    actions: list[str] = []
+    for _ in range(LLM_TOOL_MAX_ROUNDS):
+        r = httpx.post(
+            f"{cfg['base']}/chat/completions",
+            headers={"Authorization": f"Bearer {cfg['key']}"},
+            json={"model": model, "temperature": 0.4, "messages": msgs, "tools": _LLM_TOOLS},
+            timeout=120,
+        )
+        if r.status_code != 200:
+            raise HTTPException(status_code=502, detail=r.text[:500])
+        try:
+            msg = r.json()["choices"][0]["message"]
+        except (ValueError, KeyError, IndexError, TypeError):
+            raise HTTPException(status_code=502, detail=f"malformed openrouter response: {r.text[:300]}")
+        calls = msg.get("tool_calls") or []
+        if not calls:
+            return (msg.get("content") or "").strip(), actions
+        msgs.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")})
+        for call in calls:
+            fn = call.get("function", {})
+            name = fn.get("name", "?")
+            try:
+                args = json.loads(fn.get("arguments") or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            try:
+                result = _llm_tool_run(name, args, base)
+            except Exception as e:
+                result = json.dumps({"error": str(e)[:300]})
+            actions.append(name)
+            msgs.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": result})
+    raise HTTPException(status_code=502, detail="tool loop exceeded max rounds")
+
+
 @app.post("/api/llm/chat", response_model=LlmChatOut)
 def llm_chat(body: ChatIn):
     pid = body.provider or "openrouter"
@@ -1127,6 +1542,12 @@ def llm_chat(body: ChatIn):
             detail="no LLM key: set LLM_API_KEY or OPENROUTER_API_KEY",
         )
     msgs = [{"role": "system", "content": body.system}] + body.messages
+    if body.tools:
+        if pid != "openrouter":
+            raise HTTPException(status_code=400, detail="tools only supported on openrouter")
+        base = _llm_tool_path(".", _repos_root() / (body.cwd or "."))
+        reply, actions = _llm_tool_loop(cfg, model, msgs, base)
+        return {"reply": reply, "model": model, "actions": actions}
     try:
         if pid == "ollama":
             host = cfg["base"].removesuffix("/v1")

@@ -23,7 +23,9 @@ function pickVoice() {
   };
   remoteVoice = byName(REMOTE_QUALITY_VOICES, false) || null;
   fallbackVoice =
-    en.find((v) => v.localService && v.lang === "en-US" && v.name.includes("Enhanced")) ||
+    en.find(
+      (v) => v.localService && v.lang === "en-US" && v.name.includes("Enhanced"),
+    ) ||
     byName(LOCAL_FALLBACK_VOICES, true) ||
     en.find((v) => v.localService) ||
     en[0] ||
@@ -315,11 +317,11 @@ export async function apiFetch(path, opts = {}) {
   return res;
 }
 
-export async function ask(system, messages, { provider, model } = {}) {
+export async function ask(system, messages, { provider, model, tools, cwd } = {}) {
   const res = await apiFetch("/api/llm/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ system, messages, provider, model }),
+    body: JSON.stringify({ system, messages, provider, model, tools, cwd }),
   });
   const d = await res.json();
   if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
