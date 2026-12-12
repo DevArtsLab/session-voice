@@ -7,3 +7,6 @@ __pycache__/
 .venv/
 transcripts/
 notes/
+.mypy_cache/
+*.egg-info/
+.agents/skills/

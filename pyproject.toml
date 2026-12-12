@@ -1,4 +1,5 @@
 [tool.ruff]
+required-version = "0.17.6"
 target-version = "py312"
 line-length = 120
 
@@ -8,3 +9,31 @@ ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
 "app.py" = ["E402"]
+
+[project]
+name = "session-voice"
+version = "0.1.0"
+description = "Voice companion for long sessions: FastAPI backend, ElevenLabs ConvAI + Scribe STT, devin acp bridge"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "elevenlabs",
+    "python-dotenv",
+    "truststore",
+    "httpx",
+    "faster-whisper",
+    "python-multipart",
+    "av<19",
+    "onnxruntime==1.23.2",
+    "pyjwt[crypto]==2.15.1",
+]
+
+[dependency-groups]
+dev = [
+    "ruff",
+    "pytest",
+]
+
+[tool.uv]
+package = false
