@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 380" width="800" height="380" role="img" aria-labelledby="title desc">
+  <title id="title">Discuss a session (browser voice)</title>
+  <desc id="desc">Credit-free path: browser SpeechRecognition posts to /api/llm/chat, which calls the selected OpenRouter or Ollama brain. With tools:true the model can read/write files under the repos root and queue instructions; replies speak via SpeechSynthesis.</desc>
+  <style>
+    svg { --card: #ffffff; --stroke: #e7eaf3; --text: #1e293b; --muted: #64748b; --pill: #f1f4fb; --pillstroke: #e3e7f2; --line: #b4c0d8; --mod1: #e6ebff; --mod2: #efe9fd; --modstroke: #b9c6f5; --green: #0ea76f; --amber: #d4267c; --blue: #3b82f6; --red: #ef4444; --dot: #7c8cf8; --shadow: 0.06; }
+    @media (prefers-color-scheme: dark) { svg { --card: #182033; --stroke: #2c3852; --text: #e4e9f4; --muted: #93a1b8; --pill: #111a2e; --pillstroke: #2c3852; --line: #56678c; --mod1: #202a52; --mod2: #28204e; --modstroke: #4c5fc4; --green: #34d399; --amber: #f472b6; --blue: #60a5fa; --red: #f87171; --dot: #a5b4fc; --shadow: 0; } }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; fill: var(--text); }
+    .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    .tag { font-size: 10.5px; font-weight: 600; letter-spacing: 1.2px; }
+    .title { font-size: 15px; font-weight: 600; }
+    .sub { font-size: 12px; fill: var(--muted); }
+    .small { font-size: 11px; fill: var(--muted); }
+    .card { fill: var(--card); stroke: var(--stroke); stroke-width: 1; }
+    .pill { fill: var(--pill); stroke: var(--pillstroke); stroke-width: 1; }
+    .module { fill: url(#module); stroke: var(--modstroke); stroke-width: 1; }
+    .wire { stroke: var(--line); stroke-width: 1.6; fill: none; stroke-linecap: round; }
+    .wire-dash { stroke: var(--line); stroke-width: 1.2; fill: none; stroke-dasharray: 4 3; }
+    .head { stroke: var(--line); stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .shadow { flood-color: #0f172a; flood-opacity: var(--shadow); }
+    .mod1 { stop-color: var(--mod1); } .mod2 { stop-color: var(--mod2); }
+    .badge { stroke-width: 1; fill-opacity: 0.12; stroke-opacity: 0.45; }
+    .badge-text { font-size: 11px; font-weight: 600; }
+    text.green { fill: var(--green); } rect.green { fill: var(--green); stroke: var(--green); }
+    text.amber { fill: var(--amber); } rect.amber { fill: var(--amber); stroke: var(--amber); }
+    text.blue { fill: var(--blue); } rect.blue { fill: var(--blue); stroke: var(--blue); }
+    text.red { fill: var(--red); } rect.red { fill: var(--red); stroke: var(--red); }
+    .dot { fill: var(--dot); }
+    @media (prefers-reduced-motion: reduce) { .dot { display: none; } }
+  </style>
+  <defs>
+    <filter id="shadow" x="-5%" y="-10%" width="110%" height="130%">
+      <feDropShadow class="shadow" dx="0" dy="1" stdDeviation="2"/>
+    </filter>
+    <linearGradient id="module" x1="0" y1="0" x2="1" y2="1">
+      <stop class="mod1" offset="0"/><stop class="mod2" offset="1"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path class="head" d="M1,1 L9,5 L1,9"/>
+    </marker>
+  </defs>
+
+  <rect class="card" x="30" y="60" width="140" height="100" rx="14" filter="url(#shadow)"/>
+  <text class="tag green" x="100" y="84" text-anchor="middle">YOU</text>
+  <text class="title" x="100" y="112" text-anchor="middle" font-size="11">speak</text>
+  <text class="sub" x="100" y="140" text-anchor="middle" font-size="12">mic</text>
+  <rect class="card" x="190" y="60" width="140" height="100" rx="14" filter="url(#shadow)"/>
+  <text class="tag amber" x="260" y="84" text-anchor="middle">BROWSER</text>
+  <text class="title" x="260" y="106" text-anchor="middle" font-size="11">Speech</text>
+  <text class="title" x="260" y="122" text-anchor="middle" font-size="11">Recognition</text>
+  <text class="sub" x="260" y="140" text-anchor="middle" font-size="12">heard text</text>
+  <rect class="card" x="350" y="60" width="140" height="100" rx="14" filter="url(#shadow)"/>
+  <text class="tag amber" x="420" y="84" text-anchor="middle">BACKEND</text>
+  <text class="title" x="420" y="112" text-anchor="middle" font-size="11">llm/chat API</text>
+  <text class="sub" x="420" y="140" text-anchor="middle" font-size="12">system + session</text>
+  <line class="wire" x1="170" y1="110" x2="188" y2="110" marker-end="url(#arrow)"/>
+  <line class="wire" x1="330" y1="110" x2="348" y2="110" marker-end="url(#arrow)"/>
+  <rect class="card" x="560" y="30" width="220" height="70" rx="14" filter="url(#shadow)"/>
+  <text class="tag amber" x="670" y="56" text-anchor="middle">OPENROUTER</text>
+  <text class="title" x="670" y="78" text-anchor="middle" font-size="12.5">picked model</text>
+  <rect class="card" x="560" y="120" width="220" height="70" rx="14" filter="url(#shadow)"/>
+  <text class="tag amber" x="670" y="146" text-anchor="middle">OLLAMA</text>
+  <text class="title" x="670" y="168" text-anchor="middle" font-size="12.5">local model</text>
+  <path class="wire" d="M490,95 H545 V65 H558" fill="none" marker-end="url(#arrow)"/>
+  <line class="wire" x1="490" y1="150" x2="558" y2="150" marker-end="url(#arrow)"/>
+  <text class="small" x="524" y="112" text-anchor="middle">provider select</text>
+  <text class="small" x="524" y="58" text-anchor="middle">or</text>
+  <rect class="card" x="190" y="250" width="140" height="90" rx="14" filter="url(#shadow)"/>
+  <text class="tag blue" x="260" y="272" text-anchor="middle">BROWSER</text>
+  <text class="title" x="260" y="292" text-anchor="middle" font-size="11">Speech</text>
+  <text class="title" x="260" y="308" text-anchor="middle" font-size="11">Synthesis</text>
+  <text class="sub" x="260" y="326" text-anchor="middle" font-size="12">speaks reply</text>
+  <path class="wire" d="M420,162 V228 H260 V248" fill="none" marker-end="url(#arrow)"/>
+  <text class="small" x="350" y="220" text-anchor="middle">{reply}</text>
+  <rect class="card" x="560" y="250" width="220" height="110" rx="14" filter="url(#shadow)"/>
+  <text class="tag red" x="670" y="276" text-anchor="middle">TOOLS:TRUE</text>
+  <text class="title" x="670" y="298" text-anchor="middle" font-size="12.5">tool loop (max 6)</text>
+  <rect class="pill" x="578" y="310" width="184" height="22" rx="11.0"/>
+  <text class="mono" x="670.0" y="324.78" font-size="10.5" text-anchor="middle">read_file / write_file</text>
+  <rect class="pill" x="578" y="336" width="184" height="22" rx="11.0"/>
+  <text class="mono" x="670.0" y="350.78" font-size="10.5" text-anchor="middle">send_instruction -> outbox</text>
+  <path class="wire-dash" d="M490,140 H540 V298 H558" fill="none" marker-end="url(#arrow)"/>
+  <text class="small" x="512" y="268" text-anchor="end">openrouter only</text>
+  <g class="dot" opacity="0">
+    <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
+    <animateMotion path="M172,110 L186,110" keyPoints="0;0;1;1" keyTimes="0;0.05;0.15;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.05;0.07;0.13;0.15;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+  </g>
+  <g class="dot" opacity="0">
+    <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
+    <animateMotion path="M332,110 L346,110" keyPoints="0;0;1;1" keyTimes="0;0.18;0.28;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.18;0.19999999999999998;0.26;0.28;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+  </g>
+  <g class="dot" opacity="0">
+    <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
+    <animateMotion path="M492,95 H544 V66 H556" keyPoints="0;0;1;1" keyTimes="0;0.3;0.42;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.3;0.32;0.39999999999999997;0.42;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+  </g>
+  <g class="dot" opacity="0">
+    <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
+    <animateMotion path="M556,66 H544 V95 H490" keyPoints="0;0;1;1" keyTimes="0;0.45;0.55;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.45;0.47000000000000003;0.53;0.55;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+  </g>
+  <g class="dot" opacity="0">
+    <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
+    <animateMotion path="M420,164 V226" keyPoints="0;0;1;1" keyTimes="0;0.58;0.66;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.58;0.6;0.64;0.66;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+  </g>
+  <g class="dot" opacity="0">
+    <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
+    <animateMotion path="M418,228 H262 V246" keyPoints="0;0;1;1" keyTimes="0;0.7;0.92;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.7;0.72;0.9;0.92;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+  </g>
+</svg>

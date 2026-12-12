@@ -5,6 +5,19 @@ the backend versus around it, and who owns which state. Setup, env vars, page
 descriptions, and the endpoint list live in `README.md`; operational gotchas
 live in `AGENTS.md`. This file does not repeat them.
 
+Animated SVG versions of each diagram below live in `diagrams/` (dark-mode
+aware, reduced-motion safe); regenerate with
+`python3 scripts/gen-arch-diagrams.py`:
+
+- [topology](diagrams/topology.svg)
+- [talk to Devin](diagrams/talk-to-devin.svg)
+- [discuss a session: ElevenLabs](diagrams/discuss-elevenlabs.svg)
+- [discuss a session: browser voice](diagrams/browser-voice.svg)
+- [transcribe paths](diagrams/transcribe.svg)
+- [outbox lifecycle](diagrams/outbox.svg)
+- [state ownership](diagrams/state-ownership.svg)
+- [access boundary](diagrams/access-boundary.svg)
+
 ## Topology
 
 One uvicorn process (`app.py`) is the whole backend. It has exactly one
