@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Diagram commands · session-voice</title>
+    <link rel="stylesheet" href="vendor/uiui.css" />
+    <style>
+      /* shadcn neutral theme + default font stack */
+      .ui {
+        --ui-font: ui-sans-serif, system-ui, sans-serif;
+        --ui-accent: #e5e5e5;
+        --ui-accent-hover: #fafafa;
+        --ui-accent-dim: #525252;
+        --ui-accent-deep: #262626;
+        --ui-accent-ghost: rgba(255, 255, 255, 0.08);
+        --ui-go-fg: #10151d;
+      }
+      .ui[data-theme="light"],
+      .ui.light {
+        --ui-accent: #171717;
+        --ui-accent-hover: #000000;
+        --ui-accent-dim: #a3a3a3;
+        --ui-accent-deep: #e5e5e5;
+        --ui-accent-ghost: rgba(0, 0, 0, 0.08);
+        --ui-go-fg: #fafafa;
+      }
+      p .ui-code {
+        display: inline;
+        padding: 1px 5px;
+        white-space: normal;
+      }
+      .card-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+        gap: 12px;
+      }
+      .tool-card {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .tool-card p {
+        flex: 1;
+      }
+      .tool-card .ui-btn {
+        align-self: stretch;
+      }
+      .tool-card .ui-row .ui-btn {
+        flex: 1;
+      }
+      #console-out {
+        font-family: var(--ui-font, ui-sans-serif, system-ui, sans-serif);
+        font-size: 12px;
+        line-height: 1.6;
+        white-space: pre-wrap;
+        word-break: break-word;
+        min-height: 9rem;
+        max-height: 22rem;
+        overflow-y: auto;
+        color: var(--ui-text-2);
+        margin: 0;
+      }
+      #console-out .ok {
+        color: var(--ui-green);
+      }
+      #console-out .err {
+        color: var(--ui-red);
+      }
+      #console-out .cmd {
+        color: var(--ui-accent);
+      }
+      .tool-card .ui-card-title,
+      .panel-brand {
+        line-height: 1.5;
+        font-weight: 400;
+        font-size: 13px;
+      }
+      .panel-brand {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--ui-text);
+        font-size: 14px;
+        font-weight: 500;
+        letter-spacing: 0.02em;
+      }
+      @media (max-width: 40rem) {
+        .panel-brand,
+        .ui-topbar .ui-chip.outline {
+          display: none;
+        }
+        .ui-topbar-tab {
+          flex: 1;
+          justify-content: center;
+        }
+      }
+      .ui-btn.go {
+        background: var(--ui-accent);
+        color: var(--ui-go-fg);
+        font-weight: 600;
+      }
+      .ui-btn.go:hover {
+        background: var(--ui-accent-hover);
+      }
+    </style>
+  </head>
+  <body class="ui">
+    <div class="ui-app">
+      <header class="ui-topbar">
+        <div class="ui-topbar-tab is-active">
+          <span class="ui-dot"></span> local only
+        </div>
+        <div class="panel-brand">session-voice · diagrams</div>
+        <div class="ui-topbar-actions">
+          <span class="ui-chip outline">whitelisted commands</span>
+          <button class="ui-btn icon" data-theme-toggle title="Toggle light / dark">
+            <svg class="ui-icon"><use href="vendor/lucide-sprite.svg#sun-moon" /></svg>
+          </button>
+        </div>
+      </header>
+
+      <nav class="ui-rail" aria-label="Filter tools">
+        <button class="ui-rail-btn is-active" data-filter="all" title="All tools">
+          <svg class="ui-icon"><use href="vendor/lucide-sprite.svg#layout-grid" /></svg>
+        </button>
+        <button class="ui-rail-btn" data-filter="build" title="Build">
+          <svg class="ui-icon"><use href="vendor/lucide-sprite.svg#hammer" /></svg>
+        </button>
+        <button class="ui-rail-btn" data-filter="git" title="Git">
+          <svg class="ui-icon"><use href="vendor/lucide-sprite.svg#git-branch" /></svg>
+        </button>
+        <button class="ui-rail-btn" data-filter="files" title="Files">
+          <svg class="ui-icon"><use href="vendor/lucide-sprite.svg#file-image" /></svg>
+        </button>
+        <span class="ui-spacer"></span>
+        <button class="ui-rail-btn" id="jump-console" title="Console output">
+          <svg class="ui-icon">
+            <use href="vendor/lucide-sprite.svg#square-terminal" />
+          </svg>
+        </button>
+      </nav>
+
+      <main class="ui-main ui-page" style="grid-column: side / drawer">
+        <div class="ui-between" style="margin-bottom: 12px">
+          <span style="font-size: 16px; font-weight: 600" class="ui-bright"
+            >Diagram commands</span
+          >
+          <div class="ui-counts">
+            <span
+              ><svg class="ui-icon">
+                <use href="vendor/lucide-sprite.svg#file-image" />
+              </svg>
+              8 SVGs</span
+            ><span
+              ><svg class="ui-icon">
+                <use href="vendor/lucide-sprite.svg#file-code" />
+              </svg>
+              1 generator</span
+            >
+          </div>
+        </div>
+
+        <div class="card-grid">
+          <section class="ui-card tool-card" data-cat="build">
+            <div class="ui-card-title">
+              <h3>
+                <svg class="ui-icon">
+                  <use href="vendor/lucide-sprite.svg#refresh-cw" />
+                </svg>
+                Regenerate all
+              </h3>
+              <span class="ui-chip green">build</span>
+            </div>
+            <p class="ui-sm ui-muted">
+              Runs <code class="ui-code">make diagrams</code>. Rewrites all 8 SVGs from
+              the generator script.
+            </p>
+            <button class="ui-btn go" data-cmd="regen">
+              <svg class="ui-icon sm"><use href="vendor/lucide-sprite.svg#play" /></svg>
+              Regenerate diagrams
+            </button>
+          </section>
+
+          <section class="ui-card tool-card" data-cat="build">
+            <div class="ui-card-title">
+              <h3>
+                <svg class="ui-icon">
+                  <use href="vendor/lucide-sprite.svg#wand-2" />
+                </svg>
+                Ruff check + format
+              </h3>
+              <span class="ui-chip yellow">quality</span>
+            </div>
+            <p class="ui-sm ui-muted">
+              Lint and format <code class="ui-code">gen-arch-diagrams.py</code> before
+              committing.
+            </p>
+            <div class="ui-row">
+              <button class="ui-btn outline" data-cmd="lint">Check lint</button>
+              <button class="ui-btn outline" data-cmd="format">Format code</button>
+            </div>
+          </section>
+
+          <section class="ui-card tool-card" data-cat="git">
+            <div class="ui-card-title">
+              <h3>
+                <svg class="ui-icon">
+                  <use href="vendor/lucide-sprite.svg#git-branch" />
+                </svg>
+                Diagram status
+              </h3>
+              <span class="ui-chip blue">git</span>
+            </div>
+            <p class="ui-sm ui-muted">
+              Shows uncommitted changes under
+              <code class="ui-code">docs/diagrams</code> and the generator script.
+            </p>
+            <button class="ui-btn outline" data-cmd="status">Show status</button>
+          </section>
+
+          <section class="ui-card tool-card" data-cat="files">
+            <div class="ui-card-title">
+              <h3>
+                <svg class="ui-icon">
+                  <use href="vendor/lucide-sprite.svg#pen-tool" />
+                </svg>
+                Edit a diagram
+              </h3>
+              <span class="ui-chip green">inkscape</span>
+            </div>
+            <p class="ui-sm ui-muted">
+              Open an SVG in Inkscape for visual editing, then import it back.
+            </p>
+            <select
+              id="ink-file"
+              class="ui-select"
+              aria-label="SVG file to open in Inkscape"
+            ></select>
+            <button class="ui-btn go" data-cmd="inkscape" data-arg="ink-file">
+              <svg class="ui-icon sm">
+                <use href="vendor/lucide-sprite.svg#pen-tool" />
+              </svg>
+              Open in Inkscape
+            </button>
+          </section>
+
+          <section class="ui-card tool-card" data-cat="files">
+            <div class="ui-card-title">
+              <h3>
+                <svg class="ui-icon">
+                  <use href="vendor/lucide-sprite.svg#arrow-down-to-line" />
+                </svg>
+                Import edited SVG
+              </h3>
+              <span class="ui-chip yellow">round-trip</span>
+            </div>
+            <p class="ui-sm ui-muted">
+              Parses an SVG and prints the generator calls. Paste into the diagram
+              function.
+            </p>
+            <select
+              id="imp-file"
+              class="ui-select"
+              aria-label="SVG file to import"
+            ></select>
+            <button class="ui-btn go" data-cmd="import" data-arg="imp-file">
+              <svg class="ui-icon sm">
+                <use href="vendor/lucide-sprite.svg#download" />
+              </svg>
+              Import file
+            </button>
+          </section>
+
+          <section class="ui-card tool-card" data-cat="files">
+            <div class="ui-card-title">
+              <h3>
+                <svg class="ui-icon"><use href="vendor/lucide-sprite.svg#eye" /></svg>
+                Open in browser
+              </h3>
+              <span class="ui-chip blue">preview</span>
+            </div>
+            <p class="ui-sm ui-muted">
+              Opens an SVG in your default browser. Animation and dark mode active.
+            </p>
+            <select
+              id="open-file"
+              class="ui-select"
+              aria-label="SVG file to preview"
+            ></select>
+            <button class="ui-btn outline" data-cmd="open" data-arg="open-file">
+              <svg class="ui-icon sm">
+                <use href="vendor/lucide-sprite.svg#external-link" />
+              </svg>
+              Open preview
+            </button>
+          </section>
+        </div>
+
+        <section class="ui-card" id="console-card" style="margin-top: 12px">
+          <div class="ui-card-title">
+            <h3>
+              <svg class="ui-icon">
+                <use href="vendor/lucide-sprite.svg#square-terminal" />
+              </svg>
+              Output
+            </h3>
+            <span id="exit-chip" class="ui-chip outline">idle</span>
+          </div>
+          <pre
+            id="console-out"
+            role="status"
+            aria-live="polite"
+            aria-label="Command output"
+          ><span class="cmd">$ ready</span></pre>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      try {
+        document.body.dataset.theme =
+          new URLSearchParams(location.search).get("theme") ||
+          localStorage.uiuiTheme ||
+          "";
+      } catch (e) {}
+      document.querySelector("[data-theme-toggle]").addEventListener("click", () => {
+        const next = document.body.dataset.theme === "light" ? "" : "light";
+        document.body.dataset.theme = next;
+        try {
+          localStorage.uiuiTheme = next;
+        } catch (e) {}
+      });
+
+      const out = document.getElementById("console-out");
+      const chip = document.getElementById("exit-chip");
+      const escapeHtml = (s) =>
+        s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+      document.querySelectorAll(".ui-rail-btn[data-filter]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document
+            .querySelectorAll(".ui-rail-btn[data-filter]")
+            .forEach((b) => b.classList.toggle("is-active", b === btn));
+          const cat = btn.dataset.filter;
+          document.querySelectorAll(".tool-card").forEach((c) => {
+            c.style.display = cat === "all" || c.dataset.cat === cat ? "" : "none";
+          });
+        });
+      });
+      document.getElementById("jump-console").addEventListener("click", () => {
+        document
+          .getElementById("console-card")
+          .scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+
+      async function files() {
+        const names = await (await fetch("/api/files")).json();
+        for (const id of ["ink-file", "imp-file", "open-file"]) {
+          document.getElementById(id).innerHTML = names
+            .map((n) => `<option>${escapeHtml(n)}</option>`)
+            .join("");
+        }
+      }
+
+      document.querySelectorAll("button[data-cmd]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const cmd = btn.dataset.cmd;
+          const arg = btn.dataset.arg
+            ? document.getElementById(btn.dataset.arg).value
+            : "";
+          btn.disabled = true;
+          btn.setAttribute("aria-busy", "true");
+          chip.className = "ui-chip yellow";
+          chip.textContent = "running";
+          out.innerHTML = `<span class="cmd">$ ${escapeHtml(cmd)} ${escapeHtml(arg)}</span>\n\nrunning...`;
+          try {
+            const r = await fetch("/api/run", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ cmd, arg }),
+            });
+            const j = await r.json();
+            const ok = j.code === 0;
+            chip.className = "ui-chip " + (ok ? "green" : "red");
+            chip.textContent = "exit " + j.code;
+            out.innerHTML = `<span class="cmd">$ ${escapeHtml(cmd)} ${escapeHtml(arg)}</span>\n\n${escapeHtml(j.out || "(no output)")}\n<span class="${ok ? "ok" : "err"}">exit ${j.code}</span>`;
+          } catch (e) {
+            chip.className = "ui-chip red";
+            chip.textContent = "error";
+            out.innerHTML = `<span class="err">${escapeHtml(String(e))}</span>`;
+          }
+          btn.disabled = false;
+          btn.removeAttribute("aria-busy");
+        });
+      });
+
+      files();
+    </script>
+  </body>
+</html>
