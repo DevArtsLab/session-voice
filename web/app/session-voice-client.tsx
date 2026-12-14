@@ -887,7 +887,11 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
               </div>
               <div className="flex flex-wrap gap-2">
                 {devinBusy && (
-                  <Button variant="destructive" onClick={cancelDevin}>
+                  <Button
+                    variant="destructive"
+                    title="Cancel the in-flight Devin turn"
+                    onClick={cancelDevin}
+                  >
                     Cancel turn
                   </Button>
                 )}
@@ -953,6 +957,7 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
                 <Button
                   variant="outline"
                   size="sm"
+                  title="Save this chat as a markdown transcript"
                   disabled={saveDisabled}
                   onClick={saveConversation}
                 >
@@ -973,7 +978,12 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
                       )}
                       {micMuted ? "Unmute" : "Mute"}
                     </Button>
-                    <Button variant="secondary" size="sm" onClick={onEnd}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      title="End the active voice conversation"
+                      onClick={onEnd}
+                    >
                       End conversation
                     </Button>
                   </>
@@ -1064,6 +1074,7 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
                       <Button
                         variant="outline"
                         size="sm"
+                        title="Approve and deliver this instruction to Devin"
                         disabled={sendingOutbox === i.id}
                         onClick={() => sendOutboxItem(i)}
                       >
@@ -1102,7 +1113,11 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
                     onChange={(e) => setNewText(e.target.value)}
                   />
                   <div>
-                    <Button size="sm" onClick={addSession}>
+                    <Button
+                      size="sm"
+                      title="Save the pasted session text for voice discussion"
+                      onClick={addSession}
+                    >
                       Save session
                     </Button>
                   </div>
@@ -1199,7 +1214,12 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
                   >
                     Discuss
                   </Button>
-                  <Button variant="ghost" size="sm" onClick={() => deleteSession(s)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    title="Delete this saved session"
+                    onClick={() => deleteSession(s)}
+                  >
                     Delete
                   </Button>
                 </CardContent>
