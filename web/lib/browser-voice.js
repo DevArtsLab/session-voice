@@ -150,7 +150,7 @@ export function speak(text) {
   });
 }
 
-export function listen({ silenceMs = 1600, maxMs = 60000, onInterim } = {}) {
+export function listen({ silenceMs = 3500, maxMs = 60000, onInterim } = {}) {
   return new Promise((resolve, reject) => {
     const r = new SpeechRecognition();
     activeRecognition = r;
