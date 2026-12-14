@@ -11,6 +11,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 
 from devin_runtime import _devin_bridge_for
+from outbox import VOICE_PREFIX
 from models import StatusOut, TelegramWebhookIn
 from store import DATA_DIR, PERMISSION_MODE_FILE
 from transcribe import _transcribe_bytes, whisper_available
@@ -202,7 +203,7 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
             return
         bridge = _devin_bridge_for(TELEGRAM_CWD)
         _perm_mode_apply(bridge)
-        reply = bridge.prompt(text).get("reply", "").strip() or "(no reply)"
+        reply = bridge.prompt(VOICE_PREFIX + text).get("reply", "").strip() or "(no reply)"
         try:
             _tg_voice(chat_id, reply)
         except Exception as ve:
