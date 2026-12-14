@@ -2,6 +2,7 @@
 
 import { Mic, MicOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
 import {
   Accordion,
   AccordionContent,
@@ -1002,7 +1003,9 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
                   >
                     {m.who}
                   </span>
-                  <span>{m.msg}</span>
+                  <div className="[&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.85em] [&_li]:ml-4 [&_li]:list-disc [&_p]:mb-1 [&_pre]:my-1 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-muted [&_pre]:p-2 [&_pre]:font-mono [&_pre]:text-xs [&_ul]:my-1">
+                    <ReactMarkdown>{m.msg}</ReactMarkdown>
+                  </div>
                 </div>
               ))}
             </div>
