@@ -1,6 +1,6 @@
 "use client";
 
-import { Mic, MicOff } from "lucide-react";
+import { Info, Mic, MicOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import {
@@ -847,6 +847,7 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <Button
                 className="sm:shrink-0"
+                title="Talk hands-free with the Devin agent in the repo selected above"
                 onClick={() => startDevinConversation(resumeOffer)}
                 variant={devinVoiceActive ? "secondary" : "default"}
               >
@@ -875,7 +876,12 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
                     if (e.key === "Enter") void sendDevinText();
                   }}
                 />
-                <Button variant="outline" disabled={devinBusy} onClick={sendDevinText}>
+                <Button
+                  variant="outline"
+                  title="Send the typed or dictated text to Devin"
+                  disabled={devinBusy}
+                  onClick={sendDevinText}
+                >
                   Send
                 </Button>
               </div>
@@ -887,6 +893,7 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
                 )}
                 <Button
                   variant={speakReplies ? "secondary" : "outline"}
+                  title="Read Devin's replies aloud through the browser voice"
                   onClick={toggleSpeakReplies}
                 >
                   Speak replies
@@ -1032,15 +1039,24 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
               {outbox.map((i) => (
                 <div key={i.id} className="flex flex-wrap items-center gap-2 sm:gap-3">
                   <span className="min-w-0 flex-1 text-sm">
-                    {i.status === "sent"
-                      ? `${i.session}: ${i.instruction}  (sent -> ${pathTail(i.sentTo)})`
-                      : i.status === "failed"
-                        ? `${i.session}: ${i.instruction}  (failed: ${i.error || "?"})`
-                        : i.status === "processing"
-                          ? `${i.session}: ${i.instruction}  (processing...)`
-                          : i.status === "approved"
-                            ? `${i.session}: ${i.instruction}  (approved, sending...)`
-                            : `${i.session}: ${i.instruction}  (awaiting approval)`}
+                    {i.session}
+                    <span className="text-muted-foreground">
+                      {i.status === "sent"
+                        ? `  sent -> ${pathTail(i.sentTo)}`
+                        : i.status === "failed"
+                          ? `  failed: ${i.error || "?"}`
+                          : i.status === "processing"
+                            ? "  processing..."
+                            : i.status === "approved"
+                              ? "  approved, sending..."
+                              : "  awaiting approval"}
+                    </span>
+                  </span>
+                  <span className="group relative inline-flex">
+                    <Info className="h-4 w-4 text-muted-foreground" />
+                    <span className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1.5 hidden w-72 -translate-x-1/2 rounded-md border bg-popover p-2.5 text-xs leading-normal text-popover-foreground shadow-md group-hover:block">
+                      {i.instruction}
+                    </span>
                   </span>
                   {i.status !== "sent" &&
                     i.status !== "processing" &&
