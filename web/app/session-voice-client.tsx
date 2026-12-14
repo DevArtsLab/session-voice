@@ -123,8 +123,10 @@ export default function SessionVoiceClient() {
   const el = async () =>
     (elRef.current ??= await import("@/lib/vendor/elevenlabs-client.mjs"));
 
+  const stickBottomRef = useRef(true);
   useEffect(() => {
-    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+    const el = logRef.current;
+    if (el && stickBottomRef.current) el.scrollTop = el.scrollHeight;
   }, [msgs]);
 
   const setStatus = (msg: string) => {
@@ -975,6 +977,11 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
           <CardContent>
             <div
               ref={logRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                stickBottomRef.current =
+                  el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+              }}
               className="flex max-h-96 min-h-32 flex-col gap-2 overflow-y-auto"
             >
               {msgs.length === 0 && (
