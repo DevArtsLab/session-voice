@@ -17,6 +17,7 @@ router = APIRouter()
 _outbox_lock = threading.Lock()
 OUTBOX_POLL_S = float(os.getenv("OUTBOX_POLL_SECONDS", "3"))
 OUTBOX_TARGET_CWD = os.getenv("OUTBOX_TARGET_CWD")
+VOICE_PREFIX = "Reply in one short spoken-style line, no lists, no markdown. Instruction: "
 
 
 def _outbox_enqueue(session: str, instruction: str) -> dict:
@@ -96,7 +97,7 @@ def _outbox_target(item: dict) -> str | None:
 def _outbox_deliver(item: dict) -> None:
     try:
         bridge = _devin_bridge_for(_outbox_target(item))
-        r = bridge.prompt(item["instruction"])
+        r = bridge.prompt(VOICE_PREFIX + item["instruction"])
     except HTTPException as e:
         _outbox_update(item["id"], status="failed", error=str(e.detail)[:300])
         return
@@ -146,7 +147,7 @@ def outbox_send(item_id: str, body: OutboxSendIn):
         write_json(OUTBOX_FILE, outbox)
     try:
         bridge = _devin_bridge_for(body.cwd or _outbox_target(item))
-        r = bridge.prompt(item["instruction"])
+        r = bridge.prompt(VOICE_PREFIX + item["instruction"])
     except HTTPException as e:
         _outbox_update(item_id, status="failed", error=str(e.detail)[:300])
         raise

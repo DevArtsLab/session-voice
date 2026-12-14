@@ -218,7 +218,7 @@ export default function SessionVoiceClient() {
     while (browserRunningRef.current) {
       log("Agent", reply);
       setStatus("Speaking...");
-      await b.speak(reply);
+      await b.speak(forSpeech(reply));
       let heard: string | null = null;
       while (browserRunningRef.current && !heard) {
         if (micMutedRef.current) {
