@@ -173,6 +173,30 @@ _SEARCH_SKIP_DIRS = {
     ".playwright-mcp",
 }
 
+_SOURCE_FILE_SUFFIXES = {
+    ".c",
+    ".cc",
+    ".cpp",
+    ".cs",
+    ".go",
+    ".h",
+    ".hpp",
+    ".java",
+    ".js",
+    ".jsx",
+    ".kt",
+    ".kts",
+    ".mjs",
+    ".php",
+    ".py",
+    ".pyi",
+    ".rb",
+    ".rs",
+    ".scala",
+    ".swift",
+    ".ts",
+    ".tsx",
+}
 _SECRET_KEY_PARTS = {
     "key",
     "token",
@@ -192,7 +216,8 @@ _QUOTED_SECRET_RE = re.compile(
     r"(?P<prefix>[\"']?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"']?\s*(?::|=(?!=))\s*)(?P<quote>[\"'])(?P<value>.*?)(?P=quote)"
 )
 _UNQUOTED_SECRET_RE = re.compile(
-    r"(?P<prefix>[\"']?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"']?\s*(?::|=(?!=))\s*)(?![\"'\s])(?P<value>[^\s,;\]\})]+)"
+    r"(?P<prefix>[\"']?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"']?\s*(?::|=(?!=))\s*)"
+    r"(?![\"'\s])(?P<value>[^\s\"'`,;\[\]\(\){}]+)(?=\s|$|,|;|\]|\}|\))"
 )
 _ENV_ASSIGNMENT_RE = re.compile(r"^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=")
 
@@ -200,6 +225,10 @@ _ENV_ASSIGNMENT_RE = re.compile(r"^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=")
 def _is_env_file(path: Path) -> bool:
     name = path.name.lower()
     return name == ".env" or name.startswith(".env.") or name.endswith(".env")
+
+
+def _is_source_file(path: Path) -> bool:
+    return path.suffix.lower() in _SOURCE_FILE_SUFFIXES
 
 
 def _secret_key_name(key: str) -> bool:
@@ -220,12 +249,13 @@ def _redact_quoted_secret(match: re.Match) -> str:
 
 
 def _redact_unquoted_secret(match: re.Match) -> str:
-    if not _secret_key_name(match.group("key")):
+    value = match.group("value")
+    if not _secret_key_name(match.group("key")) or value.startswith(("$", "`")):
         return match.group(0)
     return f"{match.group('prefix')}<redacted>"
 
 
-def _redact_secret_text(text: str, env_file: bool = False) -> str:
+def _redact_secret_text(text: str, env_file: bool = False, source_file: bool = False) -> str:
     lines = []
     in_private_key = False
     for line in text.splitlines():
@@ -244,6 +274,8 @@ def _redact_secret_text(text: str, env_file: bool = False) -> str:
         lines.append(line)
     redacted = "\n".join(lines)
     redacted = _QUOTED_SECRET_RE.sub(_redact_quoted_secret, redacted)
+    if source_file:
+        return redacted
     return _UNQUOTED_SECRET_RE.sub(_redact_unquoted_secret, redacted)
 
 
@@ -274,7 +306,11 @@ def _search_files(root: Path, pattern: str) -> str:
         try:
             if resolved.stat().st_size > 512_000:
                 continue
-            text = _redact_secret_text(resolved.read_text(), _is_env_file(resolved) or _is_env_file(fp))
+            text = _redact_secret_text(
+                resolved.read_text(),
+                env_file=_is_env_file(resolved) or _is_env_file(fp),
+                source_file=_is_source_file(resolved) or _is_source_file(fp),
+            )
         except (OSError, UnicodeDecodeError):
             continue
         per_file = 0
@@ -296,8 +332,12 @@ def _llm_tool_run(name: str, args: dict, base: Path) -> str:
         if not p.is_file():
             return json.dumps({"error": f"not a file: {args.get('path')}"})
         try:
-            env_file = _is_env_file(p) or _is_env_file(Path(str(args.get("path", ""))))
-            lines = _redact_secret_text(p.read_text(), env_file).splitlines()
+            raw_path = Path(str(args.get("path", "")))
+            lines = _redact_secret_text(
+                p.read_text(),
+                env_file=_is_env_file(p) or _is_env_file(raw_path),
+                source_file=_is_source_file(p) or _is_source_file(raw_path),
+            ).splitlines()
         except UnicodeDecodeError:
             return json.dumps({"error": f"binary or unreadable file: {args.get('path')}"})
         start = max(1, int(args.get("start_line") or 1))
