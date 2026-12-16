@@ -217,7 +217,7 @@ _QUOTED_SECRET_RE = re.compile(
 )
 _UNQUOTED_SECRET_RE = re.compile(
     r"(?P<prefix>[\"']?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"']?\s*(?::|=(?!=))\s*)"
-    r"(?![\"'\s])(?P<value>[^\s\"'`,;\[\]\(\){}]+)(?=\s|$|,|;|\]|\}|\))"
+    r"(?![\"'\s])(?P<value>[^\s,;\]\})]+)(?=\s|$|,|;)"
 )
 _ENV_ASSIGNMENT_RE = re.compile(r"^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=")
 
@@ -249,8 +249,7 @@ def _redact_quoted_secret(match: re.Match) -> str:
 
 
 def _redact_unquoted_secret(match: re.Match) -> str:
-    value = match.group("value")
-    if not _secret_key_name(match.group("key")) or value.startswith(("$", "`")):
+    if not _secret_key_name(match.group("key")):
         return match.group(0)
     return f"{match.group('prefix')}<redacted>"
 
