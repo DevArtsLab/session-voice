@@ -176,8 +176,10 @@ _SEARCH_SKIP_DIRS = {
 _SOURCE_FILE_SUFFIXES = {
     ".c",
     ".cc",
+    ".cjs",
     ".cpp",
     ".cs",
+    ".cts",
     ".go",
     ".h",
     ".hpp",
@@ -187,15 +189,18 @@ _SOURCE_FILE_SUFFIXES = {
     ".kt",
     ".kts",
     ".mjs",
+    ".mts",
     ".php",
     ".py",
     ".pyi",
     ".rb",
     ".rs",
     ".scala",
+    ".svelte",
     ".swift",
     ".ts",
     ".tsx",
+    ".vue",
 }
 _SECRET_KEY_PARTS = {
     "key",
@@ -217,7 +222,7 @@ _QUOTED_SECRET_RE = re.compile(
 )
 _UNQUOTED_SECRET_RE = re.compile(
     r"(?P<prefix>[\"']?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"']?\s*(?::|=(?!=))\s*)"
-    r"(?![\"'\s])(?P<value>[^\s,;\]\})]+)(?=\s|$|,|;)"
+    r"(?![\"'\s])(?P<value>[^\s,;)]+)(?=\s|$|,|;)"
 )
 _ENV_ASSIGNMENT_RE = re.compile(r"^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=")
 
