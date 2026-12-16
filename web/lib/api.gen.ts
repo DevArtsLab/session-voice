@@ -63,6 +63,7 @@ const WorkdirOut = z
     name: z.string(),
     repo: z.boolean(),
     current: z.boolean(),
+    voiceCode: z.boolean(),
     sessionId: z.union([z.string(), z.null()]).optional(),
   })
   .passthrough();

@@ -87,6 +87,7 @@ class WorkdirOut(BaseModel):
     name: str
     repo: bool
     current: bool
+    voiceCode: bool
     sessionId: str | None = None
 
 

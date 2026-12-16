@@ -11,6 +11,7 @@ import os
 import subprocess
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 PANEL = ROOT / "docs" / "diagrams" / "panel.html"
@@ -111,6 +112,17 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/api/run":
             return self._send(404, "not found")
+        if self.headers.get("X-Diagram-Panel") != "1":
+            return self._send(403, "missing panel header")
+        origin = self.headers.get("Origin")
+        if origin:
+            try:
+                parsed = urlsplit(origin)
+                allowed = parsed.scheme in {"http", "https"} and parsed.netloc == self.headers.get("Host", "")
+            except ValueError:
+                allowed = False
+            if not allowed:
+                return self._send(403, "bad origin")
         try:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             r = run(body.get("cmd", ""), body.get("arg", ""))

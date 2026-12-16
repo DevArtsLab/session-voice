@@ -23,6 +23,7 @@ else
 fi
 API_PORT=${SESSION_VOICE_API_PORT:-8000}
 WEB_PORT=${SESSION_VOICE_WEB_PORT:-4180}
+API_ORIGIN=${SESSION_VOICE_API_ORIGIN:-http://127.0.0.1:$API_PORT}
 LOG_DIR=${SESSION_VOICE_LOG_DIR:-"$HOME/Library/Logs/session-voice"}
 
 PNPM_BIN=$(command -v pnpm 2>/dev/null || true)
@@ -94,7 +95,7 @@ EOF
 }
 
 build_web() {
-  (cd "$ROOT/web" && "$PNPM_BIN" build)
+  (cd "$ROOT/web" && SESSION_VOICE_API_ORIGIN="$API_ORIGIN" "$PNPM_BIN" build)
 }
 
 render() {
