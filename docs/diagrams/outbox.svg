@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400" width="800" height="400" role="img" aria-labelledby="title desc">
-  <title id="title">Outbox instruction lifecycle</title>
-  <desc id="desc">Queued instructions wait for human approval, then the worker claims and delivers them to the target repo's Devin bridge. Errors land in failed; a restart returns stale processing items to approved.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400" width="800" height="400" role="img" aria-labelledby="outbox-title outbox-desc">
+  <title id="outbox-title">Outbox instruction lifecycle</title>
+  <desc id="outbox-desc">Queued instructions wait for human approval, then the worker claims and delivers them to the target repo's Devin bridge. Errors land in failed; a restart returns stale processing items to approved.</desc>
   <style>
     svg { --card: #ffffff; --stroke: #e7eaf3; --text: #1e293b; --muted: #64748b; --pill: #f1f4fb; --pillstroke: #e3e7f2; --line: #b4c0d8; --mod1: #e6ebff; --mod2: #efe9fd; --modstroke: #b9c6f5; --green: #0ea76f; --amber: #d4267c; --blue: #3b82f6; --red: #ef4444; --dot: #7c8cf8; --shadow: 0.06; }
     @media (prefers-color-scheme: dark) { svg { --card: #182033; --stroke: #2c3852; --text: #e4e9f4; --muted: #93a1b8; --pill: #111a2e; --pillstroke: #2c3852; --line: #56678c; --mod1: #202a52; --mod2: #28204e; --modstroke: #4c5fc4; --green: #34d399; --amber: #f472b6; --blue: #60a5fa; --red: #f87171; --dot: #a5b4fc; --shadow: 0; } }
@@ -12,7 +12,7 @@
     .small { font-size: 11px; fill: var(--muted); }
     .card { fill: var(--card); stroke: var(--stroke); stroke-width: 1; }
     .pill { fill: var(--pill); stroke: var(--pillstroke); stroke-width: 1; }
-    .module { fill: url(#module); stroke: var(--modstroke); stroke-width: 1; }
+    .module { fill: url(#outbox-module); stroke: var(--modstroke); stroke-width: 1; }
     .wire { stroke: var(--line); stroke-width: 1.6; fill: none; stroke-linecap: round; }
     .wire-dash { stroke: var(--line); stroke-width: 1.2; fill: none; stroke-dasharray: 4 3; }
     .head { stroke: var(--line); stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round; }
@@ -28,47 +28,47 @@
     @media (prefers-reduced-motion: reduce) { .dot { display: none; } }
   </style>
   <defs>
-    <filter id="shadow" x="-5%" y="-10%" width="110%" height="130%">
+    <filter id="outbox-shadow" x="-5%" y="-10%" width="110%" height="130%">
       <feDropShadow class="shadow" dx="0" dy="1" stdDeviation="2"/>
     </filter>
-    <linearGradient id="module" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="outbox-module" x1="0" y1="0" x2="1" y2="1">
       <stop class="mod1" offset="0"/><stop class="mod2" offset="1"/>
     </linearGradient>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <marker id="outbox-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path class="head" d="M1,1 L9,5 L1,9"/>
     </marker>
   </defs>
 
-  <rect class="card" x="35" y="62" width="130" height="110" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="35" y="62" width="130" height="110" rx="14" filter="url(#outbox-shadow)"/>
   <text class="tag amber" x="100" y="90" text-anchor="middle">QUEUED</text>
   <text class="title" x="100" y="114" text-anchor="middle" font-size="11">enqueue</text>
   <text class="sub" x="100" y="138" text-anchor="middle" font-size="12">waits for approval</text>
-  <rect class="card" x="235" y="62" width="130" height="110" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="235" y="62" width="130" height="110" rx="14" filter="url(#outbox-shadow)"/>
   <text class="tag blue" x="300" y="90" text-anchor="middle">APPROVED</text>
   <text class="title" x="300" y="114" text-anchor="middle" font-size="11">approve API</text>
   <text class="sub" x="300" y="138" text-anchor="middle" font-size="12">human gate</text>
-  <rect class="card" x="435" y="62" width="130" height="110" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="435" y="62" width="130" height="110" rx="14" filter="url(#outbox-shadow)"/>
   <text class="tag amber" x="500" y="90" text-anchor="middle">PROCESSING</text>
   <text class="title" x="500" y="114" text-anchor="middle" font-size="11">outbox worker</text>
   <text class="sub" x="500" y="138" text-anchor="middle" font-size="12">claimed, dispatch</text>
-  <rect class="card" x="635" y="62" width="130" height="110" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="635" y="62" width="130" height="110" rx="14" filter="url(#outbox-shadow)"/>
   <text class="tag green" x="700" y="90" text-anchor="middle">SENT</text>
   <text class="title" x="700" y="114" text-anchor="middle" font-size="11">acp prompt</text>
   <text class="sub" x="700" y="138" text-anchor="middle" font-size="12">to target repo</text>
-  <line class="wire" x1="165" y1="117" x2="233" y2="117" marker-end="url(#arrow)"/>
+  <line class="wire" x1="165" y1="117" x2="233" y2="117" marker-end="url(#outbox-arrow)"/>
   <text class="small" x="199.0" y="105" text-anchor="middle">approve</text>
-  <line class="wire" x1="365" y1="117" x2="433" y2="117" marker-end="url(#arrow)"/>
+  <line class="wire" x1="365" y1="117" x2="433" y2="117" marker-end="url(#outbox-arrow)"/>
   <text class="small" x="399.0" y="105" text-anchor="middle">claim</text>
-  <line class="wire" x1="565" y1="117" x2="633" y2="117" marker-end="url(#arrow)"/>
+  <line class="wire" x1="565" y1="117" x2="633" y2="117" marker-end="url(#outbox-arrow)"/>
   <text class="small" x="599.0" y="105" text-anchor="middle">deliver</text>
-  <rect class="card" x="435" y="242" width="130" height="80" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="435" y="242" width="130" height="80" rx="14" filter="url(#outbox-shadow)"/>
   <text class="tag red" x="500" y="268" text-anchor="middle">FAILED</text>
   <text class="title" x="500" y="290" text-anchor="middle" font-size="11">retry / inspect</text>
-  <line class="wire" x1="500" y1="174" x2="500" y2="240" marker-end="url(#arrow)"/>
+  <line class="wire" x1="500" y1="174" x2="500" y2="240" marker-end="url(#outbox-arrow)"/>
   <text class="small" x="531" y="212" text-anchor="middle">error</text>
-  <path class="wire-dash" d="M445,174 V204 H295 V174" fill="none" marker-end="url(#arrow)"/>
+  <path class="wire-dash" d="M445,174 V204 H295 V174" fill="none" marker-end="url(#outbox-arrow)"/>
   <text class="small" x="370" y="218" text-anchor="middle">restart requeues stale -> approved</text>
-  <rect class="card" x="35" y="242" width="250" height="96" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="35" y="242" width="250" height="96" rx="14" filter="url(#outbox-shadow)"/>
   <text class="tag blue" x="160" y="268" text-anchor="middle">RESOLVE</text>
   <text class="sub" x="160" y="294" text-anchor="middle" font-size="12">target repo for delivery</text>
   <rect class="pill" x="50" y="304" width="220" height="22" rx="11.0"/>

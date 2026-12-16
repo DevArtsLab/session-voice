@@ -29,14 +29,20 @@ async function proxy(req: Request, ctx: RouteContext) {
     }
   });
   headers.set("x-forwarded-host", url.host);
+  // workerd strips cf-* headers on outbound subrequests; re-send under
+  // custom names so the FastAPI auth layer can still see them.
+  const cfIp = req.headers.get("cf-connecting-ip");
+  // workerd injects cf-connecting-ip even for local preview traffic; only
+  // forward it when it marks a real remote (tunnel) client.
+  if (cfIp && cfIp !== "127.0.0.1" && cfIp !== "::1")
+    headers.set("x-sv-cf-connecting-ip", cfIp);
+  const cfJwt = req.headers.get("cf-access-jwt-assertion");
+  if (cfJwt) headers.set("x-sv-cf-access-jwt-assertion", cfJwt);
 
   const res = await fetch(target, {
     method: req.method,
     headers,
-    body:
-      req.method === "GET" || req.method === "HEAD"
-        ? undefined
-        : req.body,
+    body: req.method === "GET" || req.method === "HEAD" ? undefined : req.body,
     redirect: "manual",
     // Required for streaming request bodies.
     duplex: "half",

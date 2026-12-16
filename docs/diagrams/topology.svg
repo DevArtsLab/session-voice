@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 540" width="800" height="540" role="img" aria-labelledby="title desc">
-  <title id="title">session-voice topology</title>
-  <desc id="desc">Browser UI talks HTTP to a single FastAPI process. The backend owns devin acp subprocesses (one per repo), calls OpenRouter and Ollama for brains, and serves all state. ElevenLabs audio flows on a direct browser websocket around the backend.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 540" width="800" height="540" role="img" aria-labelledby="topology-title topology-desc">
+  <title id="topology-title">session-voice topology</title>
+  <desc id="topology-desc">Browser UI talks HTTP to a single FastAPI process. The backend owns devin acp subprocesses (one per repo), calls OpenRouter and Ollama for brains, and serves all state. ElevenLabs audio flows on a direct browser websocket around the backend.</desc>
   <style>
     svg { --card: #ffffff; --stroke: #e7eaf3; --text: #1e293b; --muted: #64748b; --pill: #f1f4fb; --pillstroke: #e3e7f2; --line: #b4c0d8; --mod1: #e6ebff; --mod2: #efe9fd; --modstroke: #b9c6f5; --green: #0ea76f; --amber: #d4267c; --blue: #3b82f6; --red: #ef4444; --dot: #7c8cf8; --shadow: 0.06; }
     @media (prefers-color-scheme: dark) { svg { --card: #182033; --stroke: #2c3852; --text: #e4e9f4; --muted: #93a1b8; --pill: #111a2e; --pillstroke: #2c3852; --line: #56678c; --mod1: #202a52; --mod2: #28204e; --modstroke: #4c5fc4; --green: #34d399; --amber: #f472b6; --blue: #60a5fa; --red: #f87171; --dot: #a5b4fc; --shadow: 0; } }
@@ -12,7 +12,7 @@
     .small { font-size: 11px; fill: var(--muted); }
     .card { fill: var(--card); stroke: var(--stroke); stroke-width: 1; }
     .pill { fill: var(--pill); stroke: var(--pillstroke); stroke-width: 1; }
-    .module { fill: url(#module); stroke: var(--modstroke); stroke-width: 1; }
+    .module { fill: url(#topology-module); stroke: var(--modstroke); stroke-width: 1; }
     .wire { stroke: var(--line); stroke-width: 1.6; fill: none; stroke-linecap: round; }
     .wire-dash { stroke: var(--line); stroke-width: 1.2; fill: none; stroke-dasharray: 4 3; }
     .head { stroke: var(--line); stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round; }
@@ -28,19 +28,19 @@
     @media (prefers-reduced-motion: reduce) { .dot { display: none; } }
   </style>
   <defs>
-    <filter id="shadow" x="-5%" y="-10%" width="110%" height="130%">
+    <filter id="topology-shadow" x="-5%" y="-10%" width="110%" height="130%">
       <feDropShadow class="shadow" dx="0" dy="1" stdDeviation="2"/>
     </filter>
-    <linearGradient id="module" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="topology-module" x1="0" y1="0" x2="1" y2="1">
       <stop class="mod1" offset="0"/><stop class="mod2" offset="1"/>
     </linearGradient>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <marker id="topology-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path class="head" d="M1,1 L9,5 L1,9"/>
     </marker>
   </defs>
 
   <!-- browser -->
-  <rect class="card" x="20" y="30" width="200" height="470" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="20" y="30" width="200" height="470" rx="14" filter="url(#topology-shadow)"/>
   <text class="tag green" x="120" y="58" text-anchor="middle">BROWSER</text>
   <text class="title" x="120" y="82" text-anchor="middle">Web UI</text>
   <text class="sub" x="120" y="102" text-anchor="middle" font-size="12">vinext app :4180</text>
@@ -93,37 +93,37 @@
   <text class="sub" x="405" y="456" text-anchor="middle" font-size="12">children: devin acp procs,</text>
   <text class="sub" x="405" y="472" text-anchor="middle" font-size="12">outbox worker thread</text>
   <!-- peers -->
-  <rect class="card" x="590" y="30" width="190" height="100" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="590" y="30" width="190" height="100" rx="14" filter="url(#topology-shadow)"/>
   <text class="tag blue" x="685" y="54" text-anchor="middle">ELEVENLABS</text>
   <text class="title" x="685" y="78" text-anchor="middle">ConvAI + Scribe</text>
   <text class="sub" x="685" y="98" text-anchor="middle" font-size="12">websocket, agent + STT</text>
   <text class="sub" x="685" y="114" text-anchor="middle" font-size="12">around backend</text>
-  <rect class="card" x="590" y="150" width="190" height="100" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="590" y="150" width="190" height="100" rx="14" filter="url(#topology-shadow)"/>
   <text class="tag green" x="685" y="174" text-anchor="middle">DEVIN</text>
   <text class="title" x="685" y="198" text-anchor="middle">devin acp</text>
   <text class="sub" x="685" y="218" text-anchor="middle" font-size="12">JSON-RPC stdio</text>
   <text class="sub" x="685" y="234" text-anchor="middle" font-size="12">one per repo cwd</text>
-  <rect class="card" x="590" y="270" width="190" height="100" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="590" y="270" width="190" height="100" rx="14" filter="url(#topology-shadow)"/>
   <text class="tag amber" x="685" y="294" text-anchor="middle">OPENROUTER</text>
   <text class="title" x="685" y="318" text-anchor="middle">LLM brains</text>
   <text class="sub" x="685" y="338" text-anchor="middle" font-size="12">/chat/completions</text>
   <text class="sub" x="685" y="354" text-anchor="middle" font-size="12">tool loop, max 6 rounds</text>
-  <rect class="card" x="590" y="390" width="190" height="100" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="590" y="390" width="190" height="100" rx="14" filter="url(#topology-shadow)"/>
   <text class="tag amber" x="685" y="414" text-anchor="middle">OLLAMA</text>
   <text class="title" x="685" y="438" text-anchor="middle">local brains</text>
   <text class="sub" x="685" y="458" text-anchor="middle" font-size="12">native /api/chat</text>
   <text class="sub" x="685" y="474" text-anchor="middle" font-size="12">think:false</text>
   <!-- wires -->
-  <line class="wire" x1="220" y1="200" x2="263" y2="200" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <line class="wire" x1="220" y1="200" x2="263" y2="200" marker-start="url(#topology-arrow)" marker-end="url(#topology-arrow)"/>
   <text class="small" x="241.5" y="190" text-anchor="middle">HTTP /api/*</text>
-  <line class="wire" x1="545" y1="210" x2="588" y2="210" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <line class="wire" x1="545" y1="210" x2="588" y2="210" marker-start="url(#topology-arrow)" marker-end="url(#topology-arrow)"/>
   <text class="small" x="566.5" y="200" text-anchor="middle">stdio</text>
-  <line class="wire" x1="545" y1="320" x2="588" y2="320" marker-end="url(#arrow)"/>
+  <line class="wire" x1="545" y1="320" x2="588" y2="320" marker-end="url(#topology-arrow)"/>
   <text class="small" x="566.5" y="310" text-anchor="middle">HTTP</text>
-  <line class="wire" x1="545" y1="440" x2="588" y2="440" marker-end="url(#arrow)"/>
+  <line class="wire" x1="545" y1="440" x2="588" y2="440" marker-end="url(#topology-arrow)"/>
   <text class="small" x="566.5" y="430" text-anchor="middle">HTTP</text>
-  <path class="wire-dash" d="M120,28 V12 H685 V28" fill="none" marker-end="url(#arrow)"/>
-  <path class="wire-dash" d="M780,80 H788 V512 H120 V498" fill="none" marker-end="url(#arrow)"/>
+  <path class="wire-dash" d="M120,28 V12 H685 V28" fill="none" marker-end="url(#topology-arrow)"/>
+  <path class="wire-dash" d="M780,80 H788 V512 H120 V498" fill="none" marker-end="url(#topology-arrow)"/>
   <text class="small" x="402" y="22" text-anchor="middle">audio websocket (around backend)</text>
   <!-- flow -->
   <g class="dot" opacity="0">

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400" width="800" height="400" role="img" aria-labelledby="title desc">
-  <title id="title">State ownership</title>
-  <desc id="desc">Backend JSON files own the session library, agent id, outbox, and cwd-to-session map; transcripts and notes directories hold spoken artifacts. Devin keeps conversation history externally; the browser keeps UI picks in localStorage.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400" width="800" height="400" role="img" aria-labelledby="state-ownership-title state-ownership-desc">
+  <title id="state-ownership-title">State ownership</title>
+  <desc id="state-ownership-desc">Backend JSON files own the session library, agent id, outbox, and cwd-to-session map; transcripts and notes directories hold spoken artifacts. Devin keeps conversation history externally; the browser keeps UI picks in localStorage.</desc>
   <style>
     svg { --card: #ffffff; --stroke: #e7eaf3; --text: #1e293b; --muted: #64748b; --pill: #f1f4fb; --pillstroke: #e3e7f2; --line: #b4c0d8; --mod1: #e6ebff; --mod2: #efe9fd; --modstroke: #b9c6f5; --green: #0ea76f; --amber: #d4267c; --blue: #3b82f6; --red: #ef4444; --dot: #7c8cf8; --shadow: 0.06; }
     @media (prefers-color-scheme: dark) { svg { --card: #182033; --stroke: #2c3852; --text: #e4e9f4; --muted: #93a1b8; --pill: #111a2e; --pillstroke: #2c3852; --line: #56678c; --mod1: #202a52; --mod2: #28204e; --modstroke: #4c5fc4; --green: #34d399; --amber: #f472b6; --blue: #60a5fa; --red: #f87171; --dot: #a5b4fc; --shadow: 0; } }
@@ -12,7 +12,7 @@
     .small { font-size: 11px; fill: var(--muted); }
     .card { fill: var(--card); stroke: var(--stroke); stroke-width: 1; }
     .pill { fill: var(--pill); stroke: var(--pillstroke); stroke-width: 1; }
-    .module { fill: url(#module); stroke: var(--modstroke); stroke-width: 1; }
+    .module { fill: url(#state-ownership-module); stroke: var(--modstroke); stroke-width: 1; }
     .wire { stroke: var(--line); stroke-width: 1.6; fill: none; stroke-linecap: round; }
     .wire-dash { stroke: var(--line); stroke-width: 1.2; fill: none; stroke-dasharray: 4 3; }
     .head { stroke: var(--line); stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round; }
@@ -28,13 +28,13 @@
     @media (prefers-reduced-motion: reduce) { .dot { display: none; } }
   </style>
   <defs>
-    <filter id="shadow" x="-5%" y="-10%" width="110%" height="130%">
+    <filter id="state-ownership-shadow" x="-5%" y="-10%" width="110%" height="130%">
       <feDropShadow class="shadow" dx="0" dy="1" stdDeviation="2"/>
     </filter>
-    <linearGradient id="module" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="state-ownership-module" x1="0" y1="0" x2="1" y2="1">
       <stop class="mod1" offset="0"/><stop class="mod2" offset="1"/>
     </linearGradient>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <marker id="state-ownership-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path class="head" d="M1,1 L9,5 L1,9"/>
     </marker>
   </defs>
@@ -60,18 +60,18 @@
   <rect class="pill" x="50" y="316" width="170" height="24" rx="12.0"/>
   <text class="mono" x="135.0" y="331.78" font-size="10.5" text-anchor="middle">notes/</text>
   <text class="sub" x="230" y="332" text-anchor="start" font-size="12">agent-saved notes</text>
-  <rect class="card" x="420" y="40" width="160" height="150" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="420" y="40" width="160" height="150" rx="14" filter="url(#state-ownership-shadow)"/>
   <text class="tag green" x="500" y="66" text-anchor="middle">DEVIN</text>
   <text class="title" x="500" y="90" text-anchor="middle">own store</text>
   <text class="sub" x="500" y="112" text-anchor="middle" font-size="12">conversation history</text>
   <text class="sub" x="500" y="130" text-anchor="middle" font-size="12">lives outside repo</text>
   <text class="sub" x="500" y="148" text-anchor="middle" font-size="12">session/load resumes</text>
-  <rect class="card" x="620" y="40" width="160" height="150" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="620" y="40" width="160" height="150" rx="14" filter="url(#state-ownership-shadow)"/>
   <text class="tag blue" x="700" y="66" text-anchor="middle">BROWSER</text>
   <text class="title" x="700" y="90" text-anchor="middle">localStorage</text>
   <text class="sub" x="700" y="112" text-anchor="middle" font-size="12">brain/provider pick</text>
   <text class="sub" x="700" y="130" text-anchor="middle" font-size="12">convPath handle</text>
-  <rect class="card" x="420" y="230" width="360" height="140" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="420" y="230" width="360" height="140" rx="14" filter="url(#state-ownership-shadow)"/>
   <text class="tag red" x="600" y="256" text-anchor="middle">WRITERS</text>
   <rect class="pill" x="438" y="272" width="170" height="22" rx="11.0"/>
   <text class="mono" x="523.0" y="287.14" font-size="11.5" text-anchor="middle">/api/sessions</text>
@@ -106,5 +106,5 @@
     <animateMotion path="M700,192 L700,226" keyPoints="0;0;1;1" keyTimes="0;0.65;0.85;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
     <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.65;0.67;0.83;0.85;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
   </g>
-  <line class="wire-dash" x1="700" y1="192" x2="700" y2="228" marker-end="url(#arrow)"/>
+  <line class="wire-dash" x1="700" y1="192" x2="700" y2="228" marker-end="url(#state-ownership-arrow)"/>
 </svg>

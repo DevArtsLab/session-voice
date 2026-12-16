@@ -6,6 +6,7 @@ export const supported = !!(SpeechRecognition && window.speechSynthesis);
 let activeRecognition = null;
 
 const REMOTE_QUALITY_VOICES = ["Google US English", "Microsoft Aria"];
+const APPLE_NEURAL_VOICES = ["Allison", "Ava", "Evan", "Susan", "Tom"];
 const LOCAL_FALLBACK_VOICES = ["Samantha", "Microsoft Zira", "Karen"];
 let pickedVoice = null;
 let remoteVoice = null;
@@ -23,9 +24,14 @@ function pickVoice() {
   };
   remoteVoice = byName(REMOTE_QUALITY_VOICES, false) || null;
   fallbackVoice =
+    en.find((v) => v.localService && v.default) ||
+    en.find(
+      (v) => v.localService && v.lang === "en-US" && v.name.includes("Premium"),
+    ) ||
     en.find(
       (v) => v.localService && v.lang === "en-US" && v.name.includes("Enhanced"),
     ) ||
+    byName(APPLE_NEURAL_VOICES, true) ||
     byName(LOCAL_FALLBACK_VOICES, true) ||
     en.find((v) => v.localService) ||
     en[0] ||

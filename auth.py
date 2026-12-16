@@ -56,8 +56,11 @@ def _cf_access_ok(token: str) -> bool:
 
 def _auth_deny(request: Request, status: int, detail: str, reason: str) -> JSONResponse:
     client = request.client.host if request.client else "-"
-    via_cf = "cf-connecting-ip" in request.headers
-    print(f"auth deny: mode={AUTH_MODE} path={request.url.path} client={client} via_cf={via_cf} reason={reason}")
+    via_cf = "cf-connecting-ip" in request.headers or "x-sv-cf-connecting-ip" in request.headers
+    has_jwt = "cf-access-jwt-assertion" in request.headers or "x-sv-cf-access-jwt-assertion" in request.headers
+    print(
+        f"auth deny: mode={AUTH_MODE} path={request.url.path} client={client} via_cf={via_cf} has_jwt={has_jwt} reason={reason}"
+    )
     return JSONResponse({"detail": detail}, status_code=status)
 
 
@@ -67,7 +70,8 @@ async def require_token(request: Request, call_next):
         return await call_next(request)
     client = request.client.host if request.client else ""
     # cloudflared dials from loopback, so tunnel traffic only shows via this header.
-    via_cf = "cf-connecting-ip" in request.headers
+    # the web proxy re-sends stripped cf-* headers under x-sv-* names.
+    via_cf = "cf-connecting-ip" in request.headers or "x-sv-cf-connecting-ip" in request.headers
     local = client in _LOOPBACK and not via_cf
 
     if AUTH_MODE == "local":
@@ -85,7 +89,7 @@ async def require_token(request: Request, call_next):
     # tunnel; loopback (local dev) stays open.
     if local:
         return await call_next(request)
-    token = request.headers.get("cf-access-jwt-assertion")
+    token = request.headers.get("cf-access-jwt-assertion") or request.headers.get("x-sv-cf-access-jwt-assertion")
     if token and via_cf and await asyncio.to_thread(_cf_access_ok, token):
         return await call_next(request)
     return _auth_deny(request, 401, "unauthorized", "no-valid-access-jwt")

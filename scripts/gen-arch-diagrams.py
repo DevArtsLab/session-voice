@@ -7,6 +7,7 @@ prefers-reduced-motion fallback.
 Run: .venv/bin/python scripts/gen-arch-diagrams.py
 """
 
+import re
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent.parent / "docs" / "diagrams"
@@ -120,6 +121,11 @@ def dot(path, t0, t1, dur=DUR, begin="0s"):
 
 def emit(name, w, h, title_text, desc, body):
     svg = head(w, h, title_text, desc) + "\n" + "\n".join(body) + "\n</svg>\n"
+    # ids must be unique per diagram: several SVGs get inlined into one doc
+    uid = Path(name).stem
+    svg = re.sub(r'id="(title|desc|shadow|module|arrow)"', rf'id="{uid}-\1"', svg)
+    svg = re.sub(r"#(shadow|module|arrow)\b", rf"#{uid}-\1", svg)
+    svg = svg.replace('aria-labelledby="title desc"', f'aria-labelledby="{uid}-title {uid}-desc"')
     (OUT / name).write_text(svg)
     print(name)
 
