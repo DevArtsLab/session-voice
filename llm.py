@@ -1,3 +1,4 @@
+import ast
 import json
 import os
 import re
@@ -218,13 +219,19 @@ _SECRET_KEY_PARTS = {
 }
 _SECRET_KEY_SUFFIXES = ("token", "secret", "password", "passwd", "passphrase", "credential", "apikey", "privatekey")
 _QUOTED_SECRET_RE = re.compile(
-    r"(?P<prefix>[\"']?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"']?\s*(?::|=(?!=))\s*)(?P<quote>[\"'])(?P<value>.*?)(?P=quote)"
+    r"(?P<prefix>[\"'`]?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"'`]?\s*(?::|=(?!=))\s*)"
+    r"(?P<quote>[\"'`])(?P<value>[\s\S]*?)(?P=quote)"
 )
 _UNQUOTED_SECRET_RE = re.compile(
-    r"(?P<prefix>[\"']?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"']?\s*(?::|=(?!=))\s*)"
-    r"(?![\"'\s])(?P<value>[^\s,;)]+)(?=\s|$|,|;)"
+    r"(?P<prefix>[\"'`]?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"'`]?\s*(?::|=(?!=))\s*)"
+    r"(?![\"'`\s])(?P<value>[^\s,;]+)(?=\s|$|,|;)"
 )
 _ENV_ASSIGNMENT_RE = re.compile(r"^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=")
+_SHELL_FILE_SUFFIXES = {".sh", ".bash", ".zsh", ".ksh"}
+_SHELL_EXPANSION_RE = re.compile(r"^\$(?:\(|\{[A-Za-z_][A-Za-z0-9_]*[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)")
+_CLOSING_DELIMITERS = {"}": "{", "]": "[", ")": "("}
+_OPENING_DELIMITERS = {"{": "}", "[": "]", "(": ")"}
+_QUOTE_CHARS = "\"'`"
 
 
 def _is_env_file(path: Path) -> bool:
@@ -234,6 +241,10 @@ def _is_env_file(path: Path) -> bool:
 
 def _is_source_file(path: Path) -> bool:
     return path.suffix.lower() in _SOURCE_FILE_SUFFIXES
+
+
+def _is_shell_file(path: Path) -> bool:
+    return path.suffix.lower() in _SHELL_FILE_SUFFIXES
 
 
 def _secret_key_name(key: str) -> bool:
@@ -246,20 +257,87 @@ def _secret_key_name(key: str) -> bool:
     )
 
 
-def _redact_quoted_secret(match: re.Match) -> str:
+def _redact_quoted_secret(match: re.Match, shell_file: bool = False) -> str:
     if not _secret_key_name(match.group("key")):
         return match.group(0)
     quote = match.group("quote")
-    return f"{match.group('prefix')}{quote}<redacted>{quote}"
+    value = match.group("value")
+    if shell_file and (quote == "`" or (quote != "'" and _SHELL_EXPANSION_RE.match(value.lstrip()))):
+        return match.group(0)
+    redaction = "<redacted>" + "\n<redacted>" * value.count("\n")
+    return f"{match.group('prefix')}{quote}{redaction}{quote}"
 
 
-def _redact_unquoted_secret(match: re.Match) -> str:
+def _scan_prefix_syntax(prefix: str) -> tuple[list[str], str | None]:
+    stack: list[str] = []
+    quote = None
+    escaped = False
+    for ch in prefix:
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\":
+            escaped = True
+            continue
+        if quote:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in _QUOTE_CHARS:
+            quote = ch
+            continue
+        if ch in _CLOSING_DELIMITERS.values():
+            stack.append(ch)
+            continue
+        if ch in _CLOSING_DELIMITERS and stack and stack[-1] == _CLOSING_DELIMITERS[ch]:
+            stack.pop()
+    return stack, quote
+
+
+def _split_trailing_syntax(match: re.Match, preserve_quote: bool = False) -> tuple[str, str]:
+    value = match.group("value")
+    line_start = match.string.rfind("\n", 0, match.start("value")) + 1
+    stack, quote = _scan_prefix_syntax(match.string[line_start : match.start("value")])
+    trailing_quote = ""
+    if preserve_quote and quote and value.endswith(quote):
+        trailing_quote = quote
+        value = value[:-1]
+
+    closer_start = len(value)
+    while closer_start > 0 and value[closer_start - 1] in _CLOSING_DELIMITERS:
+        closer_start -= 1
+    closers = value[closer_start:]
+    expected = "".join(_OPENING_DELIMITERS[opener] for opener in reversed(stack))
+    if closers and closers == expected[: len(closers)]:
+        return value[:closer_start], closers + trailing_quote
+    return value, trailing_quote
+
+
+def _is_code_expression(value: str) -> bool:
+    try:
+        tree = ast.parse(value, mode="eval")
+    except (SyntaxError, ValueError):
+        return False
+    return any(isinstance(node, (ast.Call, ast.Subscript)) for node in ast.walk(tree))
+
+
+def _redact_unquoted_secret(match: re.Match, shell_file: bool = False) -> str:
     if not _secret_key_name(match.group("key")):
         return match.group(0)
-    return f"{match.group('prefix')}<redacted>"
+    value, trailing = _split_trailing_syntax(match, preserve_quote=shell_file)
+    if shell_file and _SHELL_EXPANSION_RE.match(value):
+        return f"{match.group('prefix')}{value}{trailing}"
+    if _is_code_expression(value):
+        return f"{match.group('prefix')}{value}{trailing}"
+    return f"{match.group('prefix')}<redacted>{trailing}"
 
 
-def _redact_secret_text(text: str, env_file: bool = False, source_file: bool = False) -> str:
+def _redact_secret_text(
+    text: str,
+    env_file: bool = False,
+    source_file: bool = False,
+    shell_file: bool = False,
+) -> str:
     lines = []
     in_private_key = False
     for line in text.splitlines():
@@ -277,10 +355,10 @@ def _redact_secret_text(text: str, env_file: bool = False, source_file: bool = F
             line = f"{key}{sep}<redacted>"
         lines.append(line)
     redacted = "\n".join(lines)
-    redacted = _QUOTED_SECRET_RE.sub(_redact_quoted_secret, redacted)
+    redacted = _QUOTED_SECRET_RE.sub(lambda match: _redact_quoted_secret(match, shell_file), redacted)
     if source_file:
         return redacted
-    return _UNQUOTED_SECRET_RE.sub(_redact_unquoted_secret, redacted)
+    return _UNQUOTED_SECRET_RE.sub(lambda match: _redact_unquoted_secret(match, shell_file), redacted)
 
 
 def _iter_search_files(root: Path):
@@ -314,6 +392,7 @@ def _search_files(root: Path, pattern: str) -> str:
                 resolved.read_text(),
                 env_file=_is_env_file(resolved) or _is_env_file(fp),
                 source_file=_is_source_file(resolved) or _is_source_file(fp),
+                shell_file=_is_shell_file(resolved) or _is_shell_file(fp),
             )
         except (OSError, UnicodeDecodeError):
             continue
@@ -341,6 +420,7 @@ def _llm_tool_run(name: str, args: dict, base: Path) -> str:
                 p.read_text(),
                 env_file=_is_env_file(p) or _is_env_file(raw_path),
                 source_file=_is_source_file(p) or _is_source_file(raw_path),
+                shell_file=_is_shell_file(p) or _is_shell_file(raw_path),
             ).splitlines()
         except UnicodeDecodeError:
             return json.dumps({"error": f"binary or unreadable file: {args.get('path')}"})
