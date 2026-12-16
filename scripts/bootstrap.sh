@@ -19,7 +19,7 @@ else
 fi
 
 if command -v uv >/dev/null 2>&1; then
-  (cd "$REPO" && env -u VIRTUAL_ENV -u UV_PYTHON uv sync)
+  (cd "$REPO" && env -u VIRTUAL_ENV -u UV_PYTHON uv sync --no-build)
   echo "venv ready -> $REPO/.venv"
 else
   echo "error: uv is required for dependency sync: https://docs.astral.sh/uv/" >&2
