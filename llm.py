@@ -146,12 +146,16 @@ _LLM_TOOLS = [
 ]
 
 
+def _within_repos_root(path: Path) -> bool:
+    root = _repos_root()
+    return path == root or root in path.parents
+
+
 def _llm_tool_path(raw: str, base: Path) -> Path:
     p = Path(raw)
     p = p if p.is_absolute() else base / p
     resolved = p.resolve()
-    root = _repos_root()
-    if resolved != root and root not in resolved.parents:
+    if not _within_repos_root(resolved):
         raise ValueError(f"path outside workspace root: {raw}")
     return resolved
 
@@ -168,6 +172,79 @@ _SEARCH_SKIP_DIRS = {
     ".wrangler",
     ".playwright-mcp",
 }
+
+_SECRET_KEY_PARTS = {
+    "key",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "passphrase",
+    "credential",
+    "credentials",
+    "pass",
+    "pwd",
+    "apikey",
+    "privatekey",
+}
+_SECRET_KEY_SUFFIXES = ("token", "secret", "password", "passwd", "passphrase", "credential", "apikey", "privatekey")
+_QUOTED_SECRET_RE = re.compile(
+    r"(?P<prefix>[\"']?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"']?\s*(?::|=(?!=))\s*)(?P<quote>[\"'])(?P<value>.*?)(?P=quote)"
+)
+_UNQUOTED_SECRET_RE = re.compile(
+    r"(?P<prefix>[\"']?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"']?\s*(?::|=(?!=))\s*)(?![\"'\s])(?P<value>[^\s,;\]\})]+)"
+)
+_ENV_ASSIGNMENT_RE = re.compile(r"^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=")
+
+
+def _is_env_file(path: Path) -> bool:
+    name = path.name.lower()
+    return name == ".env" or name.startswith(".env.") or name.endswith(".env")
+
+
+def _secret_key_name(key: str) -> bool:
+    normalized = re.sub(r"[-.]", "_", key)
+    normalized = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", normalized)
+    parts = [p.lower() for p in normalized.split("_") if p]
+    compact = "".join(parts)
+    return any(p in _SECRET_KEY_PARTS for p in parts) or any(
+        compact.endswith(suffix) for suffix in _SECRET_KEY_SUFFIXES
+    )
+
+
+def _redact_quoted_secret(match: re.Match) -> str:
+    if not _secret_key_name(match.group("key")):
+        return match.group(0)
+    quote = match.group("quote")
+    return f"{match.group('prefix')}{quote}<redacted>{quote}"
+
+
+def _redact_unquoted_secret(match: re.Match) -> str:
+    if not _secret_key_name(match.group("key")):
+        return match.group(0)
+    return f"{match.group('prefix')}<redacted>"
+
+
+def _redact_secret_text(text: str, env_file: bool = False) -> str:
+    lines = []
+    in_private_key = False
+    for line in text.splitlines():
+        if "-----BEGIN " in line and "PRIVATE KEY-----" in line:
+            in_private_key = True
+            lines.append("<redacted private key>")
+            continue
+        if in_private_key:
+            lines.append("<redacted private key>")
+            if "-----END " in line and "PRIVATE KEY-----" in line:
+                in_private_key = False
+            continue
+        if env_file and _ENV_ASSIGNMENT_RE.match(line):
+            key, sep, _value = line.partition("=")
+            line = f"{key}{sep}<redacted>"
+        lines.append(line)
+    redacted = "\n".join(lines)
+    redacted = _QUOTED_SECRET_RE.sub(_redact_quoted_secret, redacted)
+    return _UNQUOTED_SECRET_RE.sub(_redact_unquoted_secret, redacted)
 
 
 def _iter_search_files(root: Path):
@@ -189,9 +266,15 @@ def _search_files(root: Path, pattern: str) -> str:
     truncated = False
     for fp in _iter_search_files(root):
         try:
-            if fp.stat().st_size > 512_000:
+            resolved = fp.resolve()
+        except (OSError, RuntimeError):
+            continue
+        if not _within_repos_root(resolved):
+            continue
+        try:
+            if resolved.stat().st_size > 512_000:
                 continue
-            text = fp.read_text()
+            text = _redact_secret_text(resolved.read_text(), _is_env_file(resolved) or _is_env_file(fp))
         except (OSError, UnicodeDecodeError):
             continue
         per_file = 0
@@ -213,7 +296,8 @@ def _llm_tool_run(name: str, args: dict, base: Path) -> str:
         if not p.is_file():
             return json.dumps({"error": f"not a file: {args.get('path')}"})
         try:
-            lines = p.read_text().splitlines()
+            env_file = _is_env_file(p) or _is_env_file(Path(str(args.get("path", ""))))
+            lines = _redact_secret_text(p.read_text(), env_file).splitlines()
         except UnicodeDecodeError:
             return json.dumps({"error": f"binary or unreadable file: {args.get('path')}"})
         start = max(1, int(args.get("start_line") or 1))
@@ -322,7 +406,10 @@ def llm_chat(body: ChatIn):
     if body.tools:
         if pid != "openrouter":
             raise HTTPException(status_code=400, detail="tools only supported on openrouter")
-        base = _llm_tool_path(".", _repos_root() / (body.cwd or "."))
+        try:
+            base = _llm_tool_path(body.cwd or ".", _repos_root())
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
         reply, actions = _llm_tool_loop(cfg, model, msgs, base)
         return {"reply": reply, "model": model, "actions": actions}
     try:

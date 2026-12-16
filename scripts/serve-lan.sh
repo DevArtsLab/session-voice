@@ -18,9 +18,9 @@ set +a
 
 if [[ -z "${SESSION_VOICE_TOKEN:-}" ]]; then
   if command -v security >/dev/null 2>&1; then
-    if ! SESSION_VOICE_TOKEN="$(security find-generic-password -s session-voice -w 2>/dev/null)"; then
+    if ! SESSION_VOICE_TOKEN="$(security find-generic-password -s session-voice -a SESSION_VOICE_TOKEN -w 2>/dev/null)"; then
       SESSION_VOICE_TOKEN="$(openssl rand -hex 32)"
-      security add-generic-password -s session-voice -a "$USER" -w "$SESSION_VOICE_TOKEN" -U >/dev/null
+      security add-generic-password -s session-voice -a SESSION_VOICE_TOKEN -w "$SESSION_VOICE_TOKEN" -U >/dev/null
     fi
   else
     TOKEN_FILE="$REPO/data/lan-token"
@@ -34,6 +34,7 @@ if [[ -z "${SESSION_VOICE_TOKEN:-}" ]]; then
   fi
 fi
 export SESSION_VOICE_TOKEN
+export AUTH_MODE=token
 
 ENCODED_TOKEN="$("$REPO/.venv/bin/python" -c 'import os, urllib.parse; print(urllib.parse.quote(os.environ["SESSION_VOICE_TOKEN"], safe=""))')"
 echo "local:   http://localhost:$PORT"

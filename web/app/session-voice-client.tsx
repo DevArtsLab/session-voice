@@ -268,6 +268,11 @@ export default function SessionVoiceClient() {
       return;
     }
     const cwd = devinCwdRef.current;
+    const selected = workdirs.find((d) => d.path === cwd);
+    if (!selected?.voiceCode) {
+      setStatus("Voice code needs a repo inside SESSION_VOICE_REPOS_ROOT.");
+      return;
+    }
     const repoName = cwd.split("/").filter(Boolean).pop() || cwd;
     browserRunningRef.current = true;
     setEndVisible(true);
@@ -343,9 +348,10 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
       messages.push({ role: "assistant", content: opening });
       await voiceLoop(opening, async (heard) => {
         messages.push({ role: "user", content: heard });
+        const options = currentBrain();
         const r = await b.ask(system, messages, {
-          ...currentBrain(),
-          tools: true,
+          ...options,
+          tools: options.provider === "openrouter",
         });
         messages.push({ role: "assistant", content: r });
         return r;
@@ -749,7 +755,10 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
       const savedCwd = localStorage.getItem(DEVIN_CWD_KEY);
       if (savedCwd && dirs.some((d: Workdir) => d.path === savedCwd))
         setDevinCwd(savedCwd);
-      else if (dirs[0]) setDevinCwd(dirs[0].path);
+      else {
+        const fallback = dirs.find((d) => d.current) ?? dirs[0];
+        if (fallback) setDevinCwd(fallback.path);
+      }
       void loadSessions();
       void loadOutbox();
       void loadDevinStatus();
@@ -792,6 +801,8 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
   const brainOptions = providers.filter((p) => p.provider === engine);
   const brainDisabled =
     engine === "elevenlabs" || !brainOptions.some((p) => p.available);
+  const selectedWorkdir = workdirs.find((d) => d.path === devinCwd);
+  const voiceCodeBlocked = !selectedWorkdir?.voiceCode;
 
   return (
     <>
@@ -860,7 +871,12 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
               <Button
                 className="sm:shrink-0"
                 variant="outline"
-                title="Talk and edit this repo with the OpenRouter brain picked below"
+                title={
+                  voiceCodeBlocked
+                    ? "Voice code requires a repo inside SESSION_VOICE_REPOS_ROOT"
+                    : "Talk and edit this repo with the OpenRouter brain picked below"
+                }
+                disabled={voiceCodeBlocked}
                 onClick={() => startCodeConversation()}
               >
                 Voice code
@@ -1062,12 +1078,18 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
                               : "  awaiting approval"}
                     </span>
                   </span>
-                  <span className="group relative inline-flex">
-                    <Info className="h-4 w-4 text-muted-foreground" />
-                    <span className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1.5 hidden w-72 -translate-x-1/2 rounded-md border bg-popover p-2.5 text-xs leading-normal text-popover-foreground shadow-md group-hover:block">
+                  <details className="relative inline-flex">
+                    <summary
+                      className="flex cursor-pointer list-none rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
+                      aria-label={`Show instruction for ${i.session || "this repository"}`}
+                      title="Show instruction"
+                    >
+                      <Info className="h-4 w-4 text-muted-foreground" />
+                    </summary>
+                    <span className="absolute bottom-full left-1/2 z-10 mb-1.5 w-72 -translate-x-1/2 rounded-md border bg-popover p-2.5 text-xs leading-normal text-popover-foreground shadow-md">
                       {i.instruction}
                     </span>
-                  </span>
+                  </details>
                   {i.status !== "sent" &&
                     i.status !== "processing" &&
                     i.status !== "approved" && (

@@ -378,7 +378,10 @@
           try {
             const r = await fetch("/api/run", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: {
+                "Content-Type": "application/json",
+                "X-Diagram-Panel": "1",
+              },
               body: JSON.stringify({ cmd, arg }),
             });
             const j = await r.json();

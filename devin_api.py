@@ -64,6 +64,7 @@ def devin_workdirs():
                 "name": p.name,
                 "repo": is_repo,
                 "current": p == cwd,
+                "voiceCode": p == root or root in p.parents,
                 "sessionId": entry["sessionId"] if entry else None,
             }
         )
@@ -74,16 +75,17 @@ def devin_workdirs():
 @router.get("/api/devin/sessions", response_model=list[DevinConversationOut])
 def devin_sessions(cwd: str | None = None, limit: int = 50):
     limit = max(1, min(limit, 200))
-    rows = _devin_db_query(
+    sql = (
         "SELECT id, title, model, working_directory, last_activity_at"
         " FROM sessions WHERE hidden = 0"
-        " ORDER BY last_activity_at DESC LIMIT ?",
-        (limit * 4 if cwd else limit,),
+        " ORDER BY last_activity_at DESC, id DESC"
     )
     out = []
-    for sid, title, model, wd, ts in rows:
+
+    def append_row(row):
+        sid, title, model, wd, ts = row
         if cwd and not _same_dir(wd, cwd):
-            continue
+            return
         if ts and ts > 1e11:
             ts = ts / 1000
         out.append(
@@ -95,8 +97,25 @@ def devin_sessions(cwd: str | None = None, limit: int = 50):
                 "updatedAt": datetime.fromtimestamp(ts or 0, timezone.utc).isoformat(),
             }
         )
-        if len(out) >= limit:
+
+    if not cwd:
+        for row in _devin_db_query(f"{sql} LIMIT ?", (limit,)):
+            append_row(row)
+        return out
+
+    batch_size = max(100, limit)
+    offset = 0
+    while len(out) < limit:
+        rows = _devin_db_query(f"{sql} LIMIT ? OFFSET ?", (batch_size, offset))
+        if not rows:
             break
+        for row in rows:
+            append_row(row)
+            if len(out) >= limit:
+                break
+        if len(rows) < batch_size:
+            break
+        offset += len(rows)
     return out
 
 
@@ -117,8 +136,12 @@ def devin_session_load(body: DevinLoadIn):
                 "model": bridge.model,
                 "resumed": True,
             }
+        if bridge and not bridge.alive:
+            bridge.close()
+            _devin_bridges.pop(key, None)
+            bridge = None
         try:
-            if bridge and bridge.alive:
+            if bridge:
                 try:
                     bridge.load_session(body.sessionId)
                 except AcpError:
@@ -126,8 +149,13 @@ def devin_session_load(body: DevinLoadIn):
                     _devin_bridges.pop(key, None)
                     bridge = None
             if not bridge:
-                bridge = AcpBridge(key)
-                bridge.load_session(body.sessionId)
+                candidate = AcpBridge(key)
+                try:
+                    candidate.load_session(body.sessionId)
+                except Exception:
+                    candidate.close()
+                    raise
+                bridge = candidate
                 _devin_bridges[key] = bridge
             bridge.resumed = True
             _devin_remember(bridge)
