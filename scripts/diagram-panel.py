@@ -78,11 +78,13 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def _send(self, code, body, ctype="text/plain"):
+    def _send(self, code, body, ctype="text/plain", csp=None):
         data = body.encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
+        if csp:
+            self.send_header("Content-Security-Policy", csp)
         self.end_headers()
         self.wfile.write(data)
 
@@ -94,7 +96,7 @@ class H(BaseHTTPRequestHandler):
             p = (DIAGRAMS / path.lstrip("/")).resolve()
             ctype = {".css": "text/css", ".svg": "image/svg+xml"}.get(p.suffix)
             if ctype and p.parent == DIAGRAMS / "vendor" and p.is_file():
-                self._send(200, p.read_text(), ctype)
+                self._send(200, p.read_text(), ctype, csp="default-src 'none'")
             else:
                 self._send(404, "not found")
         elif path == "/api/files":
@@ -123,4 +125,4 @@ if __name__ == "__main__":
 
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
     print(f"panel: http://localhost:{port}")
-    HTTPServer(("127.0.0.1", port), H).serve_forever()
+    HTTPServer(("127.0.0.1", port), H).serve_forever()  # NOSONAR loopback-only local dev panel

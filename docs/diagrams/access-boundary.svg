@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400" width="800" height="400" role="img" aria-labelledby="title desc">
-  <title id="title">Access boundary</title>
-  <desc id="desc">Every request passes one middleware: the Telegram webhook path skips auth but fails closed without its secret; loopback callers are exempt unless carrying a tunnel header; otherwise a Cloudflare Access JWT or the bearer token is required.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400" width="800" height="400" role="img" aria-labelledby="access-boundary-title access-boundary-desc">
+  <title id="access-boundary-title">Access boundary</title>
+  <desc id="access-boundary-desc">Every request passes one middleware: the Telegram webhook path skips auth but fails closed without its secret; loopback callers are exempt unless carrying a tunnel header; otherwise a Cloudflare Access JWT or the bearer token is required.</desc>
   <style>
     svg { --card: #ffffff; --stroke: #e7eaf3; --text: #1e293b; --muted: #64748b; --pill: #f1f4fb; --pillstroke: #e3e7f2; --line: #b4c0d8; --mod1: #e6ebff; --mod2: #efe9fd; --modstroke: #b9c6f5; --green: #0ea76f; --amber: #d4267c; --blue: #3b82f6; --red: #ef4444; --dot: #7c8cf8; --shadow: 0.06; }
     @media (prefers-color-scheme: dark) { svg { --card: #182033; --stroke: #2c3852; --text: #e4e9f4; --muted: #93a1b8; --pill: #111a2e; --pillstroke: #2c3852; --line: #56678c; --mod1: #202a52; --mod2: #28204e; --modstroke: #4c5fc4; --green: #34d399; --amber: #f472b6; --blue: #60a5fa; --red: #f87171; --dot: #a5b4fc; --shadow: 0; } }
@@ -12,7 +12,7 @@
     .small { font-size: 11px; fill: var(--muted); }
     .card { fill: var(--card); stroke: var(--stroke); stroke-width: 1; }
     .pill { fill: var(--pill); stroke: var(--pillstroke); stroke-width: 1; }
-    .module { fill: url(#module); stroke: var(--modstroke); stroke-width: 1; }
+    .module { fill: url(#access-boundary-module); stroke: var(--modstroke); stroke-width: 1; }
     .wire { stroke: var(--line); stroke-width: 1.6; fill: none; stroke-linecap: round; }
     .wire-dash { stroke: var(--line); stroke-width: 1.2; fill: none; stroke-dasharray: 4 3; }
     .head { stroke: var(--line); stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round; }
@@ -28,18 +28,18 @@
     @media (prefers-reduced-motion: reduce) { .dot { display: none; } }
   </style>
   <defs>
-    <filter id="shadow" x="-5%" y="-10%" width="110%" height="130%">
+    <filter id="access-boundary-shadow" x="-5%" y="-10%" width="110%" height="130%">
       <feDropShadow class="shadow" dx="0" dy="1" stdDeviation="2"/>
     </filter>
-    <linearGradient id="module" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="access-boundary-module" x1="0" y1="0" x2="1" y2="1">
       <stop class="mod1" offset="0"/><stop class="mod2" offset="1"/>
     </linearGradient>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <marker id="access-boundary-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path class="head" d="M1,1 L9,5 L1,9"/>
     </marker>
   </defs>
 
-  <rect class="card" x="30" y="150" width="150" height="100" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="30" y="150" width="150" height="100" rx="14" filter="url(#access-boundary-shadow)"/>
   <text class="tag green" x="105" y="176" text-anchor="middle">REQUEST</text>
   <text class="title" x="105" y="200" text-anchor="middle">incoming</text>
   <text class="sub" x="105" y="222" text-anchor="middle" font-size="12">LAN / tunnel / TG</text>
@@ -58,16 +58,16 @@
   <rect class="pill" x="272" y="262" width="256" height="22" rx="11.0"/>
   <text class="" x="400.0" y="277.14" font-size="11.5" text-anchor="middle">SESSION_VOICE_TOKEN bearer?</text>
   <text class="sub" x="400" y="298" text-anchor="middle" font-size="12">LAN / remote</text>
-  <rect class="card" x="620" y="60" width="160" height="80" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="620" y="60" width="160" height="80" rx="14" filter="url(#access-boundary-shadow)"/>
   <text class="tag green" x="700" y="86" text-anchor="middle">ALLOW</text>
   <text class="title" x="700" y="108" text-anchor="middle" font-size="12">route handler</text>
-  <rect class="card" x="620" y="260" width="160" height="80" rx="14" filter="url(#shadow)"/>
+  <rect class="card" x="620" y="260" width="160" height="80" rx="14" filter="url(#access-boundary-shadow)"/>
   <text class="tag red" x="700" y="286" text-anchor="middle">DENY</text>
   <text class="title" x="700" y="308" text-anchor="middle">401</text>
-  <line class="wire" x1="180" y1="200" x2="248" y2="200" marker-end="url(#arrow)"/>
-  <line class="wire" x1="550" y1="100" x2="618" y2="100" marker-end="url(#arrow)"/>
+  <line class="wire" x1="180" y1="200" x2="248" y2="200" marker-end="url(#access-boundary-arrow)"/>
+  <line class="wire" x1="550" y1="100" x2="618" y2="100" marker-end="url(#access-boundary-arrow)"/>
   <text class="small" x="584.0" y="90" text-anchor="middle">pass</text>
-  <line class="wire" x1="550" y1="300" x2="618" y2="300" marker-end="url(#arrow)"/>
+  <line class="wire" x1="550" y1="300" x2="618" y2="300" marker-end="url(#access-boundary-arrow)"/>
   <text class="small" x="584.0" y="290" text-anchor="middle">fail</text>
   <g class="dot" opacity="0">
     <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>

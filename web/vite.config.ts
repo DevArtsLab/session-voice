@@ -18,7 +18,7 @@ export default defineConfig({
   ],
   server: {
     proxy: {
-      "/api": "http://localhost:8000",
+      "/api": process.env.SESSION_VOICE_API_ORIGIN ?? "http://localhost:8000",
     },
   },
 });

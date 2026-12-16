@@ -26,6 +26,7 @@ dependencies = [
     "python-multipart",
     "av<19",
     "onnxruntime==1.23.2",
+    "piper-tts",
     "pyjwt[crypto]==2.15.1",
 ]
 

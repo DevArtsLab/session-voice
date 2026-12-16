@@ -54,8 +54,8 @@ if [ "$TUNNEL_WANTED" -eq 1 ] && [ -z "$CLOUDFLARED_BIN" ]; then
   exit 1
 fi
 
-plist_write() { # name program-args...
-  name=$1; shift
+plist_write() { # name workdir program-args...
+  name=$1; workdir=$2; shift 2
   args=""
   for a in "$@"; do
     escaped=$(printf '%s' "$a" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
@@ -72,7 +72,7 @@ plist_write() { # name program-args...
   <array>
 $args  </array>
   <key>WorkingDirectory</key>
-  <string>$ROOT</string>
+  <string>$workdir</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
@@ -99,10 +99,10 @@ build_web() {
 
 render() {
   mkdir -p "$AGENTS_DIR" "$LOG_DIR"
-  plist_write api "$ROOT/.venv/bin/uvicorn" app:app --host 127.0.0.1 --port "$API_PORT"
-  plist_write web "$PNPM_BIN" --dir "$ROOT/web" exec vite preview --host 127.0.0.1 --port "$WEB_PORT" --strictPort
+  plist_write api "$ROOT" "$ROOT/.venv/bin/uvicorn" app:app --host 127.0.0.1 --port "$API_PORT"
+  plist_write web "$ROOT/web" "$ROOT/web/node_modules/.bin/vite" preview --host 127.0.0.1 --port "$WEB_PORT" --strictPort
   if [ "$TUNNEL_WANTED" -eq 1 ]; then
-    plist_write tunnel "$CLOUDFLARED_BIN" tunnel --config "$TUNNEL_CONFIG" run
+    plist_write tunnel "$ROOT" "$CLOUDFLARED_BIN" tunnel --config "$TUNNEL_CONFIG" run
   fi
 }
 
