@@ -11,11 +11,14 @@ def test_redaction_preserves_python_expressions():
 
     assert "key = str(d)" in redacted
     assert 'token = os.environ["TOKEN"]' in redacted
+    assert _redact_secret_text("key = str(d)") == "key = str(d)"
 
 
 def test_redaction_still_masks_literal_secrets():
     assert _redact_secret_text('client_secret = "abc123"', source_file=True) == 'client_secret = "<redacted>"'
     assert _redact_secret_text("api_token: abc123") == "api_token: <redacted>"
+    assert _redact_secret_text("api_token: $abc123") == "api_token: <redacted>"
+    assert _redact_secret_text('api_token: abc"def') == "api_token: <redacted>"
     assert _redact_secret_text("API_TOKEN=abc123", env_file=True) == "API_TOKEN=<redacted>"
 
 
