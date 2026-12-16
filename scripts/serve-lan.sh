@@ -19,7 +19,9 @@ set +a
 if [[ -z "${SESSION_VOICE_TOKEN:-}" ]]; then
   if command -v security >/dev/null 2>&1; then
     if ! SESSION_VOICE_TOKEN="$(security find-generic-password -s session-voice -a SESSION_VOICE_TOKEN -w 2>/dev/null)"; then
-      SESSION_VOICE_TOKEN="$(openssl rand -hex 32)"
+      if [[ -z "${USER:-}" ]] || ! SESSION_VOICE_TOKEN="$(security find-generic-password -s session-voice -a "$USER" -w 2>/dev/null)"; then
+        SESSION_VOICE_TOKEN="$(openssl rand -hex 32)"
+      fi
       security add-generic-password -s session-voice -a SESSION_VOICE_TOKEN -w "$SESSION_VOICE_TOKEN" -U >/dev/null
     fi
   else
