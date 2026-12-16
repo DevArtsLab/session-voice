@@ -17,6 +17,8 @@ PANEL = ROOT / "docs" / "diagrams" / "panel.html"
 DIAGRAMS = ROOT / "docs" / "diagrams"
 INKSCAPE = os.environ.get("INKSCAPE", "Inkscape")
 PORT = 8765
+_VENDOR_DIR = DIAGRAMS / "vendor"
+_VENDOR_FILES = {p.name: p for p in _VENDOR_DIR.iterdir() if p.is_file()} if _VENDOR_DIR.is_dir() else {}
 
 
 def _svg(name):
@@ -83,6 +85,7 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
         if csp:
             self.send_header("Content-Security-Policy", csp)
         self.end_headers()
@@ -93,9 +96,9 @@ class H(BaseHTTPRequestHandler):
         if path == "/":
             self._send(200, PANEL.read_text(), "text/html")
         elif path.startswith("/vendor/"):
-            p = (DIAGRAMS / path.lstrip("/")).resolve()
-            ctype = {".css": "text/css", ".svg": "image/svg+xml"}.get(p.suffix)
-            if ctype and p.parent == DIAGRAMS / "vendor" and p.is_file():
+            p = _VENDOR_FILES.get(path.removeprefix("/vendor/"))
+            ctype = {".css": "text/css", ".svg": "image/svg+xml"}.get(p.suffix) if p else None
+            if ctype:
                 self._send(200, p.read_text(), ctype, csp="default-src 'none'")
             else:
                 self._send(404, "not found")
