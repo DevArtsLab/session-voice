@@ -1,5 +1,6 @@
 # Local secrets written by `elevenlabs onboard`
 /.env.local
+*.local.*
 data/
 node_modules/
 __pycache__/
