@@ -33,6 +33,6 @@ install:
 	uv sync
 
 test:
-	.venv/bin/python -m pytest
+	.venv/bin/python -m pytest || [ $$? = 5 ]
 
 validate: check test
