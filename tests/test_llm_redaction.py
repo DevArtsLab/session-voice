@@ -56,6 +56,43 @@ def test_redaction_masks_multiline_template_literals_without_changing_line_count
     assert len(redacted.splitlines()) == 3
 
 
+def test_markdown_inline_code_does_not_start_multiline_backtick_redaction():
+    markdown = (
+        "- Browser access: open the printed `?token=` URL once per device or enter the token when prompted.\n"
+        "- Mic and voice: require a secure context; other devices get typed input unless the app is served over HTTPS.\n"
+        "\n"
+        "## Pages\n"
+        "\n"
+        "| Path | Purpose |\n"
+        "| ---- | ------- |\n"
+        "| `/`  | Talk to Devin in a selected repo. |\n"
+    )
+
+    assert _redact_secret_text(markdown) == markdown
+
+
+def test_read_file_preserves_markdown_inline_code_spans(tmp_path, monkeypatch):
+    monkeypatch.setenv("SESSION_VOICE_REPOS_ROOT", str(tmp_path))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "README.md").write_text(
+        "- Browser access: open the printed `?token=` URL once per device or enter the token when prompted.\n"
+        "- Mic and voice: require a secure context; other devices get typed input unless served over HTTPS.\n"
+        "\n"
+        "## Pages\n"
+        "\n"
+        "| Path | Purpose |\n"
+        "| --- | --- |\n"
+        "| `/` | Talk to Devin. |\n"
+    )
+
+    read = json.loads(_llm_tool_run("read_file", {"path": "README.md"}, repo))
+
+    assert "`?token=` URL once per device" in read["content"]
+    assert "require a secure context" in read["content"]
+    assert "| `/` | Talk to Devin. |" in read["content"]
+
+
 def test_unquoted_redaction_treats_braces_as_plain_value_characters_without_collection_syntax():
     assert _redact_secret_text("password=abc}def") == "password=<redacted>"
     assert _redact_secret_text("password=abc}") == "password=<redacted>"
@@ -85,6 +122,90 @@ def test_read_and_search_tools_preserve_shell_expansions_and_mask_literals(tmp_p
 
     leaked = json.loads(_llm_tool_run("search_files", {"path": ".", "pattern": "abc123"}, repo))
     assert leaked["matches"] == []
+
+
+def test_shell_parameter_expansion_fallback_literals_are_redacted():
+    assert (
+        _redact_secret_text('password="${fallback:-abc123}"', shell_file=True)
+        == 'password="${fallback:-<redacted>}"'
+    )
+    assert (
+        _redact_secret_text('password="${fallback-abc123}"', shell_file=True)
+        == 'password="${fallback-<redacted>}"'
+    )
+    assert (
+        _redact_secret_text("password=${fallback:=abc123}", shell_file=True)
+        == "password=${fallback:=<redacted>}"
+    )
+    assert (
+        _redact_secret_text('echo "password: ${fallback:-abc123}"', shell_file=True)
+        == 'echo "password: ${fallback:-<redacted>}"'
+    )
+    assert (
+        _redact_secret_text('echo "${password-abc123}"', shell_file=True) == 'echo "${password-<redacted>}"'
+    )
+    assert (
+        _redact_secret_text('PASSWORD="${PASSWORD:-correct horse battery staple}"', shell_file=True)
+        == 'PASSWORD="${PASSWORD:-<redacted>}"'
+    )
+
+
+def test_shell_redaction_preserves_dynamic_expansions_and_benign_defaults():
+    assert (
+        _redact_secret_text('SESSION_VOICE_TOKEN="$(openssl rand -hex 32)"', shell_file=True)
+        == 'SESSION_VOICE_TOKEN="$(openssl rand -hex 32)"'
+    )
+    assert _redact_secret_text('PORT="${PORT:-8000}"', shell_file=True) == 'PORT="${PORT:-8000}"'
+    assert (
+        _redact_secret_text('echo "token:   $SESSION_VOICE_TOKEN"', shell_file=True)
+        == 'echo "token:   $SESSION_VOICE_TOKEN"'
+    )
+
+
+def test_read_file_preserves_pnpm_lockfile_dependency_versions_and_masks_yaml_passwords(tmp_path, monkeypatch):
+    monkeypatch.setenv("SESSION_VOICE_REPOS_ROOT", str(tmp_path))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    version = "0.2.2(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)"
+    (repo / "pnpm-lock.yaml").write_text(
+        "lockfileVersion: '9.0'\n"
+        "\n"
+        "snapshots:\n"
+        "\n"
+        "  radix-ui@1.8.2:\n"
+        "    dependencies:\n"
+        f"      '@radix-ui/react-one-time-password-field': {version}\n"
+        f"      '@radix-ui/react-password-toggle-field': {version}\n"
+    )
+    (repo / "config.yaml").write_text("dependencies:\n  password: abc123\n")
+
+    read = json.loads(_llm_tool_run("read_file", {"path": "pnpm-lock.yaml"}, repo))
+    assert read["content"].count(version) == 2
+    assert "<redacted>" not in read["content"]
+
+    found = json.loads(_llm_tool_run("search_files", {"path": "pnpm-lock.yaml", "pattern": r"0\.2\.2"}, repo))
+    assert any(version in match for match in found["matches"])
+
+    ordinary = json.loads(_llm_tool_run("read_file", {"path": "config.yaml"}, repo))
+    assert "password: <redacted>" in ordinary["content"]
+    assert "abc123" not in ordinary["content"]
+
+
+def test_pnpm_lockfile_still_masks_password_fields_outside_dependency_sections():
+    text = (
+        "snapshots:\n"
+        "  package@1.0.0:\n"
+        "    dependencies:\n"
+        "      '@scope/password-field': 0.2.2(react@19.3.1)\n"
+        "    password: placeholder\n"
+    )
+
+    redacted = _redact_secret_text(text, pnpm_lockfile=True)
+
+    assert "'@scope/password-field': 0.2.2(react@19.3.1)" in redacted
+    assert "password: <redacted>" in redacted
+    assert "placeholder" not in redacted
+    assert _redact_secret_text("password: placeholder") == "password: <redacted>"
 
 
 def test_read_and_search_tools_mask_yaml_secrets_and_preserve_flow_braces(tmp_path, monkeypatch):
