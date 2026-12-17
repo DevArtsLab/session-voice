@@ -84,6 +84,7 @@ export default function SessionVoiceClient() {
     "listening" | "speaking" | "busy" | null
   >(null);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [readerSessionId, setReaderSessionId] = useState("");
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [workdirs, setWorkdirs] = useState<Workdir[]>([]);
   const [devinCwd, setDevinCwd] = useState("");
@@ -485,6 +486,11 @@ export default function SessionVoiceClient() {
       if (live) showDevinStatus(live);
     } catch {}
   }
+
+  useEffect(() => {
+    if (!sessions.some((s) => s.id === readerSessionId))
+      setReaderSessionId(sessions[0]?.id ?? "");
+  }, [sessions, readerSessionId]);
 
   useEffect(() => {
     const onVis = () => {
@@ -1270,40 +1276,57 @@ export default function SessionVoiceClient() {
             </CardContent>
           </Card>
 
-          <div className="flex flex-col gap-3">
-            {sessions.map((s) => (
-              <Card key={s.id} size="sm">
-                <CardContent className="flex items-center gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium">{s.title}</div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">
-                      {s.text.length.toLocaleString()} chars -{" "}
-                      {new Date(s.createdAt).toLocaleString()}
-                    </div>
-                  </div>
-                  <Button
-                    size="sm"
-                    title="Talk through this session with the engine picked above"
-                    onClick={() =>
-                      engine === "elevenlabs"
-                        ? startConversation(s)
-                        : startBrowserConversation(s)
-                    }
+          {(() => {
+            const sel = sessions.find((s) => s.id === readerSessionId);
+            return (
+              <div className="flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <Select
+                    value={sel ? sel.id : ""}
+                    onValueChange={(v) => v != null && setReaderSessionId(v)}
+                    disabled={sessions.length === 0}
                   >
-                    Discuss
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    title="Delete this saved session"
-                    onClick={() => deleteSession(s)}
-                  >
-                    Delete
-                  </Button>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
+                    <SelectTrigger
+                      size="sm"
+                      className="w-full"
+                      title="Saved session to discuss"
+                    >
+                      <SelectValue placeholder="No saved sessions" />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-h-80">
+                      {sessions.map((s) => (
+                        <SelectItem key={s.id} value={s.id}>
+                          {s.title} ({s.text.length.toLocaleString()} chars)
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button
+                  size="sm"
+                  disabled={!sel}
+                  title="Talk through the selected session with the engine picked above"
+                  onClick={() =>
+                    sel &&
+                    (engine === "elevenlabs"
+                      ? startConversation(sel)
+                      : startBrowserConversation(sel))
+                  }
+                >
+                  Discuss
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={!sel}
+                  title="Delete the selected session"
+                  onClick={() => sel && deleteSession(sel)}
+                >
+                  Delete
+                </Button>
+              </div>
+            );
+          })()}
         </section>
       </div>
     </>
