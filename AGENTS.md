@@ -26,6 +26,7 @@
 - `.env.local` is untracked local configuration; it may be a real file or a user-managed symlink
 - Agent id cached in `data/agent.json`; bump `AGENT_CONFIG_VERSION` in `voice.py` to force a config update. Agent model/voice: `ELEVENLABS_AGENT_LLM`, `ELEVENLABS_VOICE_ID`; Scribe STT model: `SCRIBE_MODEL` (served via `/api/scribe-token`)
 - `notes/`, `data/`, `transcripts/` are agent/user runtime output, all gitignored; tracked docs live in `docs/`
+- `prompts.json` is the single prompt source for every voice path; `prompts.py` expands `{fragment}` placeholders server-side, the web client fetches expanded prompts via `GET /api/prompts`, and `{{var}}` placeholders are ElevenLabs dynamic variables
 - Browser-speech paths (no ElevenLabs credits): Web Speech API + `/api/llm/chat`; the vinext app in `web/` is the only frontend
 - Local STT: `POST /api/transcribe` (multipart audio) runs faster-whisper locally — lazy-loads `WHISPER_MODEL` (default `base`) on first call. `/api/transcribe/providers` reports availability; the transcribe page cycles MediaRecorder every 8s for near-realtime output
 - LLM providers: `openrouter` (env keys) and `ollama`. Ollama calls native `/api/chat` with `think:false` — skips chain-of-thought; the `/v1` route is ~25x slower

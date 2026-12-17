@@ -313,7 +313,7 @@ def discuss_elevenlabs():
     b.append('  <rect class="module" x="290" y="40" width="220" height="190" rx="16"/>')
     b.append(tag(400, 66, "ELEVENLABS", "blue", "middle"))
     b.append(title(400, 90, "ConvAI agent", "middle"))
-    b.append(sub(400, 112, "prompt = AGENT_PROMPT", "middle"))
+    b.append(sub(400, 112, "prompt", "middle"))
     b.append(sub(400, 130, "+ session_content var", "middle"))
     b.append(pill(320, 150, 160, "mic &lt;-&gt; websocket", h=22))
     b.append(sub(400, 200, "client tools call back", "middle"))
