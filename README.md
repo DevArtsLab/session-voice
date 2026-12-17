@@ -6,6 +6,18 @@ Voice front-end for Devin, session reader, and live transcription:
 - Discuss long text sessions instead of reading them.
 - Transcribe meeting or call audio.
 
+## Contents
+
+- [Screenshots](#screenshots)
+- [Stack](#stack)
+- [Architecture](#architecture)
+- [Requirements](#requirements)
+- [Setup](#setup)
+- [Run](#run)
+- [LAN access](#lan-access)
+- [Pages](#pages)
+- [Reference](#reference)
+
 ## Screenshots
 
 **Talk to Devin**
@@ -30,8 +42,6 @@ Voice front-end for Devin, session reader, and live transcription:
 - Backend ownership: state, credentials, Devin ACP bridges, outbox delivery, notes, transcripts.
 - Devin bridge: `devin_bridge.py` wraps `devin acp` as newline-delimited JSON-RPC over stdio.
 - Frontend: vinext app in `web/`; only browser UI.
-- Local app: http://localhost:4180.
-- API: http://localhost:8000.
 - Talk to Devin: uses Devin itself as the brain.
 - Browser voice paths: browser SpeechRecognition and SpeechSynthesis.
 - ElevenLabs paths: use `ELEVENLABS_API_KEY` from `.env.local`; stop when quota is exhausted.
@@ -39,7 +49,8 @@ Voice front-end for Devin, session reader, and live transcription:
 
 ## Architecture
 
-Pipeline detail lives in `docs/architecture.md`. The animated diagrams below are generated from `scripts/gen-arch-diagrams.py` (`make diagrams`); all eight render in dark or light mode and animate in place.
+- Pipeline detail lives in `docs/architecture.md`.
+- The animated diagrams below are generated from `scripts/gen-arch-diagrams.py` (`make diagrams`); all eight render in dark or light mode and animate in place.
 
 **Topology**
 
@@ -112,7 +123,11 @@ Common environment variables (full inventory: `.env.example`):
 | `OUTBOX_POLL_SECONDS`                 | Approved-instruction polling interval; default `3`.                                                                                  |
 | `WHISPER_MODEL`                       | Local faster-whisper model; default `base`.                                                                                          |
 
-Repository picker behavior: lists git repositories directly under `SESSION_VOICE_REPOS_ROOT`, plus this checkout. Names are sorted alphabetically. Queued instructions resolve their `session` field as a repository directory name under the same root, or as a live bridge with that directory name.
+Repository picker behavior:
+
+- Lists git repositories directly under `SESSION_VOICE_REPOS_ROOT`, plus this checkout.
+- Names are sorted alphabetically.
+- Queued instructions resolve their `session` field as a repository directory name under the same root, or as a live bridge with that directory name.
 
 ## Run
 
@@ -120,7 +135,7 @@ Manual development:
 
 ```sh
 .venv/bin/uvicorn app:app --port 8000
-pnpm --dir web dev
+cd web && corepack pnpm dev
 ```
 
 Optional macOS launchd services:
@@ -157,7 +172,7 @@ launchctl disable gui/$(id -u)/local.session-voice-tunnel
 - Token: uses `SESSION_VOICE_TOKEN` from `.env.local` when set.
 - Token storage: macOS Keychain when available, otherwise gitignored `data/lan-token`.
 - Output: prints local and LAN URLs plus the token.
-- API auth: every `/api/*` route requires `Authorization: Bearer <token>`.
+- API auth: every backend route requires `Authorization: Bearer <token>`.
 - Browser access: open the printed `?token=` URL once per device or enter the token when prompted.
 - Mic and voice: require a secure context; other devices get typed input unless the app is served over HTTPS.
 
@@ -172,39 +187,11 @@ launchctl disable gui/$(id -u)/local.session-voice-tunnel
 - OpenRouter: cloud provider.
 - Ollama: local provider.
 - Local Whisper scope: audio chunks upload from the browser to this app's FastAPI backend for transcription.
-- Standard local install backend: `127.0.0.1:8000`.
 - Transcription cloud: not used for local Whisper audio.
-
-## API
-
-| Endpoint                         | Purpose                                                                                                                                                                                                                                            |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/agent`                 | Ensure the ElevenLabs convai agent exists; return `agentId`.                                                                                                                                                                                       |
-| `GET/POST/DELETE /api/sessions`  | Session library CRUD.                                                                                                                                                                                                                              |
-| `GET /api/scribe-token`          | Mint a single-use realtime Scribe token.                                                                                                                                                                                                           |
-| `GET /api/transcribe/providers`  | Report transcription provider availability.                                                                                                                                                                                                        |
-| `POST /api/transcribe`           | Transcribe multipart audio with local faster-whisper.                                                                                                                                                                                              |
-| `GET /api/llm/providers`         | List OpenRouter and Ollama reader models.                                                                                                                                                                                                          |
-| `POST /api/llm/chat`             | Reader chat completion; optional `provider` and `model`. `tools:true` + `cwd` enables a read-only tool loop (list_files, read_file, search_files, outbox_status under the workspace root; send_instruction queues to the outbox); OpenRouter only. |
-| `GET /api/quota`                 | ElevenLabs credit usage, remaining credits, reset time.                                                                                                                                                                                            |
-| `POST /api/notes`                | Write markdown to `notes/`.                                                                                                                                                                                                                        |
-| `POST /api/instructions`         | Queue an instruction for a Devin session.                                                                                                                                                                                                          |
-| `GET /api/outbox`                | List queued, approved, processing, sent, and failed instructions.                                                                                                                                                                                  |
-| `POST /api/outbox/{id}/approve`  | Approve one queued instruction for worker dispatch.                                                                                                                                                                                                |
-| `POST /api/outbox/{id}/send`     | Manually dispatch or retry one instruction.                                                                                                                                                                                                        |
-| `POST /api/transcripts`          | Save transcript markdown to `transcripts/`.                                                                                                                                                                                                        |
-| `GET /api/devin/workdirs`        | List selectable git repositories and saved Devin session ids.                                                                                                                                                                                      |
-| `POST /api/devin/session`        | Start or resume a Devin ACP bridge for a repo path.                                                                                                                                                                                                |
-| `POST /api/devin/session/load`   | Load an existing Devin session by id into a bridge.                                                                                                                                                                                                |
-| `POST /api/devin/session/new`    | Start a fresh Devin session on a repo path.                                                                                                                                                                                                        |
-| `GET /api/devin/sessions`        | List Devin sessions from the Devin CLI store, optionally filtered by cwd.                                                                                                                                                                          |
-| `POST /api/devin/chat`           | Send one text turn to a Devin session; return reply and activity.                                                                                                                                                                                  |
-| `POST /api/devin/cancel`         | Cancel an in-flight Devin turn.                                                                                                                                                                                                                    |
-| `GET /api/devin/status`          | List live bridges: cwd, session id, alive state.                                                                                                                                                                                                   |
-| `POST /api/telegram/webhook`     | Telegram bot webhook; separate secret-gated channel.                                                                                                                                                                                               |
-| `POST /api/telegram/set-webhook` | Register the Telegram webhook.                                                                                                                                                                                                                     |
 
 ## Reference
 
 - Architecture and pipeline detail: `docs/architecture.md`.
+- Runtime API contract: generated from `models.py` and the domain routers; this README does not mirror it.
 - Agent-facing operational notes: `AGENTS.md`.
+- [Listen to the podcast](https://notebooklm.link.google/geG2v3XtAAgC).

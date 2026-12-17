@@ -26,12 +26,12 @@ WEB_PORT=${SESSION_VOICE_WEB_PORT:-4180}
 API_ORIGIN=${SESSION_VOICE_API_ORIGIN:-http://127.0.0.1:$API_PORT}
 LOG_DIR=${SESSION_VOICE_LOG_DIR:-"$HOME/Library/Logs/session-voice"}
 
-PNPM_BIN=$(command -v pnpm 2>/dev/null || true)
-if [ -z "$PNPM_BIN" ]; then
-  echo "error: pnpm is required" >&2
+COREPACK_BIN=$(command -v corepack 2>/dev/null || true)
+if [ -z "$COREPACK_BIN" ]; then
+  echo "error: corepack is required" >&2
   exit 1
 fi
-PNPM_DIR=$(dirname "$PNPM_BIN")
+PNPM_DIR=$(dirname "$COREPACK_BIN")
 SVC_PATH="$PNPM_DIR:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 
 TUNNEL_CONFIG=${SESSION_VOICE_TUNNEL_CONFIG:-"$HOME/.cloudflared/session-voice.yml"}
@@ -95,7 +95,7 @@ EOF
 }
 
 build_web() {
-  (cd "$ROOT/web" && SESSION_VOICE_API_ORIGIN="$API_ORIGIN" "$PNPM_BIN" build)
+  (cd "$ROOT/web" && SESSION_VOICE_API_ORIGIN="$API_ORIGIN" "$COREPACK_BIN" pnpm build)
 }
 
 render() {
