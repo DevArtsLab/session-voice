@@ -45,23 +45,14 @@ type TimingRow = { id: number; label: string; ms: number | null };
 let msgId = 0;
 let timingRowId = 0;
 
-const companionSystem = (s: Session) =>
-  `You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
-
-Tone: conversational, plain English, no jargon. Short turns: 2-3 sentences max unless the user asks for detail. No lists longer than 4 items spoken at once.
-
-Goal: open with ONE sentence on what this session is actually about, then ask what the user wants from it. No topic menus, no offers unless the user asks.
-
-Rules: the session text is a transcript snapshot, chronological top to bottom. Work described as planned or future may already be done; do not present old plans as pending tasks. If asked about current state, say what you know rather than guessing.
-
-Tools: you are read-only. list_files browses directories, search_files finds text across the workspace by regex, read_file reads files and pages long ones via start_line. When the user asks about a folder, repo, or where something lives, call list_files or search_files first instead of asking for exact paths. For ANY file change or command, hand it to the Devin coding agent with send_instruction and say it is queued awaiting approval, never that it ran. When the user asks what happened to an instruction, call outbox_status and report its status and Devin's reply. If no tool was called, do not claim an action happened.
-
-Session title: ${s.title}
-
-Session content:
-${s.text}`;
-
-const VOICE_PREAMBLE = `This is a live voice conversation. Rules for every reply you give: plain spoken English, at most 3 sentences unless I ask for detail, no markdown or code blocks (describe code in words), one short line about what you are doing before starting long work, and if I ask you to change code actually do it with your tools. Reply "ready" to confirm.`;
+let promptsPromise: Promise<Record<string, string>> | null = null;
+const getPrompts = () => {
+  if (!promptsPromise)
+    promptsPromise = fetch("/api/prompts").then((r) => r.json());
+  return promptsPromise;
+};
+const fillPrompt = (t: string, vars: Record<string, string>) =>
+  Object.entries(vars).reduce((acc, [k, v]) => acc.replaceAll(`{${k}}`, v), t);
 
 const forSpeech = (t: string) =>
   (t || "")
@@ -283,13 +274,10 @@ export default function SessionVoiceClient() {
     convTitleRef.current = `voice code ${repoName}`;
     convPathRef.current = null;
     convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
-    const system = `You are a coding agent in a live voice conversation.
-
-Working directory: ${cwd} (repo: ${repoName}). Paths for read_file and write_file are relative to this repo unless absolute.
-
-Rules for every reply: plain spoken English, at most 3 sentences, no markdown or code blocks, describe code in words, one short line about what you are doing before long work.
-
-Tools: you are read-only. list_files browses directories, search_files finds text by regex, read_file reads files and pages long ones via start_line. For ANY file change or command, call send_instruction with session "${repoName}" and say it is queued awaiting approval, never that it ran. When asked what happened to an instruction, call outbox_status and report status and reply. Never claim an action you did not perform via a tool.`;
+    const system = fillPrompt((await getPrompts()).voice_code_system, {
+      cwd,
+      repo_name: repoName,
+    });
     const opts = { ...brain, tools: true, cwd };
     const messages: { role: string; content: string }[] = [];
     try {
@@ -332,7 +320,10 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
     convTitleRef.current = session.title;
     convPathRef.current = null;
     convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
-    const system = companionSystem(session);
+    const system = fillPrompt((await getPrompts()).companion_system, {
+      session_title: session.title,
+      session_text: session.text,
+    });
     const messages: { role: string; content: string }[] = [];
     const brainLabel =
       providers.find((p) => `${p.provider}|${p.model}` === brain)?.label || "?";
@@ -519,7 +510,7 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
         kickoff = { reply: "Welcome back. What next?" };
       } else {
         setStatus("Briefing Devin...");
-        await devinChat(VOICE_PREAMBLE, cwd);
+        await devinChat((await getPrompts()).voice_preamble, cwd);
         kickoff = await devinChat(
           "Say hi and ask what I want to work on. Keep it to one or two spoken sentences.",
           cwd,
