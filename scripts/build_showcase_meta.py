@@ -75,7 +75,7 @@ def feature_title(text):
 
 def headline_from(feature):
     text = re.sub(r"\ba real\b", "", feature.rstrip("."))
-    text = re.sub(r"\s+coding session\b", "", text)
+    text = re.sub(r" +coding session\b", "", text)
     text = re.sub(r"\s+", " ", text).strip()
     if text.lower().endswith(" hands-free"):
         text = text[: -len(" hands-free")] + ",\nhands-free."
