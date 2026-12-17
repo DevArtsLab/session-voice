@@ -56,10 +56,14 @@ const fillPrompt = (t: string, vars: Record<string, string>) =>
 
 const forSpeech = (t: string) =>
   (t || "")
-    .replace(/```[^`]*```/g, " code block omitted. ")
+    .replace(/```[\s\S]*?```/g, " code block omitted. ")
     .replace(/`([^`]*)`/g, "$1")
     .replace(/\[([^\[\]()]*)\]\(([^()]*)\)/g, "$1")
-    .replace(/[#*_>|]/g, " ");
+    .replace(/https?:\/\/\S+/g, "link")
+    .replace(/\/?[\w.-]+\/[\w./-]+/g, (m) => ` ${m.split("/").pop()}`)
+    .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, "")
+    .replace(/[#*_>|]/g, " ")
+    .replace(/\s{2,}/g, " ");
 
 const pathTail = (path: string | null | undefined) =>
   (path || "").split(/[\\/]/).filter(Boolean).pop() || path || "?";
