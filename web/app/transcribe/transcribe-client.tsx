@@ -165,12 +165,12 @@ export default function TranscribeClient() {
       );
       return;
     }
-    const { token }: any = await (await api.scribeToken()).json();
+    const { token, model_id }: any = await (await api.scribeToken()).json();
     const { Scribe, RealtimeEvents, CommitStrategy } = await el();
 
     const connection = (connectionRef.current = Scribe.connect({
       token,
-      modelId: "scribe_v3_live",
+      modelId: model_id ?? "scribe_v3_live",
       commitStrategy: CommitStrategy?.VAD ?? "vad",
       includeTimestamps: true,
       includeLanguageDetection: true,

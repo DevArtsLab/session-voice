@@ -97,7 +97,7 @@ ElevenLabs setup:
 npx -y @elevenlabs/cli@latest onboard connect --env-path .env.local
 ```
 
-Common environment variables:
+Common environment variables (full inventory: `.env.example`):
 
 | Variable                              | Purpose                                                                                                                              |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |

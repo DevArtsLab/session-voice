@@ -220,17 +220,26 @@ _SECRET_KEY_PARTS = {
 _SECRET_KEY_SUFFIXES = ("token", "secret", "password", "passwd", "passphrase", "credential", "apikey", "privatekey")
 _KEY_VALUE_PREFIX = r"[\"'`]?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"'`]?\s*(?::|=(?!=))\s*"
 _KEY_VALUE_PREFIX_RE = re.compile(_KEY_VALUE_PREFIX)
+_QUOTED_KEY_VALUE_AHEAD = r"[\"'`][A-Za-z_][A-Za-z0-9_.-]*[\"'`]\s*(?::|=(?!=))"
 _QUOTED_SECRET_RE = re.compile(
     rf"(?P<prefix>{_KEY_VALUE_PREFIX})"
+    rf"(?!{_QUOTED_KEY_VALUE_AHEAD})"
     r"(?P<quote>[\"'`])(?P<value>[\s\S]*?)(?P=quote)"
 )
 _SINGLE_LINE_BACKTICK_QUOTED_SECRET_RE = re.compile(
     rf"(?P<prefix>{_KEY_VALUE_PREFIX})"
+    rf"(?!{_QUOTED_KEY_VALUE_AHEAD})"
     r"(?:(?P<quote>[\"'])(?P<value>[\s\S]*?)(?P=quote)|(?P<backtick>`)(?P<backtick_value>[^\n`]*?)(?P=backtick))"
 )
+_UNQUOTED_VALUE_PATTERN = r"(?P<value>[^\s,;]+)(?=\s|$|,|;)"
 _UNQUOTED_SECRET_RE = re.compile(
     rf"(?P<prefix>{_KEY_VALUE_PREFIX})"
-    r"(?![\"'`\s])(?![^\s,;]+:(?:\s|$))(?P<value>[^\s,;]+)(?=\s|$|,|;)"
+    rf"(?![\"'`\s])(?![^\s,;]+:(?:\s|$)){_UNQUOTED_VALUE_PATTERN}"
+)
+_KEY_VALUE_EQUALS_PREFIX = r"[\"'`]?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"'`]?\s*=(?!=)\s*"
+_UNQUOTED_SHELL_ASSIGNMENT_SECRET_RE = re.compile(
+    rf"(?P<prefix>{_KEY_VALUE_EQUALS_PREFIX})"
+    rf"(?![\"'`\s]){_UNQUOTED_VALUE_PATTERN}"
 )
 _ENV_ASSIGNMENT_RE = re.compile(r"^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=")
 _SHELL_FILE_SUFFIXES = {".sh", ".bash", ".zsh", ".ksh"}
@@ -247,7 +256,7 @@ _BACKTICK_STRING_FILE_SUFFIXES = {
     ".tsx",
     ".vue",
 }
-_SHELL_EXPANSION_RE = re.compile(r"^\$(?:\(|\{[A-Za-z_][A-Za-z0-9_]*[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)")
+_SHELL_EXPANSION_RE = re.compile(r"^\$(?:\(|\{[A-Za-z_][^}]*\}|[A-Za-z_][A-Za-z0-9_]*)")
 _SHELL_PARAMETER_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _SHELL_VALUE_OPERATORS = (":-", ":=", ":+", "-", "=", "+")
 _SHELL_PLACEHOLDER_RE = re.compile(r"__SESSION_VOICE_SHELL_EXPANSION_(\d+)__")
@@ -256,6 +265,7 @@ _PNPM_PACKAGE_NAME_RE = re.compile(r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9.
 _CLOSING_DELIMITERS = {"}": "{", "]": "[", ")": "("}
 _OPENING_DELIMITERS = {"{": "}", "[": "]", "(": ")"}
 _QUOTE_CHARS = "\"'`"
+_SHELL_WORD_BREAK_CHARS = set(";&|()<>")
 
 
 def _is_env_file(path: Path) -> bool:
@@ -302,7 +312,7 @@ def _shell_parameter_expansion_end(text: str, start: int) -> int | None:
         ch = text[i]
         if escaped:
             escaped = False
-        elif ch == "\\":
+        elif ch == "\\" and quote != "'":
             escaped = True
         elif quote:
             if ch == quote:
@@ -334,7 +344,7 @@ def _shell_command_substitution_end(text: str, start: int) -> int | None:
         ch = text[i]
         if escaped:
             escaped = False
-        elif ch == "\\":
+        elif ch == "\\" and quote != "'":
             escaped = True
         elif quote:
             if ch == quote:
@@ -389,11 +399,30 @@ def _shell_word_is_dynamic(word: str) -> bool:
     return saw_expansion
 
 
-def _secret_key_context_before(text: str, position: int) -> bool:
+def _shell_word_prefix_before(text: str, position: int) -> str:
     line_start = text.rfind("\n", 0, position) + 1
-    return any(
-        _secret_key_name(match.group("key")) for match in _KEY_VALUE_PREFIX_RE.finditer(text[line_start:position])
-    )
+    word_start = line_start
+    quote = None
+    escaped = False
+    for i in range(line_start, position):
+        ch = text[i]
+        if escaped:
+            escaped = False
+        elif ch == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if ch == quote:
+                quote = None
+        elif ch in _QUOTE_CHARS:
+            quote = ch
+        elif ch.isspace() or ch in _SHELL_WORD_BREAK_CHARS:
+            word_start = i + 1
+    return text[word_start:position]
+
+
+def _secret_key_context_before(text: str, position: int) -> bool:
+    word_prefix = _shell_word_prefix_before(text, position)
+    return any(_secret_key_name(match.group("key")) for match in _KEY_VALUE_PREFIX_RE.finditer(word_prefix))
 
 
 def _redact_shell_expansion(expansion: str, secret_context: bool = False) -> str:
@@ -410,6 +439,7 @@ def _redact_shell_expansion(expansion: str, secret_context: bool = False) -> str
                 redacted_word = _redaction_for(word)
             else:
                 redacted_word = _redact_shell_default_words(word, sensitive)
+                redacted_word = _redact_shell_default_literals(redacted_word)
             return "${" + name + operator + redacted_word + "}"
     return "${" + _redact_shell_default_words(body, secret_context) + "}"
 
@@ -581,7 +611,10 @@ def _pnpm_dependency_line_spans(text: str) -> list[tuple[int, int]]:
             if stack and stack[-1][1] in _DEPENDENCY_MAP_KEYS and indent > stack[-1][0]:
                 value = rest.split(" #", 1)[0].rstrip()
                 if value and _PNPM_PACKAGE_NAME_RE.fullmatch(key):
-                    spans.append((offset, offset + len(content)))
+                    key_end = content.find(":", indent) + 1
+                    value_start = content.find(value, key_end)
+                    value_end = value_start + len(value) if value_start >= 0 else len(content)
+                    spans.append((offset, offset + value_end))
             if not rest or rest.startswith("#"):
                 stack.append((indent, key))
         offset += len(line)
@@ -598,6 +631,27 @@ def _redact_unquoted_secret(match: re.Match, shell_file: bool = False) -> str:
     if _is_code_expression(value):
         return f"{match.group('prefix')}{value}{trailing}"
     return f"{match.group('prefix')}<redacted>{trailing}"
+
+
+def _redact_shell_default_literals(text: str) -> str:
+    text = _substitute_secret_matches(
+        _SINGLE_LINE_BACKTICK_QUOTED_SECRET_RE,
+        lambda match: _redact_quoted_secret(match, shell_file=True),
+        text,
+        shell_file=True,
+    )
+    text = _substitute_secret_matches(
+        _UNQUOTED_SHELL_ASSIGNMENT_SECRET_RE,
+        lambda match: _redact_unquoted_secret(match, shell_file=True),
+        text,
+        shell_file=True,
+    )
+    return _substitute_secret_matches(
+        _UNQUOTED_SECRET_RE,
+        lambda match: _redact_unquoted_secret(match, shell_file=True),
+        text,
+        shell_file=True,
+    )
 
 
 def _redact_secret_text(
@@ -643,6 +697,13 @@ def _redact_secret_text(
     if source_file:
         return redacted
     dependency_spans = _pnpm_dependency_line_spans(redacted) if pnpm_lockfile else None
+    if shell_file:
+        redacted = _substitute_secret_matches(
+            _UNQUOTED_SHELL_ASSIGNMENT_SECRET_RE,
+            lambda match: _redact_unquoted_secret(match, shell_file=True),
+            redacted,
+            shell_file=True,
+        )
     return _substitute_secret_matches(
         _UNQUOTED_SECRET_RE,
         lambda match: _redact_unquoted_secret(match, shell_file),
