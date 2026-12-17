@@ -156,6 +156,7 @@ export function speak(text) {
       if (pickedVoice) u.voice = pickedVoice;
       u.rate = 1.05;
       let advanced = false;
+      let retried = false;
       const advance = (result) => {
         if (advanced || finished || id !== turn) return;
         advanced = true;
@@ -182,7 +183,13 @@ export function speak(text) {
         advance();
       };
       u.onerror = (e) => {
-        if (e.error !== "interrupted" && e.error !== "canceled") remoteFailure();
+        if (e.error !== "interrupted" && e.error !== "canceled") {
+          remoteFailure();
+          if (!retried && u.voice && u.voice !== pickedVoice) {
+            retried = true;
+            i--;
+          }
+        }
         advance(e.error);
       };
       speechSynthesis.resume();
@@ -195,6 +202,10 @@ export function speak(text) {
           try {
             speechSynthesis.cancel();
           } catch {}
+          if (!retried && u.voice && u.voice !== pickedVoice) {
+            retried = true;
+            i--;
+          }
           advance();
         },
         Math.max(5000, u.text.length * 120),
