@@ -247,6 +247,7 @@ _BACKTICK_STRING_FILE_SUFFIXES = {
     ".tsx",
     ".vue",
 }
+_SHELL_EXPANSION_RE = re.compile(r"^\$(?:\(|\{[A-Za-z_][A-Za-z0-9_]*[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)")
 _SHELL_PARAMETER_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _SHELL_VALUE_OPERATORS = (":-", ":=", ":+", "-", "=", "+")
 _DEPENDENCY_MAP_KEYS = {"dependencies", "devDependencies", "optionalDependencies", "peerDependencies"}
@@ -394,7 +395,7 @@ def _redact_shell_expansion(expansion: str, secret_context: bool = False) -> str
     if name_match:
         name = name_match.group(0)
         rest = body[name_match.end() :]
-        operator = next((op for op in _SHELL_DEFAULT_OPERATORS if rest.startswith(op)), None)
+        operator = next((op for op in _SHELL_VALUE_OPERATORS if rest.startswith(op)), None)
         if operator:
             sensitive = secret_context or _secret_key_name(name)
             word = rest[len(operator) :]
