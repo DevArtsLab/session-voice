@@ -124,6 +124,8 @@ export default function TranscribeClient() {
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const workletNodeRef = useRef<ScriptProcessorNode | null>(null);
   const browserRecRef = useRef<any>(null);
+  const browserLiveRef = useRef(false);
+  const browserRestartRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const whisperRecRef = useRef<MediaRecorder | null>(null);
   const whisperTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const whisperQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -341,11 +343,17 @@ export default function TranscribeClient() {
       } catch {}
       whisperRecRef.current = null;
     }
+    browserLiveRef.current = false;
+    if (browserRestartRef.current) {
+      clearTimeout(browserRestartRef.current);
+      browserRestartRef.current = null;
+    }
     if (browserRecRef.current) {
-      try {
-        browserRecRef.current.abort();
-      } catch {}
+      const rec = browserRecRef.current;
       browserRecRef.current = null;
+      try {
+        rec.abort();
+      } catch {}
     }
     if (workletNodeRef.current) {
       workletNodeRef.current.disconnect();
@@ -379,28 +387,58 @@ export default function TranscribeClient() {
       setStatus("Browser STT needs Chrome or Edge.");
       return;
     }
-    const r = createRecognizer({
-      onResult: ({ final, interim }: any) => {
-        if (final) {
-          appendTranscript(final);
-          setPartial("");
-          setSaveDisabled(false);
-        } else {
-          setPartial(interim);
-        }
-      },
-      onError: (err: any) => {
-        if (err !== "aborted") setStatus(`Mic error: ${err}`);
-      },
-      onEnd: () => {
-        if (browserRecRef.current === r) {
-          setStatus("Stopped");
-          setStopDisabled(true);
-        }
-      },
-    });
-    browserRecRef.current = r;
-    r.start();
+    browserLiveRef.current = true;
+    const fatal = new Set([
+      "audio-capture",
+      "language-not-supported",
+      "not-allowed",
+      "service-not-allowed",
+    ]);
+    const startRecognition = () => {
+      if (!browserLiveRef.current) return;
+      const r = createRecognizer({
+        onResult: ({ final, interim }: any) => {
+          if (final) {
+            appendTranscript(final);
+            setPartial("");
+            setSaveDisabled(false);
+          } else {
+            setPartial(interim);
+          }
+        },
+        onError: (err: any) => {
+          if (err === "aborted") return;
+          if (fatal.has(err)) {
+            browserLiveRef.current = false;
+            browserRecRef.current = null;
+            setStatus(`Mic error: ${err}`);
+            setStopDisabled(true);
+            try {
+              r.abort();
+            } catch {}
+          }
+        },
+        onEnd: () => {
+          if (browserRecRef.current !== r) return;
+          if (!browserLiveRef.current) {
+            setStatus("Stopped");
+            setStopDisabled(true);
+            return;
+          }
+          browserRestartRef.current = setTimeout(startRecognition, 120);
+        },
+      });
+      browserRecRef.current = r;
+      try {
+        r.start();
+      } catch (e: any) {
+        browserLiveRef.current = false;
+        browserRecRef.current = null;
+        setStatus(`Mic error: ${e?.message || e}`);
+        setStopDisabled(true);
+      }
+    };
+    startRecognition();
     setStatus("Listening (browser STT)");
     setStopDisabled(false);
   }
@@ -506,7 +544,7 @@ export default function TranscribeClient() {
       title: "Local Whisper",
       badge: "Self-hosted",
       badgeVariant: "outline" as const,
-      desc: "faster-whisper runs in the app backend (standard install: 127.0.0.1:8000). No transcription cloud.",
+      desc: "faster-whisper runs in the app backend. No transcription cloud.",
       rows: [
         ["Accuracy", "High"],
         ["Cost", "None"],

@@ -26,11 +26,11 @@ else
   exit 1
 fi
 
-if command -v pnpm >/dev/null 2>&1; then
-  (cd "$REPO/web" && pnpm install --frozen-lockfile)
+if command -v corepack >/dev/null 2>&1; then
+  (cd "$REPO/web" && corepack pnpm install --frozen-lockfile)
   echo "web dependencies ready -> $REPO/web/node_modules"
 else
-  echo "warning: pnpm not installed; web dependencies not installed" >&2
+  echo "warning: corepack not installed; web dependencies not installed" >&2
 fi
 
 if git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then

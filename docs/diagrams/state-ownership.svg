@@ -74,15 +74,15 @@
   <rect class="card" x="420" y="230" width="360" height="140" rx="14" filter="url(#state-ownership-shadow)"/>
   <text class="tag red" x="600" y="256" text-anchor="middle">WRITERS</text>
   <rect class="pill" x="438" y="272" width="170" height="22" rx="11.0"/>
-  <text class="mono" x="523.0" y="287.14" font-size="11.5" text-anchor="middle">/api/sessions</text>
+  <text class="mono" x="523.0" y="287.14" font-size="11.5" text-anchor="middle">session library</text>
   <rect class="pill" x="614" y="272" width="148" height="22" rx="11.0"/>
-  <text class="mono" x="688.0" y="287.14" font-size="11.5" text-anchor="middle">/api/notes</text>
+  <text class="mono" x="688.0" y="287.14" font-size="11.5" text-anchor="middle">note writes</text>
   <rect class="pill" x="438" y="300" width="170" height="22" rx="11.0"/>
-  <text class="mono" x="523.0" y="315.14" font-size="11.5" text-anchor="middle">/api/instructions</text>
+  <text class="mono" x="523.0" y="315.14" font-size="11.5" text-anchor="middle">instruction writes</text>
   <rect class="pill" x="614" y="300" width="148" height="22" rx="11.0"/>
   <text class="mono" x="688.0" y="315.14" font-size="11.5" text-anchor="middle">outbox worker</text>
   <rect class="pill" x="438" y="328" width="170" height="22" rx="11.0"/>
-  <text class="mono" x="523.0" y="343.14" font-size="11.5" text-anchor="middle">/api/transcripts</text>
+  <text class="mono" x="523.0" y="343.14" font-size="11.5" text-anchor="middle">transcript writes</text>
   <rect class="pill" x="614" y="328" width="148" height="22" rx="11.0"/>
   <text class="mono" x="688.0" y="343.14" font-size="11.5" text-anchor="middle">ensure_agent()</text>
   <line class="wire-dash" x1="380" y1="120" x2="418" y2="120"/>
@@ -93,18 +93,18 @@
   <line class="wire-dash" x1="380" y1="330" x2="418" y2="330"/>
   <g class="dot" opacity="0">
     <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
-    <animateMotion path="M382,162 L416,162" keyPoints="0;0;1;1" keyTimes="0;0.1;0.3;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.1;0.12000000000000001;0.27999999999999997;0.3;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animateMotion path="M382,162 L416,162" keyPoints="0;0;1;1" keyTimes="0;0.1;0.2417;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.1;0.12;0.2217;0.2417;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
   </g>
   <g class="dot" opacity="0">
     <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
-    <animateMotion path="M382,246 L416,246" keyPoints="0;0;1;1" keyTimes="0;0.4;0.6;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.4;0.42000000000000004;0.58;0.6;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animateMotion path="M382,246 L416,246" keyPoints="0;0;1;1" keyTimes="0;0.4;0.5417;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.4;0.42;0.5217;0.5417;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
   </g>
   <g class="dot" opacity="0">
     <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
-    <animateMotion path="M700,192 L700,226" keyPoints="0;0;1;1" keyTimes="0;0.65;0.85;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.65;0.67;0.83;0.85;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animateMotion path="M700,192 L700,226" keyPoints="0;0;1;1" keyTimes="0;0.65;0.7917;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.65;0.67;0.7717;0.7917;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
   </g>
   <line class="wire-dash" x1="700" y1="192" x2="700" y2="228" marker-end="url(#state-ownership-arrow)"/>
 </svg>
