@@ -219,6 +219,7 @@ _SECRET_KEY_PARTS = {
 }
 _SECRET_KEY_SUFFIXES = ("token", "secret", "password", "passwd", "passphrase", "credential", "apikey", "privatekey")
 _KEY_VALUE_PREFIX = r"[\"'`]?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"'`]?[ \t]*(?::|=(?!=))[ \t]*"
+_KEY_VALUE_PREFIX_RE = re.compile(_KEY_VALUE_PREFIX)
 _QUOTED_SECRET_RE = re.compile(
     rf"(?P<prefix>{_KEY_VALUE_PREFIX})"
     r"(?P<quote>[\"'`])(?P<value>[\s\S]*?)(?P=quote)"
