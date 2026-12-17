@@ -205,7 +205,10 @@ export function speak(text) {
   });
 }
 
-export function listen({ silenceMs = 3500, maxMs = 60000, onInterim } = {}) {
+const INCOMPLETE_TAIL =
+  /\b(and|but|or|so|because|although|if|when|while|since|the|a|an|to|of|in|on|for|with|at|by|my|your|our|their|this|that|these|those|is|are|was|were|be|been)\s*$/i;
+
+export function listen({ doneMs = 1800, thinkingMs = 4000, maxMs = 60000, onInterim } = {}) {
   return new Promise((resolve, reject) => {
     const r = new SpeechRecognition();
     activeRecognition = r;
@@ -213,6 +216,7 @@ export function listen({ silenceMs = 3500, maxMs = 60000, onInterim } = {}) {
     r.continuous = true;
     r.interimResults = true;
     let final = "",
+      interim = "",
       heard = false,
       settled = false;
     let silenceTimer = null;
@@ -230,12 +234,17 @@ export function listen({ silenceMs = 3500, maxMs = 60000, onInterim } = {}) {
     };
     const arm = () => {
       clearTimeout(silenceTimer);
-      silenceTimer = setTimeout(() => settle(resolve, final.trim()), silenceMs);
+      const unfinished =
+        interim.trim().length > 0 || INCOMPLETE_TAIL.test((final + interim).trim());
+      silenceTimer = setTimeout(
+        () => settle(resolve, final.trim()),
+        unfinished ? thinkingMs : doneMs,
+      );
     };
     const maxTimer = setTimeout(() => settle(resolve, final.trim()), maxMs);
     const noSpeechTimer = setTimeout(() => settle(reject, "no-speech"), 8000);
     r.onresult = (e) => {
-      let interim = "";
+      interim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (e.results[i].isFinal) final += e.results[i][0].transcript + " ";
         else interim += e.results[i][0].transcript;
