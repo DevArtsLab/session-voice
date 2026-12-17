@@ -218,17 +218,40 @@ _SECRET_KEY_PARTS = {
     "privatekey",
 }
 _SECRET_KEY_SUFFIXES = ("token", "secret", "password", "passwd", "passphrase", "credential", "apikey", "privatekey")
+_KEY_VALUE_PREFIX = r"[\"'`]?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"'`]?[ \t]*(?::|=(?!=))[ \t]*"
 _QUOTED_SECRET_RE = re.compile(
-    r"(?P<prefix>[\"'`]?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"'`]?\s*(?::|=(?!=))\s*)"
+    rf"(?P<prefix>{_KEY_VALUE_PREFIX})"
     r"(?P<quote>[\"'`])(?P<value>[\s\S]*?)(?P=quote)"
 )
+_SINGLE_LINE_BACKTICK_QUOTED_SECRET_RE = re.compile(
+    rf"(?P<prefix>{_KEY_VALUE_PREFIX})"
+    r"(?:(?P<quote>[\"'])(?P<value>[\s\S]*?)(?P=quote)|(?P<backtick>`)(?P<backtick_value>[^\n`]*?)(?P=backtick))"
+)
 _UNQUOTED_SECRET_RE = re.compile(
-    r"(?P<prefix>[\"'`]?(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[\"'`]?\s*(?::|=(?!=))\s*)"
+    rf"(?P<prefix>{_KEY_VALUE_PREFIX})"
     r"(?![\"'`\s])(?P<value>[^\s,;]+)(?=\s|$|,|;)"
 )
 _ENV_ASSIGNMENT_RE = re.compile(r"^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=")
 _SHELL_FILE_SUFFIXES = {".sh", ".bash", ".zsh", ".ksh"}
+_BACKTICK_STRING_FILE_SUFFIXES = {
+    ".cjs",
+    ".cts",
+    ".go",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".mts",
+    ".svelte",
+    ".ts",
+    ".tsx",
+    ".vue",
+}
 _SHELL_EXPANSION_RE = re.compile(r"^\$(?:\(|\{[A-Za-z_][A-Za-z0-9_]*[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)")
+_SHELL_PARAMETER_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_SHELL_DEFAULT_OPERATORS = (":-", ":=", ":+", ":?", "-", "=", "+", "?")
+_DEPENDENCY_MAP_KEYS = {"dependencies", "devDependencies", "optionalDependencies", "peerDependencies"}
+_PNPM_PACKAGE_NAME_RE = re.compile(r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*\Z")
+_PNPM_VERSION_PREFIX_RE = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
 _CLOSING_DELIMITERS = {"}": "{", "]": "[", ")": "("}
 _OPENING_DELIMITERS = {"{": "}", "[": "]", "(": ")"}
 _QUOTE_CHARS = "\"'`"
@@ -247,6 +270,14 @@ def _is_shell_file(path: Path) -> bool:
     return path.suffix.lower() in _SHELL_FILE_SUFFIXES
 
 
+def _uses_backtick_strings(path: Path) -> bool:
+    return path.suffix.lower() in _BACKTICK_STRING_FILE_SUFFIXES
+
+
+def _is_pnpm_lockfile(path: Path) -> bool:
+    return path.name == "pnpm-lock.yaml"
+
+
 def _secret_key_name(key: str) -> bool:
     normalized = re.sub(r"[-.]", "_", key)
     normalized = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", normalized)
@@ -257,15 +288,179 @@ def _secret_key_name(key: str) -> bool:
     )
 
 
+def _redaction_for(value: str) -> str:
+    return "<redacted>" + "\n<redacted>" * value.count("\n")
+
+
+def _shell_parameter_expansion_end(text: str, start: int) -> int | None:
+    depth = 1
+    escaped = False
+    i = start + 2
+    while i < len(text):
+        ch = text[i]
+        if escaped:
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif text.startswith("${", i):
+            depth += 1
+            i += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return None
+
+
+def _shell_command_substitution_end(text: str, start: int) -> int | None:
+    depth = 1
+    quote = None
+    escaped = False
+    i = start + 2
+    while i < len(text):
+        ch = text[i]
+        if escaped:
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif quote:
+            if ch == quote:
+                quote = None
+        elif ch in _QUOTE_CHARS:
+            quote = ch
+        elif text.startswith("$(", i):
+            depth += 1
+            i += 1
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return None
+
+
+def _shell_word_is_dynamic(word: str) -> bool:
+    i = 0
+    saw_expansion = False
+    while i < len(word):
+        ch = word[i]
+        if ch in "\"'":
+            i += 1
+            continue
+        if ch.isspace():
+            return False
+        if word.startswith("${", i):
+            end = _shell_parameter_expansion_end(word, i)
+            if end is None:
+                return False
+            saw_expansion = True
+            i = end + 1
+            continue
+        if word.startswith("$(", i):
+            end = _shell_command_substitution_end(word, i)
+            if end is None:
+                return False
+            saw_expansion = True
+            i = end + 1
+            continue
+        if ch == "$":
+            name = _SHELL_PARAMETER_NAME_RE.match(word, i + 1)
+            if not name:
+                return False
+            saw_expansion = True
+            i = name.end()
+            continue
+        return False
+    return saw_expansion
+
+
+def _redact_shell_expansion(expansion: str, secret_context: bool = False) -> str:
+    body = expansion[2:-1]
+    name_match = _SHELL_PARAMETER_NAME_RE.match(body)
+    if name_match:
+        name = name_match.group(0)
+        rest = body[name_match.end() :]
+        operator = next((op for op in _SHELL_DEFAULT_OPERATORS if rest.startswith(op)), None)
+        if operator:
+            sensitive = secret_context or _secret_key_name(name)
+            word = rest[len(operator) :]
+            if word and sensitive and not _shell_word_is_dynamic(word):
+                redacted_word = _redaction_for(word)
+            else:
+                redacted_word = _redact_shell_default_words(word, sensitive)
+            return "${" + name + operator + redacted_word + "}"
+    return "${" + _redact_shell_default_words(body, secret_context) + "}"
+
+
+def _redact_shell_default_words(text: str, secret_context: bool = False) -> str:
+    out = []
+    i = 0
+    while i < len(text):
+        start = text.find("${", i)
+        if start < 0:
+            out.append(text[i:])
+            break
+        end = _shell_parameter_expansion_end(text, start)
+        if end is None:
+            out.append(text[i:])
+            break
+        out.append(text[i:start])
+        out.append(_redact_shell_expansion(text[start : end + 1], secret_context))
+        i = end + 1
+    return "".join(out)
+
+
+def _shell_parameter_spans(text: str) -> list[tuple[int, int]]:
+    spans = []
+    i = 0
+    while i < len(text):
+        start = text.find("${", i)
+        if start < 0:
+            break
+        end = _shell_parameter_expansion_end(text, start)
+        if end is None:
+            break
+        spans.append((start, end + 1))
+        i = end + 1
+    return spans
+
+
+def _within_spans(position: int, spans: list[tuple[int, int]]) -> bool:
+    return any(start <= position < end for start, end in spans)
+
+
+def _substitute_secret_matches(pattern, replacement, text: str, shell_file: bool) -> str:
+    if not shell_file:
+        return pattern.sub(replacement, text)
+    spans = _shell_parameter_spans(text)
+
+    def replace(match: re.Match) -> str:
+        if _within_spans(match.start(), spans):
+            return match.group(0)
+        return replacement(match)
+
+    return pattern.sub(replace, text)
+
+
 def _redact_quoted_secret(match: re.Match, shell_file: bool = False) -> str:
     if not _secret_key_name(match.group("key")):
         return match.group(0)
-    quote = match.group("quote")
-    value = match.group("value")
-    if shell_file and (quote == "`" or (quote != "'" and _SHELL_EXPANSION_RE.match(value.lstrip()))):
+    groups = match.groupdict()
+    quote = groups.get("quote") or groups.get("backtick") or ""
+    value = groups.get("value")
+    if value is None:
+        value = groups.get("backtick_value") or ""
+    if shell_file and quote == "`":
         return match.group(0)
-    redaction = "<redacted>" + "\n<redacted>" * value.count("\n")
-    return f"{match.group('prefix')}{quote}{redaction}{quote}"
+    if shell_file and quote != "'" and _SHELL_EXPANSION_RE.match(value.lstrip()):
+        redacted_value = _redact_shell_default_words(value, secret_context=True)
+        if redacted_value == value:
+            return match.group(0)
+        return f"{match.group('prefix')}{quote}{redacted_value}{quote}"
+    return f"{match.group('prefix')}{quote}{_redaction_for(value)}{quote}"
 
 
 def _scan_prefix_syntax(prefix: str) -> tuple[list[str], str | None]:
@@ -321,12 +516,94 @@ def _is_code_expression(value: str) -> bool:
     return any(isinstance(node, (ast.Call, ast.Subscript)) for node in ast.walk(tree))
 
 
-def _redact_unquoted_secret(match: re.Match, shell_file: bool = False) -> str:
+def _split_yaml_mapping_line(line: str) -> tuple[int, str, str] | None:
+    indent = len(line) - len(line.lstrip(" "))
+    body = line[indent:]
+    if not body or body.startswith("#"):
+        return None
+    if body[0] in "\"'":
+        quote = body[0]
+        end = body.find(quote, 1)
+        if end < 0 or end + 1 >= len(body) or body[end + 1] != ":":
+            return None
+        key = body[1:end]
+        rest = body[end + 2 :].strip()
+    else:
+        key, sep, rest = body.partition(":")
+        if not sep:
+            return None
+        key = key.strip()
+        rest = rest.strip()
+    if not key:
+        return None
+    return indent, key, rest
+
+
+def _is_pnpm_version_reference(value: str) -> bool:
+    if not value or any(ch.isspace() for ch in value):
+        return False
+    version = _PNPM_VERSION_PREFIX_RE.match(value)
+    if not version:
+        return False
+    suffix = value[version.end() :]
+    if not suffix:
+        return True
+    if not suffix.startswith("("):
+        return False
+    pos = 0
+    while pos < len(suffix):
+        if suffix[pos] != "(":
+            return False
+        depth = 0
+        while pos < len(suffix):
+            ch = suffix[pos]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    pos += 1
+                    break
+            pos += 1
+        if depth != 0:
+            return False
+    return pos == len(suffix)
+
+
+def _pnpm_dependency_line_spans(text: str) -> list[tuple[int, int]]:
+    spans = []
+    stack: list[tuple[int, str]] = []
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        content = line.rstrip("\r\n")
+        parsed = _split_yaml_mapping_line(content)
+        if parsed:
+            indent, key, rest = parsed
+            while stack and indent <= stack[-1][0]:
+                stack.pop()
+            if stack and stack[-1][1] in _DEPENDENCY_MAP_KEYS and indent > stack[-1][0]:
+                value = rest.split(" #", 1)[0].rstrip()
+                if _PNPM_PACKAGE_NAME_RE.fullmatch(key) and _is_pnpm_version_reference(value):
+                    spans.append((offset, offset + len(content)))
+            if not rest or rest.startswith("#"):
+                stack.append((indent, key))
+        offset += len(line)
+    return spans
+
+
+def _redact_unquoted_secret(
+    match: re.Match,
+    shell_file: bool = False,
+    dependency_spans: list[tuple[int, int]] | None = None,
+) -> str:
+    if dependency_spans and _within_spans(match.start(), dependency_spans):
+        return match.group(0)
     if not _secret_key_name(match.group("key")):
         return match.group(0)
     value, trailing = _split_trailing_syntax(match, preserve_quote=shell_file)
     if shell_file and _SHELL_EXPANSION_RE.match(value):
-        return f"{match.group('prefix')}{value}{trailing}"
+        redacted_value = _redact_shell_default_words(value, secret_context=True)
+        return f"{match.group('prefix')}{redacted_value}{trailing}"
     if _is_code_expression(value):
         return f"{match.group('prefix')}{value}{trailing}"
     return f"{match.group('prefix')}<redacted>{trailing}"
@@ -337,6 +614,8 @@ def _redact_secret_text(
     env_file: bool = False,
     source_file: bool = False,
     shell_file: bool = False,
+    backtick_strings: bool | None = None,
+    pnpm_lockfile: bool = False,
 ) -> str:
     lines = []
     in_private_key = False
@@ -355,10 +634,28 @@ def _redact_secret_text(
             line = f"{key}{sep}<redacted>"
         lines.append(line)
     redacted = "\n".join(lines)
-    redacted = _QUOTED_SECRET_RE.sub(lambda match: _redact_quoted_secret(match, shell_file), redacted)
+    if text.endswith(("\n", "\r")):
+        redacted += "\n"
+    if shell_file:
+        redacted = _redact_shell_default_words(redacted)
+    if backtick_strings is None:
+        backtick_strings = source_file
+    quoted_re = _QUOTED_SECRET_RE if backtick_strings else _SINGLE_LINE_BACKTICK_QUOTED_SECRET_RE
+    redacted = _substitute_secret_matches(
+        quoted_re,
+        lambda match: _redact_quoted_secret(match, shell_file),
+        redacted,
+        shell_file,
+    )
     if source_file:
         return redacted
-    return _UNQUOTED_SECRET_RE.sub(lambda match: _redact_unquoted_secret(match, shell_file), redacted)
+    dependency_spans = _pnpm_dependency_line_spans(redacted) if pnpm_lockfile else None
+    return _substitute_secret_matches(
+        _UNQUOTED_SECRET_RE,
+        lambda match: _redact_unquoted_secret(match, shell_file, dependency_spans),
+        redacted,
+        shell_file,
+    )
 
 
 def _iter_search_files(root: Path):
@@ -393,6 +690,8 @@ def _search_files(root: Path, pattern: str) -> str:
                 env_file=_is_env_file(resolved) or _is_env_file(fp),
                 source_file=_is_source_file(resolved) or _is_source_file(fp),
                 shell_file=_is_shell_file(resolved) or _is_shell_file(fp),
+                backtick_strings=_uses_backtick_strings(resolved) or _uses_backtick_strings(fp),
+                pnpm_lockfile=_is_pnpm_lockfile(resolved) or _is_pnpm_lockfile(fp),
             )
         except (OSError, UnicodeDecodeError):
             continue
@@ -421,6 +720,8 @@ def _llm_tool_run(name: str, args: dict, base: Path) -> str:
                 env_file=_is_env_file(p) or _is_env_file(raw_path),
                 source_file=_is_source_file(p) or _is_source_file(raw_path),
                 shell_file=_is_shell_file(p) or _is_shell_file(raw_path),
+                backtick_strings=_uses_backtick_strings(p) or _uses_backtick_strings(raw_path),
+                pnpm_lockfile=_is_pnpm_lockfile(p) or _is_pnpm_lockfile(raw_path),
             ).splitlines()
         except UnicodeDecodeError:
             return json.dumps({"error": f"binary or unreadable file: {args.get('path')}"})
