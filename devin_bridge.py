@@ -15,6 +15,18 @@ class AcpError(Exception):
 
 
 _SECRET_RE = re.compile(r"(?i)(_API_KEY|_TOKEN|_SECRET|_PASSWORD|_PRIVATE_KEY|_CREDENTIALS)$")
+_MODEL_POLICY = Path.home() / ".config/devin/free-swe-model.json"
+_ACP_CONFIG_KEYS = ("model", "thought_level", "speed")
+
+
+def _acp_session_config() -> tuple[tuple[str, str], ...]:
+    try:
+        acp = json.loads(_MODEL_POLICY.read_text()).get("acp", {})
+    except (OSError, json.JSONDecodeError):
+        return ()
+    if not all(isinstance(acp.get(key), str) for key in _ACP_CONFIG_KEYS):
+        return ()
+    return tuple((key, acp[key]) for key in _ACP_CONFIG_KEYS)
 
 
 def _child_env() -> dict:
@@ -41,6 +53,9 @@ class AcpBridge:
         )
         self.session_id: str | None = None
         self.model: str | None = None
+        self._model_value: str | None = None
+        self._model_name: str | None = None
+        self._thought_level: str | None = None
         self.alive = True
         self.permission_mode = os.environ.get("DEVIN_PERMISSION_MODE", "auto")
         self.permission_hook = None
@@ -145,6 +160,7 @@ class AcpBridge:
         result = self._rpc("session/new", {"cwd": self.cwd, "mcpServers": []}, timeout=60)
         self.session_id = result["sessionId"]
         self._apply_config_options(result.get("configOptions", []))
+        self._enforce_session_config()
         return result
 
     def load_session(self, session_id: str) -> dict:
@@ -155,16 +171,39 @@ class AcpBridge:
         )
         self.session_id = session_id
         self._apply_config_options(result.get("configOptions", []))
+        self._enforce_session_config()
         return result
+
+    def _enforce_session_config(self) -> None:
+        for config_id, value in _acp_session_config():
+            result = self._rpc(
+                "session/set_config_option",
+                {"sessionId": self.session_id, "configId": config_id, "value": value},
+                timeout=30,
+            )
+            self._apply_config_options(result.get("configOptions", []))
 
     def _apply_config_options(self, options: list) -> None:
         for opt in options:
-            if opt.get("category") == "model":
-                cur = opt.get("currentValue")
-                self.model = next(
+            cur = opt.get("currentValue")
+            if opt.get("id") == "model":
+                self._model_value = cur
+                self._model_name = next(
                     (o.get("name") for o in opt.get("options", []) if o.get("value") == cur),
                     cur,
                 )
+            elif opt.get("id") == "thought_level":
+                self._thought_level = cur
+        name = self._model_name or self._model_value
+        if (
+            name
+            and self._model_value
+            and self._model_value.endswith("-medium")
+            and self._thought_level
+            and name.endswith(" Medium")
+        ):
+            name = f"{name[: -len(' Medium')]} {self._thought_level.title()}"
+        self.model = name
 
     def cancel(self) -> None:
         if self.session_id:

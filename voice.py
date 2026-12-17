@@ -1,3 +1,5 @@
+import os
+
 from elevenlabs import ElevenLabs
 from fastapi import APIRouter, HTTPException
 
@@ -10,6 +12,9 @@ client = ElevenLabs()
 
 AGENT_NAME = "Session Breakdown Companion"
 AGENT_CONFIG_VERSION = 5
+AGENT_LLM = os.getenv("ELEVENLABS_AGENT_LLM", "gemini-3.5-flash")
+VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL")
+SCRIBE_MODEL = os.getenv("SCRIBE_MODEL", "scribe_v3_live")
 AGENT_PROMPT = """# Role and personality
 You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
 
@@ -50,7 +55,7 @@ def agent_config() -> dict:
             "language": "en",
             "prompt": {
                 "prompt": AGENT_PROMPT,
-                "llm": "gemini-3.5-flash",
+                "llm": AGENT_LLM,
                 "temperature": 0.4,
                 "tools": [
                     {
@@ -85,7 +90,7 @@ def agent_config() -> dict:
                 ],
             },
         },
-        "tts": {"voice_id": "EXAVITQu4vr4xnSDxMaL"},
+        "tts": {"voice_id": VOICE_ID},
     }
 
 
@@ -113,7 +118,7 @@ def ensure_agent() -> str:
 def scribe_token():
     try:
         token = client.tokens.single_use.create("realtime_scribe")
-        return {"token": token.token}
+        return {"token": token.token, "model_id": SCRIBE_MODEL}
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 

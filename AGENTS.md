@@ -19,7 +19,7 @@ Voice companion for long sessions: FastAPI backend, vinext frontend in `web/`, E
 - `truststore.inject_into_ssl()` must precede the `elevenlabs` import (corp TLS interception)
 - `load_dotenv(".env.local")` must precede `from elevenlabs import ElevenLabs` (key read at import time)
 - `.env.local` is untracked local configuration; it may be a real file or a user-managed symlink
-- Agent id cached in `data/agent.json`; bump `AGENT_CONFIG_VERSION` in `voice.py` to force a config update
+- Agent id cached in `data/agent.json`; bump `AGENT_CONFIG_VERSION` in `voice.py` to force a config update. Agent model/voice: `ELEVENLABS_AGENT_LLM`, `ELEVENLABS_VOICE_ID`; Scribe STT model: `SCRIBE_MODEL` (served via `/api/scribe-token`)
 - `notes/`, `data/`, `transcripts/` are agent/user runtime output, all gitignored; tracked docs live in `docs/`
 - Browser-speech paths (no ElevenLabs credits): Web Speech API + `/api/llm/chat`; the vinext app in `web/` is the only frontend
 - Local STT: `POST /api/transcribe` (multipart audio) runs faster-whisper locally — lazy-loads `WHISPER_MODEL` (default `base`) on first call. `/api/transcribe/providers` reports availability; the transcribe page cycles MediaRecorder every 8s for near-realtime output

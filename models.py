@@ -55,6 +55,7 @@ class OutboxSendOut(BaseModel):
 
 class TokenOut(BaseModel):
     token: str
+    model_id: str | None = None
 
 
 class DevinStartIn(BaseModel):
