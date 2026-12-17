@@ -118,6 +118,7 @@ Common environment variables (full inventory: `.env.example`):
 | `OLLAMA_BASE_URL`                     | Ollama URL; default `http://localhost:11434/v1`.                                                                                     |
 | `SESSION_VOICE_TOKEN`                 | API bearer token; required when `AUTH_MODE=token`.                                                                                   |
 | `AUTH_MODE`                           | `access` (Access JWT via tunnel), `token` (bearer), or `local` (loopback only); auto-detected when unset, missing config hard-fails. |
+| `SESSION_VOICE_ALLOWED_HOSTS`         | Comma-separated extra hostnames accepted in `access`/`local` mode, for custom tunnel or frontend hostnames.                          |
 | `SESSION_VOICE_REPOS_ROOT`            | Directory scanned for sibling git repositories; default is the checkout's parent directory.                                          |
 | `OUTBOX_TARGET_CWD`                   | Fallback repository path for queued instructions.                                                                                    |
 | `OUTBOX_POLL_SECONDS`                 | Approved-instruction polling interval; default `3`.                                                                                  |
