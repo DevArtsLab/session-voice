@@ -2,9 +2,11 @@ import asyncio
 import hmac
 import os
 import re
+from urllib.parse import urlsplit
 
 import jwt
 from fastapi import Request
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 AUTH_TOKEN = os.getenv("SESSION_VOICE_TOKEN")
@@ -30,6 +32,65 @@ print(f"auth mode: {AUTH_MODE}")
 _access_jwks = jwt.PyJWKClient(f"https://{CF_ACCESS_TEAM}/cdn-cgi/access/certs") if AUTH_MODE == "access" else None
 _LOOPBACK = ("127.0.0.1", "::1", "localhost")
 _AUTH_EXEMPT = {"/api/telegram/webhook"}  # exact match; enforces its own TELEGRAM_WEBHOOK_SECRET
+_SAFE_METHODS = {"GET"}
+
+
+def _canonical_host(host: str | None) -> str:
+    host = (host or "").strip().lower().rstrip(".")
+    if host.startswith("[") and host.endswith("]"):
+        return host[1:-1]
+    return host
+
+
+def _configured_host(value: str) -> str:
+    value = value.strip()
+    if not value:
+        return ""
+    if "://" not in value:
+        value = f"https://{value}"
+    try:
+        return _canonical_host(urlsplit(value).hostname)
+    except ValueError:
+        return ""
+
+
+def _trusted_hostnames() -> frozenset[str]:
+    hosts = {"127.0.0.1", "localhost", "::1", "voice.devartslab.com"}
+    configured = [os.getenv("SESSION_VOICE_PUBLIC_URL", ""), *os.getenv("SESSION_VOICE_ALLOWED_HOSTS", "").split(",")]
+    for value in configured:
+        host = _configured_host(value)
+        if host:
+            hosts.add(host)
+    return frozenset(hosts)
+
+
+TRUSTED_HOSTNAMES = _trusted_hostnames()
+TRUSTED_HOSTS = tuple(sorted(f"[{host}]" if ":" in host else host for host in TRUSTED_HOSTNAMES))
+
+
+def add_trusted_host_middleware(app) -> None:
+    # Loopback alone is not a trust boundary: DNS rebinding can reach
+    # 127.0.0.1 while keeping an attacker-controlled Host header.
+    # token mode already requires credentials on every request and is also the
+    # LAN deployment mode, so it must accept the operator's LAN hostname.
+    if AUTH_MODE in {"access", "local"}:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=TRUSTED_HOSTS, www_redirect=False)
+
+
+def _origin_allowed(request: Request) -> bool:
+    if request.method in _SAFE_METHODS:
+        return True
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True
+    try:
+        origin_host = _canonical_host(urlsplit(origin).hostname)
+    except ValueError:
+        return False
+    if not origin_host:
+        return False
+    request_host = _canonical_host(request.url.hostname)
+    return origin_host in TRUSTED_HOSTNAMES or origin_host == request_host
 
 
 def _cf_access_ok(token: str) -> bool:
@@ -68,6 +129,8 @@ async def require_token(request: Request, call_next):
     path = request.url.path
     if not path.startswith("/api/") or path in _AUTH_EXEMPT:
         return await call_next(request)
+    if not _origin_allowed(request):
+        return _auth_deny(request, 403, "forbidden origin", "bad-origin")
     client = request.client.host if request.client else ""
     # cloudflared dials from loopback, so tunnel traffic only shows via this header.
     # the web proxy re-sends stripped cf-* headers under x-sv-* names.
