@@ -8,14 +8,22 @@ let activeRecognition = null;
 const REMOTE_QUALITY_VOICES = ["Google US English", "Microsoft Aria"];
 const APPLE_NEURAL_VOICES = ["Allison", "Ava", "Evan", "Susan", "Tom"];
 const LOCAL_FALLBACK_VOICES = ["Samantha", "Microsoft Zira", "Karen"];
+const VOICE_KEY = "session-voice:voice";
 let pickedVoice = null;
 let remoteVoice = null;
 let fallbackVoice = null;
 let preferRemoteVoice = true;
 let remoteStalls = 0;
+let chosenVoiceURI = localStorage.getItem(VOICE_KEY) || "";
+let chosenStalled = false;
+const voiceListeners = new Set();
 function pickVoice() {
   if (!window.speechSynthesis) return;
-  const en = speechSynthesis.getVoices().filter((v) => v.lang.startsWith("en"));
+  const all = speechSynthesis.getVoices();
+  const en = all.filter((v) => v.lang.startsWith("en"));
+  const chosen = chosenVoiceURI
+    ? all.find((v) => v.voiceURI === chosenVoiceURI || v.name === chosenVoiceURI)
+    : null;
   const byName = (names, local) => {
     for (const name of names) {
       const v = en.find((v) => v.name.includes(name) && (!local || v.localService));
@@ -36,11 +44,47 @@ function pickVoice() {
     en.find((v) => v.localService) ||
     en[0] ||
     null;
-  pickedVoice = (preferRemoteVoice && remoteVoice) || fallbackVoice;
+  pickedVoice =
+    (chosen && !(chosenStalled && !chosen.localService) ? chosen : null) ||
+    (preferRemoteVoice && remoteVoice) ||
+    fallbackVoice;
 }
 if (window.speechSynthesis) {
   pickVoice();
-  speechSynthesis.onvoiceschanged = pickVoice;
+  speechSynthesis.onvoiceschanged = () => {
+    pickVoice();
+    voiceListeners.forEach((cb) => cb());
+  };
+}
+
+export function listVoices() {
+  if (!window.speechSynthesis) return [];
+  return speechSynthesis.getVoices().map((v) => ({
+    uri: v.voiceURI || v.name,
+    name: v.name,
+    lang: v.lang,
+    local: v.localService,
+    isDefault: v.default,
+  }));
+}
+
+export function getVoiceName() {
+  return chosenVoiceURI;
+}
+
+export function setVoiceName(uri) {
+  chosenVoiceURI = uri || "";
+  chosenStalled = false;
+  if (chosenVoiceURI) localStorage.setItem(VOICE_KEY, chosenVoiceURI);
+  else localStorage.removeItem(VOICE_KEY);
+  preferRemoteVoice = true;
+  remoteStalls = 0;
+  pickVoice();
+}
+
+export function onVoicesChanged(cb) {
+  voiceListeners.add(cb);
+  return () => voiceListeners.delete(cb);
 }
 
 export function voiceInfo() {
@@ -123,6 +167,11 @@ export function speak(text) {
       const remoteFailure = () => {
         if (!u.voice || u.voice.localService) return;
         remoteStalls += 1;
+        if (chosenVoiceURI && u.voice === pickedVoice) {
+          chosenStalled = true;
+          pickVoice();
+          return;
+        }
         if (remoteStalls >= 2) {
           preferRemoteVoice = false;
           pickVoice();

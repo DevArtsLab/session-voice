@@ -94,6 +94,10 @@ export default function SessionVoiceClient() {
   const [devinVoiceActive, setDevinVoiceActive] = useState(false);
   const [resumeOffer, setResumeOffer] = useState(false);
   const [speakReplies, setSpeakReplies] = useState(false);
+  const [voiceName, setVoiceName] = useState("auto");
+  const [voiceList, setVoiceList] = useState<
+    { uri: string; name: string; lang: string; local: boolean }[]
+  >([]);
   const [newTitle, setNewTitle] = useState("");
   const [newText, setNewText] = useState("");
   const [sendingOutbox, setSendingOutbox] = useState<string | null>(null);
@@ -703,9 +707,13 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
 
   useEffect(() => {
     let mounted = true;
+    let offVoices: (() => void) | null = null;
     void (async () => {
       const b = await bv();
       if (!mounted) return;
+      setVoiceList(b.listVoices());
+      setVoiceName(b.getVoiceName() || "auto");
+      offVoices = b.onVoicesChanged(() => setVoiceList(b.listVoices()));
       let elevenUsable = true;
       try {
         const q = await api.quota();
@@ -767,6 +775,7 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
     return () => {
       mounted = false;
       clearInterval(t);
+      offVoices?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -918,6 +927,37 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
                 >
                   Speak replies
                 </Button>
+                <div
+                  className="min-w-0 flex-1 sm:max-w-64"
+                  hidden={voiceList.length === 0}
+                >
+                  <Select
+                    value={voiceName}
+                    onValueChange={(v) => {
+                      if (v == null) return;
+                      setVoiceName(v);
+                      void bv().then((b) =>
+                        b.setVoiceName(v === "auto" ? "" : v),
+                      );
+                    }}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      className="w-full"
+                      title="Browser voice used for spoken replies"
+                    >
+                      <SelectValue placeholder="Voice" />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-h-80">
+                      <SelectItem value="auto">Auto (recommended)</SelectItem>
+                      {voiceList.map((v) => (
+                        <SelectItem key={v.uri} value={v.uri}>
+                          {v.name} ({v.lang})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
             </div>
           </CardContent>
