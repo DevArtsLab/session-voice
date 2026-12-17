@@ -2,6 +2,7 @@ import itertools
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import threading
@@ -13,6 +14,46 @@ class AcpError(Exception):
     pass
 
 
+class AcpConfigError(AcpError):
+    pass
+
+
+_SECRET_RE = re.compile(r"(?i)(_API_KEY|_TOKEN|_SECRET|_PASSWORD|_PRIVATE_KEY|_CREDENTIALS)$")
+
+
+def _model_policy_path() -> Path:
+    return Path(
+        os.path.expanduser(os.environ.get("DEVIN_MODEL_POLICY", Path.home() / ".config/devin/model-policy.json"))
+    )
+
+
+_MODEL_POLICY = _model_policy_path()
+_ACP_CONFIG_KEYS = ("model", "thought_level", "speed")
+
+
+def _acp_session_config() -> tuple[tuple[str, str], ...]:
+    try:
+        acp = json.loads(_MODEL_POLICY.read_text()).get("acp", {})
+    except (OSError, json.JSONDecodeError):
+        return ()
+    if not isinstance(acp.get("model"), str):
+        return ()
+    return tuple((key, acp[key]) for key in _ACP_CONFIG_KEYS if isinstance(acp.get(key), str))
+
+
+def _model_policy_alias() -> str | None:
+    try:
+        alias = json.loads(_MODEL_POLICY.read_text()).get("alias")
+    except (OSError, json.JSONDecodeError):
+        return None
+    return alias if isinstance(alias, str) else None
+
+
+def _child_env() -> dict:
+    keep = set(os.environ.get("DEVIN_BRIDGE_ENV_ALLOW", "").split(",")) - {""}
+    return {k: v for k, v in os.environ.items() if not _SECRET_RE.search(k) or k in keep}
+
+
 def _devin_bin() -> str:
     return shutil.which("devin") or str(Path.home() / ".local/bin/devin")
 
@@ -20,17 +61,25 @@ def _devin_bin() -> str:
 class AcpBridge:
     def __init__(self, cwd: str):
         self.cwd = cwd
+        command = [_devin_bin(), "acp"]
+        alias = _model_policy_alias()
+        if alias:
+            command += ["--model", alias]
         self.proc = subprocess.Popen(
-            [_devin_bin(), "acp"],
+            command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
             bufsize=1,
             cwd=cwd,
+            env=_child_env(),
         )
         self.session_id: str | None = None
         self.model: str | None = None
+        self._model_value: str | None = None
+        self._model_name: str | None = None
+        self._thought_level: str | None = None
         self.alive = True
         self.permission_mode = os.environ.get("DEVIN_PERMISSION_MODE", "auto")
         self.permission_hook = None
@@ -88,7 +137,7 @@ class AcpBridge:
                 if q:
                     q.put(msg)
             else:
-                self._events.put(msg)
+                self._events.put((time.perf_counter(), msg))
         self.alive = False
 
     def _handle_request(self, msg: dict) -> None:
@@ -135,6 +184,7 @@ class AcpBridge:
         result = self._rpc("session/new", {"cwd": self.cwd, "mcpServers": []}, timeout=60)
         self.session_id = result["sessionId"]
         self._apply_config_options(result.get("configOptions", []))
+        self._enforce_session_config()
         return result
 
     def load_session(self, session_id: str) -> dict:
@@ -145,16 +195,42 @@ class AcpBridge:
         )
         self.session_id = session_id
         self._apply_config_options(result.get("configOptions", []))
+        self._enforce_session_config()
         return result
+
+    def _enforce_session_config(self) -> None:
+        for config_id, value in _acp_session_config():
+            try:
+                result = self._rpc(
+                    "session/set_config_option",
+                    {"sessionId": self.session_id, "configId": config_id, "value": value},
+                    timeout=30,
+                )
+            except AcpError as e:
+                raise AcpConfigError(str(e)) from e
+            self._apply_config_options(result.get("configOptions", []))
 
     def _apply_config_options(self, options: list) -> None:
         for opt in options:
-            if opt.get("category") == "model":
-                cur = opt.get("currentValue")
-                self.model = next(
+            cur = opt.get("currentValue")
+            if opt.get("id") == "model":
+                self._model_value = cur
+                self._model_name = next(
                     (o.get("name") for o in opt.get("options", []) if o.get("value") == cur),
                     cur,
                 )
+            elif opt.get("id") == "thought_level":
+                self._thought_level = cur
+        name = self._model_name or self._model_value
+        if (
+            name
+            and self._model_value
+            and self._model_value.endswith("-medium")
+            and self._thought_level
+            and name.endswith(" Medium")
+        ):
+            name = f"{name[: -len(' Medium')]} {self._thought_level.title()}"
+        self.model = name
 
     def cancel(self) -> None:
         if self.session_id:
@@ -169,11 +245,16 @@ class AcpBridge:
     def prompt(self, text: str, timeout: float = 600) -> dict:
         if not self.session_id:
             raise AcpError("no session; call new_session() first")
+        lock_started = time.perf_counter()
         with self._prompt_lock:
-            return self._prompt_turn(text, timeout)
+            lock_wait_ms = round((time.perf_counter() - lock_started) * 1000)
+            return self._prompt_turn(text, timeout, lock_wait_ms)
 
-    def _prompt_turn(self, text: str, timeout: float) -> dict:
+    def _prompt_turn(self, text: str, timeout: float, lock_wait_ms: int = 0) -> dict:
+        started = time.perf_counter()
+        drain_started = time.perf_counter()
         self._drain_events([], [])
+        preflight_ms = round((time.perf_counter() - drain_started) * 1000)
 
         rid = next(self._ids)
         q: queue.Queue = queue.Queue()
@@ -190,37 +271,63 @@ class AcpBridge:
             }
         )
 
+        sent_at = time.perf_counter()
         chunks: list[str] = []
         activity: list[str] = []
+        timing = {"start": started, "tools": {}}
         deadline = time.time() + timeout
         while True:
             if time.time() > deadline:
                 raise AcpError(f"prompt: no response in {timeout:.0f}s")
-            self._drain_events(chunks, activity)
+            self._drain_events(chunks, activity, timing)
             try:
                 msg = q.get(timeout=0.25)
-                self._drain_events(chunks, activity)
+                self._drain_events(chunks, activity, timing)
                 if "error" in msg:
                     raise AcpError(f"prompt: {msg['error'].get('message', msg['error'])}")
+                total_ms = round((time.perf_counter() - started) * 1000)
+                response_ms = round((time.perf_counter() - sent_at) * 1000)
+                tools = []
+                for rec in timing["tools"].values():
+                    end_ms = rec.get("endMs", total_ms)
+                    tools.append(
+                        {
+                            "title": rec.get("title") or "tool",
+                            "ms": max(0, round(end_ms - rec.get("startMs", 0))),
+                        }
+                    )
+                tools.sort(key=lambda t: t["ms"], reverse=True)
                 return {
                     "reply": "".join(chunks).strip(),
                     "activity": activity[-8:],
                     "stopReason": msg.get("result", {}).get("stopReason"),
+                    "timing": {
+                        "totalMs": total_ms,
+                        "lockWaitMs": lock_wait_ms,
+                        "preflightMs": preflight_ms,
+                        "firstUpdateMs": timing.get("firstUpdateMs"),
+                        "responseMs": response_ms,
+                        "tools": tools[:8],
+                    },
                 }
             except queue.Empty:
                 if not self.alive:
                     raise AcpError("devin acp process exited")
 
-    def _drain_events(self, chunks: list, activity: list) -> None:
+    def _drain_events(self, chunks: list, activity: list, timing: dict | None = None) -> None:
         while True:
             try:
-                msg = self._events.get_nowait()
+                received_at, msg = self._events.get_nowait()
             except queue.Empty:
                 return
             if msg.get("method") != "session/update":
                 continue
             update = msg.get("params", {}).get("update", {})
             kind = update.get("sessionUpdate")
+            elapsed_ms = 0
+            if timing is not None:
+                elapsed_ms = round((received_at - timing["start"]) * 1000)
+                timing.setdefault("firstUpdateMs", elapsed_ms)
             if kind == "agent_message_chunk":
                 text = update.get("content", {}).get("text", "")
                 if text:
@@ -231,6 +338,14 @@ class AcpBridge:
                 title = update.get("title")
                 if title and title not in activity:
                     activity.append(title)
+                if timing is not None:
+                    tool_id = update.get("toolCallId") or update.get("id") or title or "tool"
+                    rec = timing["tools"].setdefault(tool_id, {"startMs": elapsed_ms})
+                    if title:
+                        rec["title"] = title
+                    status = str(update.get("status", "")).lower()
+                    if status in ("completed", "complete", "failed", "error", "cancelled", "canceled"):
+                        rec["endMs"] = elapsed_ms
 
     def close(self) -> None:
         try:

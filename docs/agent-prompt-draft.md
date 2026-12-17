@@ -1,5 +1,3 @@
-# agent-prompt-draft
-
 # Agent Prompt Draft
 
 ## Role and Personality

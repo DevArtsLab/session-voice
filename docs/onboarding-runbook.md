@@ -20,7 +20,7 @@ Telegraphic log of the working sequence, start to finish. Failed attempts omitte
 ## Working code path
 
 1. `truststore.inject_into_ssl()` first: fixes corp SSL interception (self-signed chain)
-2. `load_dotenv(".env.local")` BEFORE `from elevenlabs import ElevenLabs`: SDK reads the key as a default arg evaluated at import time
+2. `load_dotenv(APP_ROOT / ".env.local")` BEFORE `from elevenlabs import ElevenLabs`: SDK reads the key as a default arg evaluated at import time
 3. `client.conversational_ai.agents.create(...)`: name, `conversation_config.agent` (first_message, language, prompt{prompt, llm, temperature}), `tts.voice_id`
 4. Agent prompt uses `{{session_title}}` / `{{session_content}}` dynamic variables
 5. Browser: `Conversation.startSession({ agentId, dynamicVariables, clientTools, onMessage, onUserTranscript })`

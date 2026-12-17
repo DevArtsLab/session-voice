@@ -13,7 +13,9 @@ export default defineConfig({
       // Origin for the FastAPI backend (app.py). Dev default; set the real
       // VM/container URL at deploy time via `cf workers deploy --var` or
       // the dashboard. Consumed by app/api/[...path]/route.ts.
-      API_ORIGIN: bindings.text("http://localhost:8000"),
+      API_ORIGIN: bindings.text(
+        process.env.SESSION_VOICE_API_ORIGIN ?? "http://localhost:8000",
+      ),
     },
   }),
 });

@@ -1,25 +1,37 @@
 #!/usr/bin/env bash
-# Post-clone setup: link workspace-store env into the repo (D14).
+# Post-clone setup: env file, Python environment, dependencies, pre-commit hooks.
 set -euo pipefail
-WS="${WORKSPACE_CONFIG:-$(cd "$(dirname "$0")/../.." && pwd)/config}"
-SLUG="session-voice"
-ENV_DIR="$WS/env/projects/$SLUG"
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
-mkdir -p "$ENV_DIR"
-[[ -f "$ENV_DIR/.env.local" ]] || touch "$ENV_DIR/.env.local"
-ln -sf "$ENV_DIR/.env.local" "$REPO/.env.local"
-echo "linked env -> $ENV_DIR/.env.local"
 
-# faster-whisper deps (onnxruntime) have no Python 3.14 wheels; stay on <=3.13.
-PY_BIN=python3
-if [[ -x "$HOME/.local/share/mise/installs/python/3.12.16/bin/python3" ]]; then
-  PY_BIN="$HOME/.local/share/mise/installs/python/3.12.16/bin/python3"
-elif command -v python3.12 >/dev/null 2>&1; then
-  PY_BIN=python3.12
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+ENV_FILE="$REPO/.env.local"
+
+if [[ -e "$ENV_FILE" || -L "$ENV_FILE" ]]; then
+  echo "env present -> $ENV_FILE"
+elif [[ -n "${WORKSPACE_CONFIG:-}" ]]; then
+  ENV_DIR="$WORKSPACE_CONFIG/env/projects/$(basename "$REPO")"
+  mkdir -p "$ENV_DIR"
+  [[ -f "$ENV_DIR/.env.local" ]] || touch "$ENV_DIR/.env.local"
+  ln -s "$ENV_DIR/.env.local" "$ENV_FILE"
+  echo "linked env -> $ENV_DIR/.env.local"
+else
+  touch "$ENV_FILE"
+  echo "created env -> $ENV_FILE"
 fi
-[[ -d "$REPO/.venv" ]] || "$PY_BIN" -m venv "$REPO/.venv"
-"$REPO/.venv/bin/pip" install -q -r "$REPO/requirements.txt"
-echo "venv ready -> $REPO/.venv"
+
+if command -v uv >/dev/null 2>&1; then
+  (cd "$REPO" && env -u VIRTUAL_ENV -u UV_PYTHON uv sync)
+  echo "venv ready -> $REPO/.venv"
+else
+  echo "error: uv is required for dependency sync: https://docs.astral.sh/uv/" >&2
+  exit 1
+fi
+
+if command -v pnpm >/dev/null 2>&1; then
+  (cd "$REPO/web" && pnpm install --frozen-lockfile)
+  echo "web dependencies ready -> $REPO/web/node_modules"
+else
+  echo "warning: pnpm not installed; web dependencies not installed" >&2
+fi
 
 if git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   if uvx --no-build pre-commit install --install-hooks >/dev/null 2>&1; then
