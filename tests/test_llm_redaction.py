@@ -51,7 +51,9 @@ def test_redaction_masks_backtick_template_literals():
 
 
 def test_redaction_masks_multiline_template_literals_without_changing_line_count():
-    redacted = _redact_secret_text("const apiToken = `abc\ndef`;\nconsole.log(1)\n", source_file=True, backtick_strings=True)
+    redacted = _redact_secret_text(
+        "const apiToken = `abc\ndef`;\nconsole.log(1)\n", source_file=True, backtick_strings=True
+    )
 
     assert "abc" not in redacted
     assert "def" not in redacted
@@ -165,6 +167,42 @@ def test_shell_redaction_preserves_dynamic_expansions_and_benign_defaults():
     )
 
 
+def test_shell_defaults_redact_embedded_secret_assignments():
+    assert (
+        _redact_secret_text("x=${FALLBACK:-password=abc123}", shell_file=True) == "x=${FALLBACK:-password=<redacted>}"
+    )
+    assert (
+        _redact_secret_text('x=${FALLBACK:-password="abc123"}', shell_file=True)
+        == 'x=${FALLBACK:-password="<redacted>"}'
+    )
+
+
+def test_shell_fallback_single_quoted_trailing_backslash_is_redacted():
+    assert (
+        _redact_secret_text("PASSWORD=${DEFAULT:-'credential\\'}", shell_file=True) == "PASSWORD=${DEFAULT:-<redacted>}"
+    )
+
+
+def test_shell_context_does_not_cross_adjacent_assignments():
+    line = 'TOKEN="$TOKEN" PORT="${PORT:-8000}" run'
+    assert _redact_secret_text(line, shell_file=True) == line
+    assert (
+        _redact_secret_text('TOKEN="$TOKEN" PASSWORD="${PASSWORD:-abc123}" run', shell_file=True)
+        == 'TOKEN="$TOKEN" PASSWORD="${PASSWORD:-<redacted>}" run'
+    )
+
+
+def test_shell_unquoted_secret_values_may_end_in_colons():
+    assert _redact_secret_text("PASSWORD=abc:", shell_file=True) == "PASSWORD=<redacted>"
+    assert _redact_secret_text("PASSWORD=abc: \n", shell_file=True) == "PASSWORD=<redacted> \n"
+
+
+def test_shell_nested_yaml_keys_are_not_consumed_as_colon_terminated_values():
+    text = "cat <<EOF\npassword:\n  token: abc123\nEOF\n"
+
+    assert _redact_secret_text(text, shell_file=True) == "cat <<EOF\npassword:\n  token: <redacted>\nEOF\n"
+
+
 def test_read_file_preserves_pnpm_lockfile_dependency_versions_and_masks_yaml_passwords(tmp_path, monkeypatch):
     monkeypatch.setenv("SESSION_VOICE_REPOS_ROOT", str(tmp_path))
     repo = tmp_path / "repo"
@@ -214,6 +252,20 @@ def test_pnpm_lockfile_still_masks_password_fields_outside_dependency_sections()
     assert "password: <redacted>" in redacted
     assert "placeholder" not in redacted
     assert _redact_secret_text("password: placeholder") == "password: <redacted>"
+
+
+def test_pnpm_lockfile_dependency_comments_are_not_exempted_from_redaction():
+    text = 'snapshots:\n  package@1.0.0:\n    dependencies:\n      react: 19.0.0 # password="abc123"\n'
+
+    redacted = _redact_secret_text(text, pnpm_lockfile=True)
+
+    assert "react: 19.0.0" in redacted
+    assert 'password="<redacted>"' in redacted
+    assert "abc123" not in redacted
+
+
+def test_yaml_empty_field_does_not_consume_next_quoted_password_key():
+    assert _redact_secret_text('empty:\n"password": "abc123"\n') == 'empty:\n"password": "<redacted>"\n'
 
 
 def test_read_and_search_tools_mask_yaml_secrets_and_preserve_flow_braces(tmp_path, monkeypatch):
