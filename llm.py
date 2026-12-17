@@ -247,9 +247,8 @@ _BACKTICK_STRING_FILE_SUFFIXES = {
     ".tsx",
     ".vue",
 }
-_SHELL_EXPANSION_RE = re.compile(r"^\$(?:\(|\{[A-Za-z_][A-Za-z0-9_]*[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)")
 _SHELL_PARAMETER_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_SHELL_DEFAULT_OPERATORS = (":-", ":=", ":+", ":?", "-", "=", "+", "?")
+_SHELL_VALUE_OPERATORS = (":-", ":=", ":+", "-", "=", "+")
 _DEPENDENCY_MAP_KEYS = {"dependencies", "devDependencies", "optionalDependencies", "peerDependencies"}
 _PNPM_PACKAGE_NAME_RE = re.compile(r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*\Z")
 _PNPM_VERSION_PREFIX_RE = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
@@ -295,6 +294,7 @@ def _redaction_for(value: str) -> str:
 
 def _shell_parameter_expansion_end(text: str, start: int) -> int | None:
     depth = 1
+    quote = None
     escaped = False
     i = start + 2
     while i < len(text):
@@ -303,6 +303,16 @@ def _shell_parameter_expansion_end(text: str, start: int) -> int | None:
             escaped = False
         elif ch == "\\":
             escaped = True
+        elif quote:
+            if ch == quote:
+                quote = None
+        elif ch in _QUOTE_CHARS:
+            quote = ch
+        elif text.startswith("$(", i):
+            end = _shell_command_substitution_end(text, i)
+            if end is not None:
+                i = end + 1
+                continue
         elif text.startswith("${", i):
             depth += 1
             i += 1
