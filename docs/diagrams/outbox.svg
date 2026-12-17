@@ -76,27 +76,32 @@
   <path class="wire-dash" d="M635,174 V192 H275 V238" fill="none"/>
   <g class="dot" opacity="0">
     <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
-    <animateMotion path="M167,117 L231,117" keyPoints="0;0;1;1" keyTimes="0;0.08;0.22;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.08;0.1;0.2;0.22;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animateMotion path="M167,117 L231,117" keyPoints="0;0;1;1" keyTimes="0;0.08;0.3467;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.08;0.1;0.3267;0.3467;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
   </g>
   <g class="dot" opacity="0">
     <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
-    <animateMotion path="M367,117 L431,117" keyPoints="0;0;1;1" keyTimes="0;0.3;0.44;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.3;0.32;0.42;0.44;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animateMotion path="M367,117 L431,117" keyPoints="0;0;1;1" keyTimes="0;0.3;0.5667;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.3;0.32;0.5467;0.5667;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
   </g>
   <g class="dot" opacity="0">
     <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
-    <animateMotion path="M567,117 L631,117" keyPoints="0;0;1;1" keyTimes="0;0.52;0.66;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.52;0.54;0.64;0.66;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animateMotion path="M567,117 L631,117" keyPoints="0;0;1;1" keyTimes="0;0.52;0.7867;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.52;0.54;0.7667;0.7867;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
   </g>
   <g class="dot" opacity="0">
     <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
-    <animateMotion path="M500,176 L500,238" keyPoints="0;0;1;1" keyTimes="0;0.7;0.82;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.7;0.72;0.7999999999999999;0.82;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animateMotion path="M500,176 L500,238" keyPoints="0;0;1;1" keyTimes="0;0.7;0.9583;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.7;0.72;0.9383;0.9583;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
   </g>
   <g class="dot" opacity="0">
     <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
-    <animateMotion path="M443,176 V202 H297 V176" keyPoints="0;0;1;1" keyTimes="0;0.84;0.98;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.84;0.86;0.96;0.98;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animateMotion path="M443,176 V202 H297 V176" keyPoints="0;0;1;1" keyTimes="0;0.165;0.99;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.165;0.185;0.97;0.99;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+  </g>
+  <g class="dot" opacity="0">
+    <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
+    <animateMotion path="M633,176 V192 H277 V236" keyPoints="0;0;1;1" keyTimes="0;0.01;0.99;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.01;0.03;0.97;0.99;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
   </g>
 </svg>

@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "generator": "scripts/build_showcase_meta.py",
+  "sources": [
+    "README.md",
+    "PRODUCT.md",
+    "docs/architecture.md",
+    "AGENTS.md"
+  ],
+  "name": "session-voice",
+  "eyebrow": "Self-hosted voice companion",
+  "headline": "Talk to Devin,\nhands-free.",
+  "sub": "Voice front-end for Devin, session reader, and live transcription: speak a prompt, hear the reply, queue work for later, transcribe conversations.",
+  "chips": [
+    "FastAPI",
+    "vinext",
+    "ElevenLabs Scribe",
+    "Devin ACP",
+    "OpenRouter / Ollama",
+    "faster-whisper",
+    "Telegram"
+  ],
+  "feature_titles": [
+    "Talk to Devin",
+    "Discuss sessions",
+    "Transcribe audio"
+  ],
+  "shots_title": "One UI, three voice paths",
+  "diagrams_title": "Animated pipelines, generated from code",
+  "footer": "session-voice | local-first | self-hosted",
+  "links": [
+    {
+      "label": "Listen to the podcast",
+      "url": "https://notebooklm.link.google/geG2v3XtAAgC"
+    }
+  ],
+  "keywords": [
+    "local-first",
+    "self-hosted",
+    "voice companion",
+    "hands-free Devin control",
+    "session reader",
+    "live transcription",
+    "browser Web Speech",
+    "read-only voice tools",
+    "approval-gated outbox",
+    "credentials server-side",
+    "Cloudflare Access",
+    "agentic workflow"
+  ],
+  "phrases": [
+    "Talk to Devin hands-free",
+    "Discuss long sessions without reading them",
+    "Transcribe meeting or call audio",
+    "Speak a prompt, hear the reply",
+    "Queue work for later",
+    "Free browser voice fallback",
+    "Credentials stay server-side",
+    "Human approval gates delivery",
+    "Read-only tools browse files",
+    "Local Whisper avoids a transcription cloud",
+    "Quota loss degrades without breaking free paths",
+    "Cloudflare Access protects public access"
+  ]
+}

@@ -1,6 +1,7 @@
 # Success Path: ElevenLabs Voice Sessions App
 
-Telegraphic log of the working sequence, start to finish. Failed attempts omitted.
+- Telegraphic log of the working sequence, start to finish.
+- Failed attempts omitted.
 
 ## Onboarding
 
