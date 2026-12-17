@@ -109,12 +109,43 @@ def badge(x, y, w, text, color):
     )
 
 
-def dot(path, t0, t1, dur=DUR, begin="0s"):
+SPEED = 40.0  # px/s, uniform dot velocity on every wire
+
+
+def path_length(d):
+    tokens = re.findall(r"([MLHV])(-?\d+(?:\.\d+)?(?:,-?\d+(?:\.\d+)?)?)", d)
+    x = y = 0.0
+    total = 0.0
+    for cmd, rest in tokens:
+        if cmd in "ML":
+            nx, ny = (float(v) for v in rest.split(","))
+            if cmd == "L":
+                total += abs(nx - x) + abs(ny - y)
+            x, y = nx, ny
+        elif cmd == "H":
+            nx = float(rest)
+            total += abs(nx - x)
+            x = nx
+        elif cmd == "V":
+            ny = float(rest)
+            total += abs(ny - y)
+            y = ny
+    return total
+
+
+def dot(path, t0, dur=DUR, begin="0s"):
+    window = min(path_length(path) / (SPEED * dur), 0.98)
+    t1 = t0 + window
+    if t1 > 0.99:
+        t1 = 0.99
+        t0 = max(0.01, t1 - window)
+    r = min(0.02, window * 0.3)
+    fmt = lambda v: round(v, 4)  # noqa: E731
     return (
         '  <g class="dot" opacity="0">\n'
         '    <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>\n'
-        f'    <animateMotion path="{path}" keyPoints="0;0;1;1" keyTimes="0;{t0};{t1};1" calcMode="linear" dur="{dur}s" begin="{begin}" repeatCount="indefinite"/>\n'
-        f'    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;{t0};{t0 + 0.02};{t1 - 0.02};{t1};1" dur="{dur}s" begin="{begin}" repeatCount="indefinite"/>\n'
+        f'    <animateMotion path="{path}" keyPoints="0;0;1;1" keyTimes="0;{fmt(t0)};{fmt(t1)};1" calcMode="linear" dur="{dur}s" begin="{begin}" repeatCount="indefinite"/>\n'
+        f'    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;{fmt(t0)};{fmt(t0 + r)};{fmt(t1 - r)};{fmt(t1)};1" dur="{dur}s" begin="{begin}" repeatCount="indefinite"/>\n'
         "  </g>"
     )
 
@@ -137,7 +168,7 @@ def topology():
     b.append(card(20, 30, 200, 470))
     b.append(tag(120, 58, "BROWSER", "green", "middle"))
     b.append(title(120, 82, "Web UI", "middle"))
-    b.append(sub(120, 102, "vinext app :4180", anchor="middle"))
+    b.append(sub(120, 102, "vinext app", anchor="middle"))
     for i, p in enumerate(["talk to Devin", "discuss session", "transcribe", "outbox approvals"]):
         b.append(pill(40, 122 + i * 30, 160, p, h=22))
     b.append(sub(120, 262, "voice I/O", anchor="middle"))
@@ -152,17 +183,17 @@ def topology():
     b.append('  <rect class="module" x="265" y="30" width="280" height="470" rx="16"/>')
     b.append(tag(405, 58, "BACKEND", "amber", "middle"))
     b.append(title(405, 82, "FastAPI app.py", "middle", mono=True))
-    b.append(sub(405, 102, "uvicorn :8000, single process", anchor="middle"))
+    b.append(sub(405, 102, "uvicorn, single process", anchor="middle"))
     groups = [
-        "/api/devin/*  ACP bridges",
-        "/api/llm/*  brains + tools",
-        "/api/outbox /instructions",
-        "/api/notes /transcripts",
-        "/api/transcribe  whisper",
-        "/api/sessions  library",
-        "/api/telegram  webhook",
-        "/api/scribe-token",
-        "/api/quota /agent",
+        "Devin turns  ACP bridges",
+        "reader calls  brains + tools",
+        "outbox  approval gate",
+        "notes + transcripts",
+        "local Whisper transcription",
+        "session library",
+        "Telegram webhook",
+        "Scribe tokens",
+        "quota + agent",
     ]
     for i, g in enumerate(groups):
         b.append(pill(285, 120 + i * 30, 240, g, mono=True, h=22))
@@ -175,8 +206,8 @@ def topology():
     peers = [
         (590, 30, "ELEVENLABS", "blue", "ConvAI + Scribe", "websocket, agent + STT", "around backend"),
         (590, 150, "DEVIN", "green", "devin acp", "JSON-RPC stdio", "one per repo cwd"),
-        (590, 270, "OPENROUTER", "amber", "LLM brains", "/chat/completions", "tool loop, max 6 rounds"),
-        (590, 390, "OLLAMA", "amber", "local brains", "native /api/chat", "think:false"),
+        (590, 270, "OPENROUTER", "amber", "LLM brains", "chat completions", "tool loop, max 6 rounds"),
+        (590, 390, "OLLAMA", "amber", "local brains", "native chat API", "think:false"),
     ]
     for x, y, tg, c, t, s1, s2 in peers:
         b.append(card(x, y, 190, 100))
@@ -186,7 +217,7 @@ def topology():
         b.append(sub(x + 95, y + 84, s2, "middle"))
 
     b.append("  <!-- wires -->")
-    b.append(wire(220, 200, 263, 200, both=True, label="HTTP /api/*", ly=190))
+    b.append(wire(220, 200, 263, 200, both=True, label="HTTP", ly=190))
     b.append(wire(545, 210, 588, 210, both=True, label="stdio", ly=200))
     b.append(wire(545, 320, 588, 320, label="HTTP", ly=310))
     b.append(wire(545, 440, 588, 440, label="HTTP", ly=430))
@@ -195,11 +226,14 @@ def topology():
     b.append(small(402, 22, "audio websocket (around backend)", "middle"))
 
     b.append("  <!-- flow -->")
-    b.append(dot("M222,200 L261,200", 0.05, 0.20))
-    b.append(dot("M547,210 L586,210", 0.25, 0.40))
-    b.append(dot("M586,210 L547,210", 0.45, 0.60))
-    b.append(dot("M261,200 L222,200", 0.65, 0.80))
-    b.append(dot("M547,320 L586,320", 0.82, 0.95))
+    b.append(dot("M222,200 L261,200", 0.05))
+    b.append(dot("M547,210 L586,210", 0.25))
+    b.append(dot("M586,210 L547,210", 0.45))
+    b.append(dot("M261,200 L222,200", 0.65))
+    b.append(dot("M547,320 L586,320", 0.82))
+    b.append(dot("M547,440 L586,440", 0.88))
+    b.append(dot("M122,30 V16 H681 V30", 0.03))
+    b.append(dot("M778,82 H786 V508 H124 V500", 0.68))
     emit(
         "topology.svg",
         800,
@@ -216,7 +250,7 @@ def talk_to_devin():
     steps = [
         (24, "YOU", "speak", "mic"),
         (180, "BROWSER", "SpeechRecognition", "heard text"),
-        (336, "BACKEND", "devin/chat API", "AcpBridge.prompt"),
+        (336, "BACKEND", "Devin turn", "AcpBridge.prompt"),
         (492, "BRIDGE", "session/prompt", "JSON-RPC stdio"),
         (646, "DEVIN", "devin acp", "works the repo"),
     ]
@@ -249,18 +283,19 @@ def talk_to_devin():
     b.append(sub(525, 104, "session/load resumes history", anchor="start"))
     b.append('  <path class="wire-dash" d="M712,126 V148" fill="none" marker-end="url(#arrow)"/>')
 
-    b.append(dot("M158,205 L178,205", 0.05, 0.15))
-    b.append(dot("M314,205 L334,205", 0.18, 0.28))
-    b.append(dot("M470,205 L490,205", 0.30, 0.40))
-    b.append(dot("M626,205 L644,205", 0.42, 0.52))
-    b.append(dot("M712,266 V312", 0.55, 0.65))
-    b.append(dot("M710,312 H258 V326", 0.68, 0.92))
+    b.append(dot("M158,205 L178,205", 0.05))
+    b.append(dot("M314,205 L334,205", 0.18))
+    b.append(dot("M470,205 L490,205", 0.30))
+    b.append(dot("M626,205 L644,205", 0.42))
+    b.append(dot("M712,266 V312", 0.55))
+    b.append(dot("M710,312 H258 V326", 0.68))
+    b.append(dot("M712,128 V146", 0.94))
     emit(
         "talk-to-devin.svg",
         800,
         460,
         "Talk to Devin pipeline",
-        "Mic audio becomes text via browser SpeechRecognition, posts to /api/devin/chat, which prompts the repo's devin acp bridge over stdio. The agent works the repo; reply chunks are reassembled and spoken via SpeechSynthesis.",
+        "Mic audio becomes text via browser SpeechRecognition, sends a Devin chat turn, which prompts the repo's devin acp bridge over stdio. The agent works the repo; reply chunks are reassembled and spoken via SpeechSynthesis.",
         b,
     )
 
@@ -293,8 +328,8 @@ def discuss_elevenlabs():
     b.append(card(560, 40, 220, 190))
     b.append(tag(670, 66, "BACKEND", "amber", "middle"))
     b.append(title(670, 90, "tool callbacks", "middle"))
-    b.append(pill(580, 106, 180, "POST /api/notes", mono=True, h=22))
-    b.append(pill(580, 134, 180, "POST /api/instructions", mono=True, h=22))
+    b.append(pill(580, 106, 180, "save note", mono=True, h=22))
+    b.append(pill(580, 134, 180, "queue instruction", mono=True, h=22))
     b.append(sub(670, 178, "provisioning sidecar:", "middle"))
     b.append(sub(670, 194, "agent id, scribe token,", "middle"))
     b.append(sub(670, 210, "quota", "middle"))
@@ -312,11 +347,11 @@ def discuss_elevenlabs():
     b.append('  <path class="wire" d="M288,215 H215 V248" fill="none" marker-end="url(#arrow)"/>')
     b.append(small(240, 200, "audio", "middle"))
 
-    b.append(dot("M252,110 L286,110", 0.05, 0.15))
-    b.append(dot("M140,244 V205 H286", 0.20, 0.40))
-    b.append(dot("M286,215 H217 V246", 0.45, 0.60))
-    b.append(dot("M512,148 L556,142", 0.62, 0.72))
-    b.append(dot("M670,234 L670,266", 0.76, 0.86))
+    b.append(dot("M252,110 L286,110", 0.05))
+    b.append(dot("M140,244 V205 H286", 0.20))
+    b.append(dot("M286,215 H217 V246", 0.45))
+    b.append(dot("M512,148 L556,142", 0.62))
+    b.append(dot("M670,234 L670,266", 0.76))
     emit(
         "discuss-elevenlabs.svg",
         800,
@@ -333,7 +368,7 @@ def browser_voice():
     steps = [
         (30, "YOU", "speak", "mic"),
         (190, "BROWSER", "SpeechRecognition", "heard text"),
-        (350, "BACKEND", "llm/chat API", "system + session"),
+        (350, "BACKEND", "reader call", "system + session"),
     ]
     for x, tg, t, s in steps:
         c = "green" if tg == "YOU" else "amber"
@@ -371,23 +406,24 @@ def browser_voice():
     b.append(card(560, 250, 220, 110))
     b.append(tag(670, 276, "TOOLS:TRUE", "red", "middle"))
     b.append(title(670, 298, "tool loop (max 6)", "middle", fs=12.5))
-    b.append(pill(578, 310, 184, "read_file / write_file", mono=True, h=22, fs=10.5))
+    b.append(pill(578, 310, 184, "list / read / search / outbox", mono=True, h=22, fs=10.5))
     b.append(pill(578, 336, 184, "send_instruction -> outbox", mono=True, h=22, fs=10.5))
     b.append('  <path class="wire-dash" d="M490,140 H540 V298 H558" fill="none" marker-end="url(#arrow)"/>')
     b.append(small(512, 268, "openrouter only", "end"))
 
-    b.append(dot("M172,110 L186,110", 0.05, 0.15))
-    b.append(dot("M332,110 L346,110", 0.18, 0.28))
-    b.append(dot("M492,95 H544 V66 H556", 0.30, 0.42))
-    b.append(dot("M556,66 H544 V95 H490", 0.45, 0.55))
-    b.append(dot("M420,164 V226", 0.58, 0.66))
-    b.append(dot("M418,228 H262 V246", 0.70, 0.92))
+    b.append(dot("M172,110 L186,110", 0.05))
+    b.append(dot("M332,110 L346,110", 0.18))
+    b.append(dot("M492,95 H544 V66 H556", 0.30))
+    b.append(dot("M556,66 H544 V95 H490", 0.45))
+    b.append(dot("M420,164 V226", 0.58))
+    b.append(dot("M418,228 H262 V246", 0.70))
+    b.append(dot("M492,140 H540 V298 H556", 0.94))
     emit(
         "browser-voice.svg",
         800,
         380,
         "Discuss a session (browser voice)",
-        "Credit-free path: browser SpeechRecognition posts to /api/llm/chat, which calls the selected OpenRouter or Ollama brain. With tools:true the model can read/write files under the repos root and queue instructions; replies speak via SpeechSynthesis.",
+        "Credit-free path: browser SpeechRecognition sends a reader call, which calls the selected OpenRouter or Ollama brain. With tools:true the model can read and search files under the repos root and queue instructions; replies speak via SpeechSynthesis.",
         b,
     )
 
@@ -406,7 +442,7 @@ def transcribe():
     paths = [
         (240, "SCRIBE", "blue", "ElevenLabs realtime", "websocket + scribe-token"),
         (420, "BROWSER", "amber", "SpeechRecognition", "on-device, no credits"),
-        (600, "WHISPER", "amber", "faster-whisper", "local /api/transcribe"),
+        (600, "WHISPER", "amber", "faster-whisper", "local faster-whisper"),
     ]
     for x, tg, c, t, s in paths:
         b.append(card(x, 60, 170, 110))
@@ -429,16 +465,18 @@ def transcribe():
     b.append(card(385, 250, 240, 90))
     b.append(tag(505, 276, "OUTPUT", "green", "middle"))
     b.append(title(505, 300, "transcript view", "middle"))
-    b.append(pill(405, 312, 200, "POST /api/transcripts", mono=True, h=22))
+    b.append(pill(405, 312, 200, "save transcript", mono=True, h=22))
     b.append('  <path class="wire-dash" d="M325,172 V215 H505 V248" fill="none" marker-end="url(#arrow)"/>')
     b.append('  <path class="wire" d="M505,172 V248" fill="none" marker-end="url(#arrow)"/>')
     b.append('  <path class="wire-dash" d="M685,172 V232 H505 V248" fill="none" marker-end="url(#arrow)"/>')
     b.append(sub(505, 372, "transcripts/YYYY-...-live-transcript.md", "middle"))
 
-    b.append(dot("M202,115 L236,115", 0.05, 0.20))
-    b.append(dot("M202,195 H503 V174", 0.25, 0.45))
-    b.append(dot("M202,220 H683 V174", 0.50, 0.70))
-    b.append(dot("M505,174 V246", 0.75, 0.90))
+    b.append(dot("M202,115 L236,115", 0.05))
+    b.append(dot("M202,195 H503 V174", 0.25))
+    b.append(dot("M202,220 H683 V174", 0.50))
+    b.append(dot("M505,174 V246", 0.75))
+    b.append(dot("M327,174 V215 H503 V246", 0.90))
+    b.append(dot("M683,174 V232 H507 V246", 0.96))
     emit(
         "transcribe.svg",
         800,
@@ -481,11 +519,12 @@ def outbox():
     b.append(pill(50, 304, 220, "bridge | REPOS_ROOT | fallback", mono=True, h=22, fs=10.5))
     b.append('  <path class="wire-dash" d="M635,174 V192 H275 V238" fill="none"/>')
 
-    b.append(dot("M167,117 L231,117", 0.08, 0.22))
-    b.append(dot("M367,117 L431,117", 0.30, 0.44))
-    b.append(dot("M567,117 L631,117", 0.52, 0.66))
-    b.append(dot("M500,176 L500,238", 0.70, 0.82))
-    b.append(dot("M443,176 V202 H297 V176", 0.84, 0.98))
+    b.append(dot("M167,117 L231,117", 0.08))
+    b.append(dot("M367,117 L431,117", 0.30))
+    b.append(dot("M567,117 L631,117", 0.52))
+    b.append(dot("M500,176 L500,238", 0.70))
+    b.append(dot("M443,176 V202 H297 V176", 0.84))
+    b.append(dot("M633,176 V192 H277 V236", 0.94))
     emit(
         "outbox.svg",
         800,
@@ -529,18 +568,18 @@ def state_ownership():
 
     b.append(card(420, 230, 360, 140))
     b.append(tag(600, 256, "WRITERS", "red", "middle"))
-    b.append(pill(438, 272, 170, "/api/sessions", mono=True, h=22))
-    b.append(pill(614, 272, 148, "/api/notes", mono=True, h=22))
-    b.append(pill(438, 300, 170, "/api/instructions", mono=True, h=22))
+    b.append(pill(438, 272, 170, "session library", mono=True, h=22))
+    b.append(pill(614, 272, 148, "note writes", mono=True, h=22))
+    b.append(pill(438, 300, 170, "instruction writes", mono=True, h=22))
     b.append(pill(614, 300, 148, "outbox worker", mono=True, h=22))
-    b.append(pill(438, 328, 170, "/api/transcripts", mono=True, h=22))
+    b.append(pill(438, 328, 170, "transcript writes", mono=True, h=22))
     b.append(pill(614, 328, 148, "ensure_agent()", mono=True, h=22))
 
     for y in (120, 162, 204, 246, 288, 330):
         b.append(f'  <line class="wire-dash" x1="380" y1="{y}" x2="418" y2="{y}"/>')
-    b.append(dot("M382,162 L416,162", 0.1, 0.3))
-    b.append(dot("M382,246 L416,246", 0.4, 0.6))
-    b.append(dot("M700,192 L700,226", 0.65, 0.85))
+    b.append(dot("M382,162 L416,162", 0.1))
+    b.append(dot("M382,246 L416,246", 0.4))
+    b.append(dot("M700,192 L700,226", 0.65))
     b.append(wire(700, 192, 700, 228, dash=True))
     emit(
         "state-ownership.svg",
@@ -584,9 +623,9 @@ def access_boundary():
     b.append(wire(550, 100, 618, 100, label="pass", ly=90))
     b.append(wire(550, 300, 618, 300, label="fail", ly=290))
 
-    b.append(dot("M182,200 L246,200", 0.05, 0.20))
-    b.append(dot("M552,110 L616,102", 0.30, 0.50))
-    b.append(dot("M552,300 L616,300", 0.60, 0.80))
+    b.append(dot("M182,200 L246,200", 0.05))
+    b.append(dot("M552,110 L616,102", 0.30))
+    b.append(dot("M552,300 L616,300", 0.60))
     emit(
         "access-boundary.svg",
         800,

@@ -1,9 +1,10 @@
-.PHONY: check format lint verify diagrams lint-diagrams showcase doc-page install test validate
+.PHONY: check format lint verify diagrams lint-diagrams showcase showcase-meta doc-page install test validate
 
 check:
 	.venv/bin/ruff check .
 	.venv/bin/ruff format --check .
-	cd web && pnpm exec tsc --noEmit && pnpm build
+	python3 scripts/build_showcase_meta.py --check
+	cd web && corepack pnpm exec tsc --noEmit && corepack pnpm build
 
 lint:
 	.venv/bin/ruff check .
@@ -22,6 +23,9 @@ lint-diagrams:
 		s="$$d/devartslab-arch-diagram/scripts/lint-diagrams.py"; \
 		if [ -f "$$s" ]; then python3 "$$s" docs/diagrams; exit; fi; \
 	done; echo "devartslab-arch-diagram skill not installed" >&2; exit 1
+
+showcase-meta:
+	python3 scripts/build_showcase_meta.py
 
 showcase:
 	python3 scripts/build_showcase.py

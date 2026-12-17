@@ -8,7 +8,7 @@ Animated SVG architecture diagrams. Self-contained: dark mode via
 | `topology.svg`           | whole system, through-backend vs around-backend  |
 | `talk-to-devin.svg`      | voice -> ACP bridge -> devin acp -> spoken reply |
 | `discuss-elevenlabs.svg` | convai websocket + client-tool callbacks         |
-| `browser-voice.svg`      | `/api/llm/chat` brains + tool loop               |
+| `browser-voice.svg`      | reader chat brains + tool loop                   |
 | `transcribe.svg`         | Scribe / browser / whisper STT paths             |
 | `outbox.svg`             | instruction lifecycle state machine              |
 | `state-ownership.svg`    | which layer owns which state                     |
@@ -22,6 +22,7 @@ Inkscape loop: edit a copy visually, then
 generator calls for every object; paste them into the diagram function and
 regenerate. Flow dots are skipped - re-add `dot()` calls by hand.
 
-Command panel: `python3 scripts/diagram-panel.py` serves `panel.html` at
-http://localhost:8765 with buttons for the frequent commands above.
+Command panel: `python3 scripts/diagram-panel.py [port]` serves `panel.html`
+on loopback, default http://localhost:8765, with buttons for the frequent
+commands above.
 `vendor/` holds the panel's MIT-licensed UI kit (uiui) and icon sprite.

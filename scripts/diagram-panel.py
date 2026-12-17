@@ -1,10 +1,4 @@
-"""Local command panel for the diagram workflow.
-
-Serves docs/diagrams/panel.html and runs whitelisted commands on demand.
-Binds loopback only; no arbitrary command execution.
-
-Run: python3 scripts/diagram-panel.py [port]   (default 8765)
-"""
+"""Local command panel for the diagram workflow."""
 
 import json
 import os

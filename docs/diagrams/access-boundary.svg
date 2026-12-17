@@ -71,17 +71,17 @@
   <text class="small" x="584.0" y="290" text-anchor="middle">fail</text>
   <g class="dot" opacity="0">
     <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
-    <animateMotion path="M182,200 L246,200" keyPoints="0;0;1;1" keyTimes="0;0.05;0.2;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.05;0.07;0.18000000000000002;0.2;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animateMotion path="M182,200 L246,200" keyPoints="0;0;1;1" keyTimes="0;0.05;0.3167;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.05;0.07;0.2967;0.3167;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
   </g>
   <g class="dot" opacity="0">
     <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
-    <animateMotion path="M552,110 L616,102" keyPoints="0;0;1;1" keyTimes="0;0.3;0.5;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.3;0.32;0.48;0.5;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animateMotion path="M552,110 L616,102" keyPoints="0;0;1;1" keyTimes="0;0.3;0.6;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.3;0.32;0.58;0.6;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
   </g>
   <g class="dot" opacity="0">
     <circle r="7" fill-opacity="0.22"/><circle r="3.5"/>
-    <animateMotion path="M552,300 L616,300" keyPoints="0;0;1;1" keyTimes="0;0.6;0.8;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.6;0.62;0.78;0.8;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animateMotion path="M552,300 L616,300" keyPoints="0;0;1;1" keyTimes="0;0.6;0.8667;1" calcMode="linear" dur="6.0s" begin="0s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.6;0.62;0.8467;0.8667;1" dur="6.0s" begin="0s" repeatCount="indefinite"/>
   </g>
 </svg>
