@@ -95,7 +95,12 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path == "/":
-            self._send(200, PANEL.read_text(), "text/html")
+            csp = (
+                "default-src 'none'; script-src 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self'; "
+                "connect-src 'self'; font-src 'self'"
+            )
+            self._send(200, PANEL.read_text(), "text/html", csp=csp)
         elif path.startswith("/vendor/"):
             p = _VENDOR_FILES.get(path.removeprefix("/vendor/"))
             ctype = {".css": "text/css", ".svg": "image/svg+xml"}.get(p.suffix) if p else None
