@@ -46,13 +46,22 @@ let msgId = 0;
 let timingRowId = 0;
 
 let promptsPromise: Promise<Record<string, string>> | null = null;
-const getPrompts = () => {
+const getPrompts = (): Promise<Record<string, string>> => {
   if (!promptsPromise)
-    promptsPromise = fetch("/api/prompts").then((r) => r.json());
+    promptsPromise = import("@/lib/browser-voice.js")
+      .then((b) => b.apiFetch("/api/prompts"))
+      .then(async (r: Response) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return (await r.json()) as Record<string, string>;
+      })
+      .catch((e: unknown) => {
+        promptsPromise = null;
+        throw e;
+      });
   return promptsPromise;
 };
 const fillPrompt = (t: string, vars: Record<string, string>) =>
-  Object.entries(vars).reduce((acc, [k, v]) => acc.replaceAll(`{${k}}`, v), t);
+  t.replace(/(?<!\{)\{(\w+)\}(?!\})/g, (m, k) => vars[k] ?? m);
 
 const forSpeech = (t: string) =>
   (t || "")
@@ -273,15 +282,21 @@ export default function SessionVoiceClient() {
       return;
     }
     const repoName = cwd.split("/").filter(Boolean).pop() || cwd;
+    let system: string;
+    try {
+      system = fillPrompt((await getPrompts()).voice_code_system, {
+        cwd,
+        repo_name: repoName,
+      });
+    } catch (e: any) {
+      setStatus(`Error: ${e?.message || e}`);
+      return;
+    }
     browserRunningRef.current = true;
     setEndVisible(true);
     convTitleRef.current = `voice code ${repoName}`;
     convPathRef.current = null;
     convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
-    const system = fillPrompt((await getPrompts()).voice_code_system, {
-      cwd,
-      repo_name: repoName,
-    });
     const opts = { ...brain, tools: true, cwd };
     const messages: { role: string; content: string }[] = [];
     try {
@@ -319,15 +334,21 @@ export default function SessionVoiceClient() {
       );
       return;
     }
+    let system: string;
+    try {
+      system = fillPrompt((await getPrompts()).companion_system, {
+        session_title: session.title,
+        session_text: session.text,
+      });
+    } catch (e: any) {
+      setStatus(`Error: ${e?.message || e}`);
+      return;
+    }
     browserRunningRef.current = true;
     setEndVisible(true);
     convTitleRef.current = session.title;
     convPathRef.current = null;
     convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
-    const system = fillPrompt((await getPrompts()).companion_system, {
-      session_title: session.title,
-      session_text: session.text,
-    });
     const messages: { role: string; content: string }[] = [];
     const brainLabel =
       providers.find((p) => `${p.provider}|${p.model}` === brain)?.label || "?";
