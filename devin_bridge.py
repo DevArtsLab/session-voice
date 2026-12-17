@@ -19,7 +19,13 @@ class AcpConfigError(AcpError):
 
 
 _SECRET_RE = re.compile(r"(?i)(_API_KEY|_TOKEN|_SECRET|_PASSWORD|_PRIVATE_KEY|_CREDENTIALS)$")
-_MODEL_POLICY = Path(os.environ.get("DEVIN_MODEL_POLICY", Path.home() / ".config/devin/model-policy.json"))
+
+
+def _model_policy_path() -> Path:
+    return Path(os.environ.get("DEVIN_MODEL_POLICY", Path.home() / ".config/devin/model-policy.json")).expanduser()
+
+
+_MODEL_POLICY = _model_policy_path()
 _ACP_CONFIG_KEYS = ("model", "thought_level", "speed")
 
 
