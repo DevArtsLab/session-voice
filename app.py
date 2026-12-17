@@ -50,6 +50,7 @@ async def lifespan(_app):
 
 app = FastAPI(lifespan=lifespan)
 app.middleware("http")(auth.require_token)
+auth.add_trusted_host_middleware(app)
 
 for r in (
     files_api.router,
