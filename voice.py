@@ -6,7 +6,8 @@ from elevenlabs import ElevenLabs
 from fastapi import APIRouter, HTTPException
 
 from models import AgentOut, QuotaOut, TokenOut
-from store import AGENT_FILE, APP_ROOT, read_json, write_json
+from prompts import load_prompts
+from store import AGENT_FILE, read_json, write_json
 
 router = APIRouter()
 
@@ -17,7 +18,7 @@ AGENT_CONFIG_VERSION = 5
 AGENT_LLM = os.getenv("ELEVENLABS_AGENT_LLM", "gemini-3.5-flash")
 VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL")
 SCRIBE_MODEL = os.getenv("SCRIBE_MODEL", "scribe_v3_live")
-AGENT_PROMPT = json.loads((APP_ROOT / "prompts.json").read_text())["agent_prompt"]
+AGENT_PROMPT = load_prompts()["agent_prompt"]
 
 
 def agent_config() -> dict:
