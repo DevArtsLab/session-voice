@@ -6,6 +6,7 @@ export const supported = !!(SpeechRecognition && window.speechSynthesis);
 let activeRecognition = null;
 
 const REMOTE_QUALITY_VOICES = ["Google US English", "Microsoft Aria"];
+const APPLE_NEURAL_VOICES = ["Allison", "Ava", "Evan", "Susan", "Tom"];
 const LOCAL_FALLBACK_VOICES = ["Samantha", "Microsoft Zira", "Karen"];
 let pickedVoice = null;
 let remoteVoice = null;
@@ -23,7 +24,14 @@ function pickVoice() {
   };
   remoteVoice = byName(REMOTE_QUALITY_VOICES, false) || null;
   fallbackVoice =
-    en.find((v) => v.localService && v.lang === "en-US" && v.name.includes("Enhanced")) ||
+    en.find((v) => v.localService && v.default) ||
+    en.find(
+      (v) => v.localService && v.lang === "en-US" && v.name.includes("Premium"),
+    ) ||
+    en.find(
+      (v) => v.localService && v.lang === "en-US" && v.name.includes("Enhanced"),
+    ) ||
+    byName(APPLE_NEURAL_VOICES, true) ||
     byName(LOCAL_FALLBACK_VOICES, true) ||
     en.find((v) => v.localService) ||
     en[0] ||
@@ -148,7 +156,7 @@ export function speak(text) {
   });
 }
 
-export function listen({ silenceMs = 1600, maxMs = 60000, onInterim } = {}) {
+export function listen({ silenceMs = 3500, maxMs = 60000, onInterim } = {}) {
   return new Promise((resolve, reject) => {
     const r = new SpeechRecognition();
     activeRecognition = r;
@@ -315,11 +323,11 @@ export async function apiFetch(path, opts = {}) {
   return res;
 }
 
-export async function ask(system, messages, { provider, model } = {}) {
+export async function ask(system, messages, { provider, model, tools, cwd } = {}) {
   const res = await apiFetch("/api/llm/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ system, messages, provider, model }),
+    body: JSON.stringify({ system, messages, provider, model, tools, cwd }),
   });
   const d = await res.json();
   if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);

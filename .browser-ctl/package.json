@@ -1,6 +1,0 @@
-{
-  "dependencies": {
-    "playwright-core": "^1.65.2"
-  },
-  "packageManager": "pnpm@12.18.0"
-}

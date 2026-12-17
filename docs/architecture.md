@@ -5,6 +5,19 @@ the backend versus around it, and who owns which state. Setup, env vars, page
 descriptions, and the endpoint list live in `README.md`; operational gotchas
 live in `AGENTS.md`. This file does not repeat them.
 
+Animated SVG versions of each diagram below live in `diagrams/` (dark-mode
+aware, reduced-motion safe); regenerate with
+`python3 scripts/gen-arch-diagrams.py`:
+
+- [topology](diagrams/topology.svg)
+- [talk to Devin](diagrams/talk-to-devin.svg)
+- [discuss a session: ElevenLabs](diagrams/discuss-elevenlabs.svg)
+- [discuss a session: browser voice](diagrams/browser-voice.svg)
+- [transcribe paths](diagrams/transcribe.svg)
+- [outbox lifecycle](diagrams/outbox.svg)
+- [state ownership](diagrams/state-ownership.svg)
+- [access boundary](diagrams/access-boundary.svg)
+
 ## Topology
 
 One uvicorn process (`app.py`) is the whole backend. It has exactly one
@@ -57,12 +70,19 @@ Bridges are keyed by cwd (`_devin_bridges`), so one repo keeps one
 conversation; a second repo spawns a second subprocess. Devin's own session
 store holds the history - nothing Devin-side is persisted here.
 
+Repository discovery is anchored at the installation directory (`APP_ROOT`), not
+the caller's shell cwd. `/api/devin/workdirs` lists git repositories directly
+under `SESSION_VOICE_REPOS_ROOT` (default: `APP_ROOT.parent`) plus `APP_ROOT`
+itself. Queued instructions resolve `session` as a directory name in the same
+root, falling back only to `OUTBOX_TARGET_CWD`; unresolved named targets fail
+instead of writing to the wrong repository.
+
 ### Discuss a session (ElevenLabs)
 
 ```
 pasted text -> Conversation.startSession(dynamicVariables:
              session_title, session_content)
-mic <-> ElevenLabs convai websocket (agent prompt = AGENT_PROMPT in app.py)
+mic <-> ElevenLabs convai websocket (agent prompt = AGENT_PROMPT in voice.py)
 agent tool call -> clientTools.save_note        -> POST /api/notes
                 -> clientTools.send_instruction -> POST /api/instructions
                                                -> outbox worker -> AcpBridge.prompt
@@ -81,7 +101,9 @@ mic -> browser SpeechRecognition
 ```
 
 Credit-free substitute for the ElevenLabs path: same companion prompt shape,
-no tools, turns proxied through the backend.
+turns proxied through the backend. The voice loop passes `tools:true`, so the
+talk model gets a read-only tool set (list_files, read_file, search_files,
+outbox_status) and hands any write or command to Devin via send_instruction.
 
 ### Transcribe (/transcribe)
 
@@ -103,15 +125,15 @@ own turns over the websocket.
 
 ## State ownership
 
-| State                  | Home                     | Written by                          |
-| ---------------------- | ------------------------ | ----------------------------------- |
-| Session library        | `data/sessions.json`     | `/api/sessions` POST/DELETE         |
-| Provisioned agent id   | `data/agent.json`        | `ensure_agent()` (versioned config) |
+| State                  | Home                     | Written by                                                  |
+| ---------------------- | ------------------------ | ----------------------------------------------------------- |
+| Session library        | `data/sessions.json`     | `/api/sessions` POST/DELETE                                 |
+| Provisioned agent id   | `data/agent.json`        | `ensure_agent()` (versioned config)                         |
 | Instruction queue      | `data/outbox.json`       | `/api/instructions`, outbox worker, `/api/outbox/{id}/send` |
-| Spoken artifacts       | `transcripts/`, `notes/` | `/api/transcripts`, `/api/notes`    |
-| Devin conversation     | Devin's own store        | `devin acp` (outside this repo)     |
-| Brain/provider choice  | browser localStorage     | UI select                           |
-| Transcript file handle | `convPath` in page JS    | `saveConversation()`                |
+| Spoken artifacts       | `transcripts/`, `notes/` | `/api/transcripts`, `/api/notes`                            |
+| Devin conversation     | Devin's own store        | `devin acp` (outside this repo)                             |
+| Brain/provider choice  | browser localStorage     | UI select                                                   |
+| Transcript file handle | `convPath` in page JS    | `saveConversation()`                                        |
 
 ## Transcript file lifecycle
 

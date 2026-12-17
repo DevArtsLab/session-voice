@@ -1,7 +1,8 @@
 "use client";
 
-import { Mic, MicOff } from "lucide-react";
+import { Info, Mic, MicOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
 import {
   Accordion,
   AccordionContent,
@@ -39,8 +40,10 @@ import {
 } from "@/lib/api";
 
 type Msg = { id: number; who: string; msg: string; live?: boolean };
+type TimingRow = { id: number; label: string; ms: number | null };
 
 let msgId = 0;
+let timingRowId = 0;
 
 const companionSystem = (s: Session) =>
   `You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
@@ -50,6 +53,8 @@ Tone: conversational, plain English, no jargon. Short turns: 2-3 sentences max u
 Goal: open with ONE sentence on what this session is actually about, then ask what the user wants from it. No topic menus, no offers unless the user asks.
 
 Rules: the session text is a transcript snapshot, chronological top to bottom. Work described as planned or future may already be done; do not present old plans as pending tasks. If asked about current state, say what you know rather than guessing.
+
+Tools: you are read-only. list_files browses directories, search_files finds text across the workspace by regex, read_file reads files and pages long ones via start_line. When the user asks about a folder, repo, or where something lives, call list_files or search_files first instead of asking for exact paths. For ANY file change or command, hand it to the Devin coding agent with send_instruction and say it is queued awaiting approval, never that it ran. When the user asks what happened to an instruction, call outbox_status and report its status and Devin's reply. If no tool was called, do not claim an action happened.
 
 Session title: ${s.title}
 
@@ -64,6 +69,9 @@ const forSpeech = (t: string) =>
     .replace(/`([^`]*)`/g, "$1")
     .replace(/\[([^\[\]()]*)\]\(([^()]*)\)/g, "$1")
     .replace(/[#*_>|]/g, " ");
+
+const pathTail = (path: string | null | undefined) =>
+  (path || "").split(/[\\/]/).filter(Boolean).pop() || path || "?";
 
 export default function SessionVoiceClient() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -91,6 +99,7 @@ export default function SessionVoiceClient() {
   const [sendingOutbox, setSendingOutbox] = useState<string | null>(null);
   const [micMuted, setMicMuted] = useState(false);
   const [devinBusy, setDevinBusy] = useState(false);
+  const [devinTimings, setDevinTimings] = useState<TimingRow[]>([]);
 
   const bvRef = useRef<any>(null);
   const elRef = useRef<any>(null);
@@ -114,8 +123,10 @@ export default function SessionVoiceClient() {
   const el = async () =>
     (elRef.current ??= await import("@/lib/vendor/elevenlabs-client.mjs"));
 
+  const stickBottomRef = useRef(true);
   useEffect(() => {
-    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+    const el = logRef.current;
+    if (el && stickBottomRef.current) el.scrollTop = el.scrollHeight;
   }, [msgs]);
 
   const setStatus = (msg: string) => {
@@ -210,7 +221,7 @@ export default function SessionVoiceClient() {
     while (browserRunningRef.current) {
       log("Agent", reply);
       setStatus("Speaking...");
-      await b.speak(reply);
+      await b.speak(forSpeech(reply));
       let heard: string | null = null;
       while (browserRunningRef.current && !heard) {
         if (micMutedRef.current) {
@@ -239,6 +250,67 @@ export default function SessionVoiceClient() {
       reply = typeof out === "string" ? out : out.reply;
     }
     setStatus("Ended");
+  }
+
+  async function startCodeConversation() {
+    const b = await bv();
+    if (conversationRef.current) await conversationRef.current.endSession();
+    stopBrowserVoice();
+    if (!b.SpeechRecognition || !window.speechSynthesis) {
+      setStatus(
+        "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).",
+      );
+      return;
+    }
+    const brain = currentBrain();
+    if (brain.provider !== "openrouter") {
+      setStatus("Pick an OpenRouter model in the brain dropdown for voice coding.");
+      return;
+    }
+    const cwd = devinCwdRef.current;
+    const selected = workdirs.find((d) => d.path === cwd);
+    if (!selected?.voiceCode) {
+      setStatus("Voice code needs a repo inside SESSION_VOICE_REPOS_ROOT.");
+      return;
+    }
+    const repoName = cwd.split("/").filter(Boolean).pop() || cwd;
+    browserRunningRef.current = true;
+    setEndVisible(true);
+    convTitleRef.current = `voice code ${repoName}`;
+    convPathRef.current = null;
+    convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
+    const system = `You are a coding agent in a live voice conversation.
+
+Working directory: ${cwd} (repo: ${repoName}). Paths for read_file and write_file are relative to this repo unless absolute.
+
+Rules for every reply: plain spoken English, at most 3 sentences, no markdown or code blocks, describe code in words, one short line about what you are doing before long work.
+
+Tools: you are read-only. list_files browses directories, search_files finds text by regex, read_file reads files and pages long ones via start_line. For ANY file change or command, call send_instruction with session "${repoName}" and say it is queued awaiting approval, never that it ran. When asked what happened to an instruction, call outbox_status and report status and reply. Never claim an action you did not perform via a tool.`;
+    const opts = { ...brain, tools: true, cwd };
+    const messages: { role: string; content: string }[] = [];
+    try {
+      const opening = await b.ask(
+        system,
+        [
+          {
+            role: "user",
+            content: `Say ready and name the repo you are working in (${repoName}).`,
+          },
+        ],
+        opts,
+      );
+      messages.push({ role: "assistant", content: opening });
+      await voiceLoop(opening, async (heard) => {
+        messages.push({ role: "user", content: heard });
+        const r = await b.ask(system, messages, opts);
+        messages.push({ role: "assistant", content: r });
+        return r;
+      });
+    } catch (e: any) {
+      setStatus(`Error: ${e?.message || e}`);
+    }
+    browserRunningRef.current = false;
+    setEndVisible(false);
   }
 
   async function startBrowserConversation(session: Session) {
@@ -276,7 +348,11 @@ export default function SessionVoiceClient() {
       messages.push({ role: "assistant", content: opening });
       await voiceLoop(opening, async (heard) => {
         messages.push({ role: "user", content: heard });
-        const r = await b.ask(system, messages, currentBrain());
+        const options = currentBrain();
+        const r = await b.ask(system, messages, {
+          ...options,
+          tools: options.provider === "openrouter",
+        });
         messages.push({ role: "assistant", content: r });
         return r;
       });
@@ -287,15 +363,44 @@ export default function SessionVoiceClient() {
     setEndVisible(false);
   }
 
+  const recordDevinTimings = (rows: Omit<TimingRow, "id">[]) => {
+    if (!rows.length) return;
+    setDevinTimings((current) =>
+      [...current, ...rows.map((row) => ({ ...row, id: ++timingRowId }))].slice(-30),
+    );
+  };
+
   async function devinChat(text: string, cwd: string | null) {
     if (devinBusyRef.current) throw new Error("Devin is already working on a turn");
     devinBusyRef.current = true;
     activeDevinCwdRef.current = cwd;
     setDevinBusy(true);
+    const clientStarted = performance.now();
     try {
       const res = await api.devinChat(text, cwd);
+      const clientMs = Math.round(performance.now() - clientStarted);
       const d: any = await res.json();
       if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+      const rows: Omit<TimingRow, "id">[] = [
+        { label: "browser round trip", ms: clientMs },
+      ];
+      const t = d.timing;
+      if (t) {
+        rows.push(
+          {
+            label: "network/http overhead",
+            ms: Math.max(0, clientMs - (t.totalMs || 0) - (t.lockWaitMs || 0)),
+          },
+          { label: "server prompt total", ms: t.totalMs ?? null },
+          { label: "prompt lock wait", ms: t.lockWaitMs ?? null },
+          { label: "event preflight", ms: t.preflightMs ?? null },
+          { label: "ACP response wait", ms: t.responseMs ?? null },
+          { label: "first protocol update", ms: t.firstUpdateMs ?? null },
+        );
+        for (const tool of t.tools || [])
+          rows.push({ label: `tool: ${tool.title}`, ms: tool.ms ?? null });
+      }
+      recordDevinTimings(rows);
       return d;
     } finally {
       activeDevinCwdRef.current = null;
@@ -329,9 +434,12 @@ export default function SessionVoiceClient() {
 
   const ensureDevin = async () => {
     const cwd = devinCwdRef.current;
+    const started = performance.now();
     const res = await api.devinSession(cwd || null);
+    const ms = Math.round(performance.now() - started);
     const d: any = await res.json();
     if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+    recordDevinTimings([{ label: "ensure Devin session", ms }]);
     showDevinStatus(d);
     return d.cwd;
   };
@@ -414,6 +522,7 @@ export default function SessionVoiceClient() {
         );
       }
       await voiceLoop(kickoff.reply, async (heard) => {
+        setDevinTimings([]);
         const out = await devinChat(heard, cwd);
         if (out.activity?.length) log("Tools", out.activity.join(" | "));
         return out;
@@ -430,6 +539,7 @@ export default function SessionVoiceClient() {
     const text = devinText.trim();
     if (!text) return;
     setDevinText("");
+    setDevinTimings([]);
     log("You", text);
     try {
       setStatus("Devin is working...");
@@ -645,7 +755,10 @@ export default function SessionVoiceClient() {
       const savedCwd = localStorage.getItem(DEVIN_CWD_KEY);
       if (savedCwd && dirs.some((d: Workdir) => d.path === savedCwd))
         setDevinCwd(savedCwd);
-      else if (dirs[0]) setDevinCwd(dirs[0].path);
+      else {
+        const fallback = dirs.find((d) => d.current) ?? dirs[0];
+        if (fallback) setDevinCwd(fallback.path);
+      }
       void loadSessions();
       void loadOutbox();
       void loadDevinStatus();
@@ -688,6 +801,8 @@ export default function SessionVoiceClient() {
   const brainOptions = providers.filter((p) => p.provider === engine);
   const brainDisabled =
     engine === "elevenlabs" || !brainOptions.some((p) => p.available);
+  const selectedWorkdir = workdirs.find((d) => d.path === devinCwd);
+  const voiceCodeBlocked = !selectedWorkdir?.voiceCode;
 
   return (
     <>
@@ -730,10 +845,10 @@ export default function SessionVoiceClient() {
                   <SelectValue placeholder="Pick a repo" />
                 </SelectTrigger>
                 <SelectContent position="popper" className="max-h-80">
-                  {workdirs.map((d, i) => (
+                  {workdirs.map((d) => (
                     <SelectItem key={d.path} value={d.path}>
                       {d.name}
-                      {i === 0 ? " (this project)" : ""}
+                      {d.current ? " (this project)" : ""}
                       {d.sessionId ? ` - resumes ${d.sessionId}` : ""}
                     </SelectItem>
                   ))}
@@ -743,6 +858,7 @@ export default function SessionVoiceClient() {
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <Button
                 className="sm:shrink-0"
+                title="Talk hands-free with the Devin agent in the repo selected above"
                 onClick={() => startDevinConversation(resumeOffer)}
                 variant={devinVoiceActive ? "secondary" : "default"}
               >
@@ -751,6 +867,19 @@ export default function SessionVoiceClient() {
                   : devinVoiceActive
                     ? "Stop voice chat"
                     : "Start voice chat"}
+              </Button>
+              <Button
+                className="sm:shrink-0"
+                variant="outline"
+                title={
+                  voiceCodeBlocked
+                    ? "Voice code requires a repo inside SESSION_VOICE_REPOS_ROOT"
+                    : "Talk and edit this repo with the OpenRouter brain picked below"
+                }
+                disabled={voiceCodeBlocked}
+                onClick={() => startCodeConversation()}
+              >
+                Voice code
               </Button>
               <div className="flex min-w-0 flex-1 gap-2">
                 <Input
@@ -765,7 +894,7 @@ export default function SessionVoiceClient() {
                 />
                 <Button
                   variant="outline"
-                  size="sm"
+                  title="Send the typed or dictated text to Devin"
                   disabled={devinBusy}
                   onClick={sendDevinText}
                 >
@@ -774,13 +903,17 @@ export default function SessionVoiceClient() {
               </div>
               <div className="flex flex-wrap gap-2">
                 {devinBusy && (
-                  <Button variant="destructive" size="sm" onClick={cancelDevin}>
+                  <Button
+                    variant="destructive"
+                    title="Cancel the in-flight Devin turn"
+                    onClick={cancelDevin}
+                  >
                     Cancel turn
                   </Button>
                 )}
                 <Button
                   variant={speakReplies ? "secondary" : "outline"}
-                  size="sm"
+                  title="Read Devin's replies aloud through the browser voice"
                   onClick={toggleSpeakReplies}
                 >
                   Speak replies
@@ -788,9 +921,29 @@ export default function SessionVoiceClient() {
               </div>
             </div>
           </CardContent>
-          {devinStatus && (
-            <CardFooter className="text-xs text-muted-foreground">
-              {devinStatus}
+          {(devinStatus || devinTimings.length > 0) && (
+            <CardFooter className="flex flex-col items-start gap-2 text-xs text-muted-foreground">
+              {devinStatus && <div>{devinStatus}</div>}
+              {devinTimings.length > 0 && (
+                <Accordion type="single" collapsible className="w-full">
+                  <AccordionItem value="timing" className="border-b-0">
+                    <AccordionTrigger className="py-1 text-xs hover:no-underline">
+                      Recent turn timing
+                    </AccordionTrigger>
+                    <AccordionContent className="grid w-full gap-1 pb-1">
+                      {devinTimings.map((row) => (
+                        <div
+                          key={row.id}
+                          className="flex justify-between gap-4 font-mono"
+                        >
+                          <span className="min-w-0 truncate">{row.label}</span>
+                          <span>{row.ms == null ? "-" : `${row.ms} ms`}</span>
+                        </div>
+                      ))}
+                    </AccordionContent>
+                  </AccordionItem>
+                </Accordion>
+              )}
             </CardFooter>
           )}
         </Card>
@@ -820,6 +973,7 @@ export default function SessionVoiceClient() {
                 <Button
                   variant="outline"
                   size="sm"
+                  title="Save this chat as a markdown transcript"
                   disabled={saveDisabled}
                   onClick={saveConversation}
                 >
@@ -840,7 +994,12 @@ export default function SessionVoiceClient() {
                       )}
                       {micMuted ? "Unmute" : "Mute"}
                     </Button>
-                    <Button variant="secondary" size="sm" onClick={onEnd}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      title="End the active voice conversation"
+                      onClick={onEnd}
+                    >
                       End conversation
                     </Button>
                   </>
@@ -851,6 +1010,11 @@ export default function SessionVoiceClient() {
           <CardContent>
             <div
               ref={logRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                stickBottomRef.current =
+                  el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+              }}
               className="flex max-h-96 min-h-32 flex-col gap-2 overflow-y-auto"
             >
               {msgs.length === 0 && (
@@ -879,7 +1043,9 @@ export default function SessionVoiceClient() {
                   >
                     {m.who}
                   </span>
-                  <span>{m.msg}</span>
+                  <div className="[&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.85em] [&_li]:ml-4 [&_li]:list-disc [&_p]:mb-1 [&_pre]:my-1 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-muted [&_pre]:p-2 [&_pre]:font-mono [&_pre]:text-xs [&_ul]:my-1">
+                    <ReactMarkdown>{m.msg}</ReactMarkdown>
+                  </div>
                 </div>
               ))}
             </div>
@@ -891,30 +1057,46 @@ export default function SessionVoiceClient() {
             <CardHeader>
               <CardTitle>Instructions queued for Devin</CardTitle>
               <CardDescription>
-                Instructions saved during a conversation wait here until you approve
-                them for delivery.
+                Instructions saved in this installation wait here until you approve them
+                for delivery.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-2.5">
               {outbox.map((i) => (
                 <div key={i.id} className="flex flex-wrap items-center gap-2 sm:gap-3">
                   <span className="min-w-0 flex-1 text-sm">
-                    {i.status === "sent"
-                      ? `${i.session}: ${i.instruction}  (sent -> ${i.sentTo})`
-                      : i.status === "failed"
-                        ? `${i.session}: ${i.instruction}  (failed: ${i.error || "?"})`
-                        : i.status === "processing"
-                          ? `${i.session}: ${i.instruction}  (processing...)`
-                          : i.status === "approved"
-                            ? `${i.session}: ${i.instruction}  (approved, sending...)`
-                            : `${i.session}: ${i.instruction}  (awaiting approval)`}
+                    {i.session}
+                    <span className="text-muted-foreground">
+                      {i.status === "sent"
+                        ? `  sent -> ${pathTail(i.sentTo)}`
+                        : i.status === "failed"
+                          ? `  failed: ${i.error || "?"}`
+                          : i.status === "processing"
+                            ? "  processing..."
+                            : i.status === "approved"
+                              ? "  approved, sending..."
+                              : "  awaiting approval"}
+                    </span>
                   </span>
+                  <details className="relative inline-flex">
+                    <summary
+                      className="flex cursor-pointer list-none rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
+                      aria-label={`Show instruction for ${i.session || "this repository"}`}
+                      title="Show instruction"
+                    >
+                      <Info className="h-4 w-4 text-muted-foreground" />
+                    </summary>
+                    <span className="absolute bottom-full left-1/2 z-10 mb-1.5 w-72 -translate-x-1/2 rounded-md border bg-popover p-2.5 text-xs leading-normal text-popover-foreground shadow-md">
+                      {i.instruction}
+                    </span>
+                  </details>
                   {i.status !== "sent" &&
                     i.status !== "processing" &&
                     i.status !== "approved" && (
                       <Button
                         variant="outline"
                         size="sm"
+                        title="Approve and deliver this instruction to Devin"
                         disabled={sendingOutbox === i.id}
                         onClick={() => sendOutboxItem(i)}
                       >
@@ -953,7 +1135,11 @@ export default function SessionVoiceClient() {
                     onChange={(e) => setNewText(e.target.value)}
                   />
                   <div>
-                    <Button size="sm" onClick={addSession}>
+                    <Button
+                      size="sm"
+                      title="Save the pasted session text for voice discussion"
+                      onClick={addSession}
+                    >
                       Save session
                     </Button>
                   </div>
@@ -1050,7 +1236,12 @@ export default function SessionVoiceClient() {
                   >
                     Discuss
                   </Button>
-                  <Button variant="ghost" size="sm" onClick={() => deleteSession(s)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    title="Delete this saved session"
+                    onClick={() => deleteSession(s)}
+                  >
                     Delete
                   </Button>
                 </CardContent>
