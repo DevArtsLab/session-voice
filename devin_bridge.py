@@ -22,7 +22,9 @@ _SECRET_RE = re.compile(r"(?i)(_API_KEY|_TOKEN|_SECRET|_PASSWORD|_PRIVATE_KEY|_C
 
 
 def _model_policy_path() -> Path:
-    return Path(os.environ.get("DEVIN_MODEL_POLICY", Path.home() / ".config/devin/model-policy.json")).expanduser()
+    return Path(
+        os.path.expanduser(os.environ.get("DEVIN_MODEL_POLICY", Path.home() / ".config/devin/model-policy.json"))
+    )
 
 
 _MODEL_POLICY = _model_policy_path()
