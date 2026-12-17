@@ -57,7 +57,7 @@ def _tg_upload(method: str, field: str, path: Path, **payload) -> dict:
 TELEGRAM_VOICE = os.getenv("TELEGRAM_VOICE", "1") != "0"
 _VOICE_MAX_CHARS = 1000
 
-PIPER_MODEL = os.getenv("PIPER_MODEL", os.path.expanduser("~/.local/share/piper/en_US-lessac-medium.onnx"))
+PIPER_MODEL = os.path.expanduser(os.getenv("PIPER_MODEL", "~/.local/share/piper/en_US-lessac-medium.onnx"))
 
 
 def _tg_voice(chat_id: int, text: str) -> None:
