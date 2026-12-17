@@ -82,3 +82,16 @@ def test_failed_agent_update_leaves_cache_metadata_unchanged(monkeypatch, tmp_pa
         voice.ensure_agent()
 
     assert json.loads(cache.read_text()) == original
+
+
+def test_current_version_agent_without_fingerprint_records_baseline_without_update(monkeypatch, tmp_path):
+    agents = fake_voice_client(monkeypatch, tmp_path)
+    cache = tmp_path / "agent.json"
+    cache.write_text(json.dumps({"agent_id": "agent-1", "config_version": voice.AGENT_CONFIG_VERSION}))
+
+    assert voice.ensure_agent() == "agent-1"
+
+    assert agents.updates == []
+    saved = json.loads(cache.read_text())
+    assert saved["config_version"] == voice.AGENT_CONFIG_VERSION
+    assert saved["config_fingerprint"] == voice.agent_config_fingerprint()

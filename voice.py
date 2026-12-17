@@ -106,11 +106,18 @@ def ensure_agent() -> str:
     saved = read_json(AGENT_FILE, None)
     fingerprint = agent_config_fingerprint()
     if saved and saved.get("agent_id"):
-        if saved.get("config_version", 0) < AGENT_CONFIG_VERSION or saved.get("config_fingerprint") != fingerprint:
+        saved_fingerprint = saved.get("config_fingerprint")
+        if saved.get("config_version", 0) < AGENT_CONFIG_VERSION or (
+            saved_fingerprint is not None and saved_fingerprint != fingerprint
+        ):
             client.conversational_ai.agents.update(
                 agent_id=saved["agent_id"],
                 conversation_config=agent_config(),
             )
+            saved["config_version"] = AGENT_CONFIG_VERSION
+            saved["config_fingerprint"] = fingerprint
+            write_json(AGENT_FILE, saved)
+        elif saved_fingerprint != fingerprint:
             saved["config_version"] = AGENT_CONFIG_VERSION
             saved["config_fingerprint"] = fingerprint
             write_json(AGENT_FILE, saved)

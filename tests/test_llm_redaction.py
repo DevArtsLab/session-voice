@@ -304,3 +304,8 @@ def test_read_and_search_tools_redact_env_files(tmp_path, monkeypatch):
     found = json.loads(_llm_tool_run("search_files", {"path": ".", "pattern": "API_TOKEN"}, repo))
     assert any("API_TOKEN=<redacted>" in match for match in found["matches"])
     assert all("abc123" not in match for match in found["matches"])
+
+
+def test_quoted_secret_before_equality_comparison_is_redacted():
+    assert _redact_secret_text('password = "abc123"==other', source_file=True) == 'password = "<redacted>"==other'
+    assert _redact_secret_text('password = "abc123" == other', source_file=True) == 'password = "<redacted>" == other'
