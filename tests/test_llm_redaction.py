@@ -126,24 +126,15 @@ def test_read_and_search_tools_preserve_shell_expansions_and_mask_literals(tmp_p
 
 def test_shell_parameter_expansion_fallback_literals_are_redacted():
     assert (
-        _redact_secret_text('password="${fallback:-abc123}"', shell_file=True)
-        == 'password="${fallback:-<redacted>}"'
+        _redact_secret_text('password="${fallback:-abc123}"', shell_file=True) == 'password="${fallback:-<redacted>}"'
     )
-    assert (
-        _redact_secret_text('password="${fallback-abc123}"', shell_file=True)
-        == 'password="${fallback-<redacted>}"'
-    )
-    assert (
-        _redact_secret_text("password=${fallback:=abc123}", shell_file=True)
-        == "password=${fallback:=<redacted>}"
-    )
+    assert _redact_secret_text('password="${fallback-abc123}"', shell_file=True) == 'password="${fallback-<redacted>}"'
+    assert _redact_secret_text("password=${fallback:=abc123}", shell_file=True) == "password=${fallback:=<redacted>}"
     assert (
         _redact_secret_text('echo "password: ${fallback:-abc123}"', shell_file=True)
         == 'echo "password: ${fallback:-<redacted>}"'
     )
-    assert (
-        _redact_secret_text('echo "${password-abc123}"', shell_file=True) == 'echo "${password-<redacted>}"'
-    )
+    assert _redact_secret_text('echo "${password-abc123}"', shell_file=True) == 'echo "${password-<redacted>}"'
     assert (
         _redact_secret_text('PASSWORD="${PASSWORD:-correct horse battery staple}"', shell_file=True)
         == 'PASSWORD="${PASSWORD:-<redacted>}"'
