@@ -20,6 +20,8 @@ def test_redaction_still_masks_literal_secrets():
     assert _redact_secret_text("api_token: $abc123") == "api_token: <redacted>"
     assert _redact_secret_text('api_token: abc"def') == "api_token: <redacted>"
     assert _redact_secret_text("API_TOKEN=abc123", env_file=True) == "API_TOKEN=<redacted>"
+    assert _redact_secret_text("password:\n  abc123\n") == "password:\n  <redacted>\n"
+    assert _redact_secret_text('password =\n  "abc123"\n') == 'password =\n  "<redacted>"\n'
 
 
 def test_read_and_search_tools_preserve_source_and_mask_secrets(tmp_path, monkeypatch):
@@ -42,14 +44,14 @@ def test_read_and_search_tools_preserve_source_and_mask_secrets(tmp_path, monkey
 
 
 def test_redaction_masks_backtick_template_literals():
-    redacted = _redact_secret_text("const apiToken = `abc123`;\n", source_file=True)
+    redacted = _redact_secret_text("const apiToken = `abc123`;\n", source_file=True, backtick_strings=True)
 
     assert "apiToken = `<redacted>`" in redacted
     assert "abc123" not in redacted
 
 
 def test_redaction_masks_multiline_template_literals_without_changing_line_count():
-    redacted = _redact_secret_text("const apiToken = `abc\ndef`;\nconsole.log(1)\n", source_file=True)
+    redacted = _redact_secret_text("const apiToken = `abc\ndef`;\nconsole.log(1)\n", source_file=True, backtick_strings=True)
 
     assert "abc" not in redacted
     assert "def" not in redacted
@@ -107,6 +109,7 @@ def test_read_and_search_tools_preserve_shell_expansions_and_mask_literals(tmp_p
         'echo "token:   $SESSION_VOICE_TOKEN"\n'
         'echo "braced: ${SESSION_VOICE_TOKEN}"\n'
         'SESSION_VOICE_TOKEN="$(openssl rand -hex 32)"\n'
+        'SESSION_VOICE_TOKEN="${SESSION_VOICE_TOKEN:-fallback123}"\n'
         "SESSION_VOICE_TOKEN=abc123\n"
     )
 
@@ -115,12 +118,17 @@ def test_read_and_search_tools_preserve_shell_expansions_and_mask_literals(tmp_p
     assert 'echo "braced: ${SESSION_VOICE_TOKEN}"' in read["content"]
     assert 'SESSION_VOICE_TOKEN="$(openssl rand -hex 32)"' in read["content"]
     assert "SESSION_VOICE_TOKEN=<redacted>" in read["content"]
+    assert 'SESSION_VOICE_TOKEN="${SESSION_VOICE_TOKEN:-<redacted>}"' in read["content"]
     assert "abc123" not in read["content"]
+    assert "fallback123" not in read["content"]
 
     found = json.loads(_llm_tool_run("search_files", {"path": ".", "pattern": r"\$SESSION_VOICE_TOKEN"}, repo))
     assert any('echo "token:   $SESSION_VOICE_TOKEN"' in match for match in found["matches"])
 
     leaked = json.loads(_llm_tool_run("search_files", {"path": ".", "pattern": "abc123"}, repo))
+    assert leaked["matches"] == []
+
+    leaked = json.loads(_llm_tool_run("search_files", {"path": ".", "pattern": "fallback123"}, repo))
     assert leaked["matches"] == []
 
 
@@ -138,6 +146,10 @@ def test_shell_parameter_expansion_fallback_literals_are_redacted():
     assert (
         _redact_secret_text('PASSWORD="${PASSWORD:-correct horse battery staple}"', shell_file=True)
         == 'PASSWORD="${PASSWORD:-<redacted>}"'
+    )
+    assert (
+        _redact_secret_text("password=${fallback:-correct horse battery staple}", shell_file=True)
+        == "password=${fallback:-<redacted>}"
     )
 
 
@@ -167,11 +179,16 @@ def test_read_file_preserves_pnpm_lockfile_dependency_versions_and_masks_yaml_pa
         "    dependencies:\n"
         f"      '@radix-ui/react-one-time-password-field': {version}\n"
         f"      '@radix-ui/react-password-toggle-field': {version}\n"
+        "    peerDependencies:\n"
+        "      '@scope/password-field': '>=0.2.2 <1.0.0'\n"
+        "      password-lite: ^0.2.2\n"
     )
     (repo / "config.yaml").write_text("dependencies:\n  password: abc123\n")
 
     read = json.loads(_llm_tool_run("read_file", {"path": "pnpm-lock.yaml"}, repo))
     assert read["content"].count(version) == 2
+    assert "'@scope/password-field': '>=0.2.2 <1.0.0'" in read["content"]
+    assert "password-lite: ^0.2.2" in read["content"]
     assert "<redacted>" not in read["content"]
 
     found = json.loads(_llm_tool_run("search_files", {"path": "pnpm-lock.yaml", "pattern": r"0\.2\.2"}, repo))
