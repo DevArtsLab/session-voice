@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 
 from elevenlabs import ElevenLabs
@@ -94,15 +96,23 @@ def agent_config() -> dict:
     }
 
 
+def agent_config_fingerprint() -> str:
+    payload = {"config_version": AGENT_CONFIG_VERSION, "conversation_config": agent_config()}
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def ensure_agent() -> str:
     saved = read_json(AGENT_FILE, None)
+    fingerprint = agent_config_fingerprint()
     if saved and saved.get("agent_id"):
-        if saved.get("config_version", 0) < AGENT_CONFIG_VERSION:
+        if saved.get("config_version", 0) < AGENT_CONFIG_VERSION or saved.get("config_fingerprint") != fingerprint:
             client.conversational_ai.agents.update(
                 agent_id=saved["agent_id"],
                 conversation_config=agent_config(),
             )
             saved["config_version"] = AGENT_CONFIG_VERSION
+            saved["config_fingerprint"] = fingerprint
             write_json(AGENT_FILE, saved)
         return saved["agent_id"]
     agent = client.conversational_ai.agents.create(
@@ -110,7 +120,15 @@ def ensure_agent() -> str:
         conversation_config=agent_config(),
     )
     agent_id = agent.agent_id
-    write_json(AGENT_FILE, {"agent_id": agent_id, "name": AGENT_NAME, "config_version": AGENT_CONFIG_VERSION})
+    write_json(
+        AGENT_FILE,
+        {
+            "agent_id": agent_id,
+            "name": AGENT_NAME,
+            "config_version": AGENT_CONFIG_VERSION,
+            "config_fingerprint": fingerprint,
+        },
+    )
     return agent_id
 
 

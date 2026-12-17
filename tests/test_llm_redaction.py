@@ -192,6 +192,11 @@ def test_shell_context_does_not_cross_adjacent_assignments():
     )
 
 
+def test_quoted_secret_before_colon_is_not_mistaken_for_a_key():
+    assert _redact_secret_text('PASSWORD="abc123":\n', shell_file=True) == 'PASSWORD="<redacted>":\n'
+    assert _redact_secret_text("PASSWORD='abc123':suffix", shell_file=True) == "PASSWORD='<redacted>':suffix"
+
+
 def test_shell_unquoted_secret_values_may_end_in_colons():
     assert _redact_secret_text("PASSWORD=abc:", shell_file=True) == "PASSWORD=<redacted>"
     assert _redact_secret_text("PASSWORD=abc: \n", shell_file=True) == "PASSWORD=<redacted> \n"

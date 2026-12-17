@@ -5,7 +5,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from devin_bridge import AcpBridge, AcpError
+from devin_bridge import AcpBridge, AcpConfigError, AcpError
 from store import APP_ROOT, DEVIN_CLI_DB, DEVIN_SESSIONS_FILE, read_json, write_json
 
 _bridges_lock = threading.Lock()
@@ -40,6 +40,7 @@ def _devin_bridge_for(cwd: str | None) -> AcpBridge:
     with _bridges_lock:
         bridge = _devin_bridges.get(key)
         if not bridge or not bridge.alive:
+            bridge = None
             try:
                 bridge = AcpBridge(key)
                 saved_id = _devin_saved_id(key)
@@ -48,6 +49,8 @@ def _devin_bridge_for(cwd: str | None) -> AcpBridge:
                     try:
                         bridge.load_session(saved_id)
                         resumed = True
+                    except AcpConfigError:
+                        raise
                     except AcpError:
                         _devin_forget(key)
                 if not resumed:
@@ -55,6 +58,8 @@ def _devin_bridge_for(cwd: str | None) -> AcpBridge:
                 bridge.resumed = resumed
                 _devin_remember(bridge)
             except (AcpError, OSError) as e:
+                if bridge is not None:
+                    bridge.close()
                 raise HTTPException(status_code=502, detail=f"devin acp failed: {e}")
             _devin_bridges[key] = bridge
     return bridge

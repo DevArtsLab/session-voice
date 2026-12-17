@@ -14,8 +14,12 @@ class AcpError(Exception):
     pass
 
 
+class AcpConfigError(AcpError):
+    pass
+
+
 _SECRET_RE = re.compile(r"(?i)(_API_KEY|_TOKEN|_SECRET|_PASSWORD|_PRIVATE_KEY|_CREDENTIALS)$")
-_MODEL_POLICY = Path.home() / ".config/devin/free-swe-model.json"
+_MODEL_POLICY = Path(os.environ.get("DEVIN_MODEL_POLICY", Path.home() / ".config/devin/model-policy.json"))
 _ACP_CONFIG_KEYS = ("model", "thought_level", "speed")
 
 
@@ -24,9 +28,17 @@ def _acp_session_config() -> tuple[tuple[str, str], ...]:
         acp = json.loads(_MODEL_POLICY.read_text()).get("acp", {})
     except (OSError, json.JSONDecodeError):
         return ()
-    if not all(isinstance(acp.get(key), str) for key in _ACP_CONFIG_KEYS):
+    if not isinstance(acp.get("model"), str):
         return ()
-    return tuple((key, acp[key]) for key in _ACP_CONFIG_KEYS)
+    return tuple((key, acp[key]) for key in _ACP_CONFIG_KEYS if isinstance(acp.get(key), str))
+
+
+def _model_policy_alias() -> str | None:
+    try:
+        alias = json.loads(_MODEL_POLICY.read_text()).get("alias")
+    except (OSError, json.JSONDecodeError):
+        return None
+    return alias if isinstance(alias, str) else None
 
 
 def _child_env() -> dict:
@@ -41,8 +53,12 @@ def _devin_bin() -> str:
 class AcpBridge:
     def __init__(self, cwd: str):
         self.cwd = cwd
+        command = [_devin_bin(), "acp"]
+        alias = _model_policy_alias()
+        if alias:
+            command += ["--model", alias]
         self.proc = subprocess.Popen(
-            [_devin_bin(), "acp"],
+            command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -176,11 +192,14 @@ class AcpBridge:
 
     def _enforce_session_config(self) -> None:
         for config_id, value in _acp_session_config():
-            result = self._rpc(
-                "session/set_config_option",
-                {"sessionId": self.session_id, "configId": config_id, "value": value},
-                timeout=30,
-            )
+            try:
+                result = self._rpc(
+                    "session/set_config_option",
+                    {"sessionId": self.session_id, "configId": config_id, "value": value},
+                    timeout=30,
+                )
+            except AcpError as e:
+                raise AcpConfigError(str(e)) from e
             self._apply_config_options(result.get("configOptions", []))
 
     def _apply_config_options(self, options: list) -> None:
