@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Providers from "@/app/providers";
 import { ThemeProvider } from "@/lib/theme";
 import themeConfig from "@/configs/themeConfig";
 import "./globals.css";
@@ -19,7 +20,9 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: themeInit }} />
       </head>
       <body className="bg-background text-foreground antialiased">
-        <ThemeProvider>{children}</ThemeProvider>
+        <ThemeProvider>
+          <Providers>{children}</Providers>
+        </ThemeProvider>
       </body>
     </html>
   );
