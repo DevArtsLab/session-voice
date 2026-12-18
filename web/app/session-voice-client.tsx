@@ -403,7 +403,7 @@ export default function SessionVoiceClient() {
           {
             role: "user",
             content:
-              "In one sentence, what is this session about? Then ask what I want to dig into.",
+              "In one sentence, say what this session is about, then wait for my request.",
           },
         ],
         currentBrain(),
@@ -414,7 +414,7 @@ export default function SessionVoiceClient() {
         const options = currentBrain();
         const r = await b.ask(system, messages, {
           ...options,
-          tools: options.provider === "openrouter",
+          tools: true,
         });
         messages.push({ role: "assistant", content: r });
         return r;

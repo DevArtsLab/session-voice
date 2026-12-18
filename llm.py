@@ -861,6 +861,51 @@ def _llm_tool_run(name: str, args: dict, base: Path) -> str:
     return json.dumps({"error": f"unknown tool {name}"})
 
 
+def _ollama_tool_loop(cfg: dict, model: str, msgs: list[dict], base: Path) -> tuple[str, list[str]]:
+    host = cfg["base"].removesuffix("/v1")
+    actions: list[str] = []
+    for _ in range(LLM_TOOL_MAX_ROUNDS):
+        r = httpx.post(
+            f"{host}/api/chat",
+            json={
+                "model": model,
+                "stream": False,
+                "think": False,
+                "messages": msgs,
+                "tools": _LLM_TOOLS,
+            },
+            timeout=120,
+        )
+        if r.status_code != 200:
+            raise HTTPException(status_code=502, detail=r.text[:500])
+        try:
+            msg = r.json()["message"]
+        except (ValueError, KeyError, IndexError, TypeError):
+            raise HTTPException(status_code=502, detail=f"malformed ollama response: {r.text[:300]}")
+        calls = msg.get("tool_calls") or []
+        if not calls:
+            return (msg.get("content") or "").strip(), actions
+        msgs.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
+        for call in calls:
+            fn = call.get("function", {})
+            name = fn.get("name", "?")
+            raw_args = fn.get("arguments")
+            if isinstance(raw_args, str):
+                try:
+                    args = json.loads(raw_args or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+            else:
+                args = raw_args or {}
+            try:
+                result = _llm_tool_run(name, args, base)
+            except Exception as e:
+                result = json.dumps({"error": str(e)[:300]})
+            actions.append(name)
+            msgs.append({"role": "tool", "tool_name": name, "content": result})
+    raise HTTPException(status_code=502, detail="tool loop exceeded max rounds")
+
+
 def _llm_tool_loop(cfg: dict, model: str, msgs: list[dict], base: Path) -> tuple[str, list[str]]:
     actions: list[str] = []
     for _ in range(LLM_TOOL_MAX_ROUNDS):
@@ -918,13 +963,14 @@ def llm_chat(body: ChatIn):
         )
     msgs = [{"role": "system", "content": body.system}] + body.messages
     if body.tools:
-        if pid != "openrouter":
-            raise HTTPException(status_code=400, detail="tools only supported on openrouter")
         try:
             base = _llm_tool_path(body.cwd or ".", _repos_root())
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
-        reply, actions = _llm_tool_loop(cfg, model, msgs, base)
+        if pid == "ollama":
+            reply, actions = _ollama_tool_loop(cfg, model, msgs, base)
+        else:
+            reply, actions = _llm_tool_loop(cfg, model, msgs, base)
         return {"reply": reply, "model": model, "actions": actions}
     try:
         if pid == "ollama":
