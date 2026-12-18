@@ -65,6 +65,12 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cwd }),
     }),
+  devinSessionNew: (cwd: string | null) =>
+    apiFetch("/api/devin/session/new", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd }),
+    }),
   devinChat: (text: string, cwd: string | null) =>
     apiFetch("/api/devin/chat", {
       method: "POST",

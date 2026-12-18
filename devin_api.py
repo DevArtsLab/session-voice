@@ -1,3 +1,6 @@
+import json
+import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,7 +28,7 @@ from models import (
     StatusOut,
     WorkdirOut,
 )
-from store import APP_ROOT, DEVIN_SESSIONS_FILE, _repos_root, read_json
+from store import APP_ROOT, DEVIN_SESSIONS_FILE, _repos_root, read_json, write_json
 
 router = APIRouter()
 
@@ -50,16 +53,63 @@ def _live_bridge(cwd: str | None):
     return bridge if bridge and bridge.alive else None
 
 
+_MODEL_OPTIONS_FILE = APP_ROOT / "data" / "devin-model-options.json"
+
+_FREE_UIDS_TTL = 3600
+_free_uids_cache: tuple[float, frozenset] = (0.0, frozenset())
+
+
+def _cli_free_uids() -> frozenset:
+    global _free_uids_cache
+    if time.time() - _free_uids_cache[0] < _FREE_UIDS_TTL:
+        return _free_uids_cache[1]
+    try:
+        from devin_bridge import _devin_bin
+
+        out = subprocess.run(
+            [_devin_bin(), "models", "list", "--format", "json"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        data = json.loads(out.stdout)
+        free = frozenset(
+            v["model_uid"]
+            for fam in data.get("families", [])
+            for v in fam.get("variants", [])
+            if v.get("cost_tier") == "Free" and v.get("model_uid")
+        )
+    except Exception:
+        free = frozenset()
+    if free:
+        _free_uids_cache = (time.time(), free)
+    return free
+
+
+def _free_first(options: list[dict]) -> list[dict]:
+    free = _cli_free_uids()
+    if not free:
+        return options
+    return sorted(options, key=lambda o: o.get("value") not in free)
+
+
 @router.get("/api/devin/model")
 def devin_model(cwd: str | None = None):
     bridge = _live_bridge(cwd)
-    if not bridge or not bridge.session_id:
-        return {"current": None, "name": None, "options": []}
-    return {
-        "current": bridge._model_value,
-        "name": bridge.model,
-        "options": bridge.model_options,
-    }
+    if bridge and bridge.session_id and bridge.model_options:
+        try:
+            write_json(_MODEL_OPTIONS_FILE, bridge.model_options)
+        except OSError:
+            pass
+        return {
+            "current": bridge._model_value,
+            "name": bridge.model,
+            "options": _free_first(bridge.model_options),
+        }
+    cached = read_json(_MODEL_OPTIONS_FILE, [])
+    current = bridge._model_value if bridge and bridge.session_id else None
+    name = bridge.model if bridge and bridge.session_id else None
+    return {"current": current, "name": name, "options": _free_first(cached)}
 
 
 @router.post("/api/devin/model")
@@ -97,7 +147,7 @@ def devin_workdirs():
         dirs.append(
             {
                 "path": str(p),
-                "name": p.name,
+                "name": f"{p.name} (workspace root)" if p == root.resolve() else p.name,
                 "repo": is_repo,
                 "current": p == cwd,
                 "voiceCode": p == root or root in p.parents,

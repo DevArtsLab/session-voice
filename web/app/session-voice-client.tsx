@@ -480,7 +480,14 @@ export default function SessionVoiceClient() {
   async function loadDevinModel() {
     try {
       const res = await api.devinModel(devinCwdRef.current);
-      if (res.ok) setDevinModelInfo(await res.json());
+      if (!res.ok) return;
+      const info: any = await res.json();
+      if (!info.current) {
+        const want = localStorage.getItem(DEVIN_MODEL_KEY);
+        if (want && info.options?.some((o: { value: string }) => o.value === want))
+          info.current = want;
+      }
+      setDevinModelInfo(info);
     } catch {}
   }
 
@@ -497,11 +504,38 @@ export default function SessionVoiceClient() {
     } catch {}
   }
 
+  async function onNewDevinSession() {
+    if (
+      !confirm(
+        "Start a fresh Devin session in this repo? The current one stays in Devin's history but this repo unlinks from it.",
+      )
+    )
+      return;
+    try {
+      setStatus("Starting fresh session...");
+      const res = await api.devinSessionNew(devinCwdRef.current);
+      if (!res.ok) {
+        const d: any = await res.json().catch(() => ({}));
+        setStatus(`New session failed: ${d.detail || res.status}`);
+        return;
+      }
+      setStatus("Fresh session ready.");
+      void loadDevinModel();
+      void api
+        .workdirs()
+        .then(setWorkdirs)
+        .catch(() => {});
+    } catch (e: any) {
+      setStatus(`New session failed: ${e?.message || e}`);
+    }
+  }
+
   async function onDevinModelChange(value: string) {
     localStorage.setItem(DEVIN_MODEL_KEY, value);
+    setDevinModelInfo((i) => ({ ...i, current: value }));
     try {
       const res = await api.setDevinModel(devinCwdRef.current, value);
-      if (!res.ok) {
+      if (!res.ok && res.status !== 409) {
         const d: any = await res.json().catch(() => ({}));
         setStatus(`Model change failed: ${d.detail || res.status}`);
       }
@@ -930,7 +964,20 @@ export default function SessionVoiceClient() {
                 </>
               ) : (
                 <>
-                  <Label id="repo-label">Repo to work in</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label id="repo-label">Repo to work in</Label>
+                    {agent === "devin" &&
+                      workdirs.find((d) => d.path === devinCwd)?.sessionId && (
+                        <button
+                          type="button"
+                          className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                          title="Forget the linked session and start the next conversation fresh"
+                          onClick={() => void onNewDevinSession()}
+                        >
+                          New session
+                        </button>
+                      )}
+                  </div>
                   <Select
                     value={devinCwd}
                     onValueChange={(v) => {
