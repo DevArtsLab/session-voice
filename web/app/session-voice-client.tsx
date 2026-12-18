@@ -1,6 +1,6 @@
 "use client";
 
-import { Info, Mic, MicOff } from "lucide-react";
+import { Info, Mic, MicOff, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import {
@@ -87,9 +87,7 @@ export default function SessionVoiceClient() {
   >(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [readerSessionId, setReaderSessionId] = useState("");
-  const [agent, setAgent] = useState<"devin" | "assistant" | "elevenlabs">(
-    "devin",
-  );
+  const [agent, setAgent] = useState<"devin" | "assistant" | "elevenlabs">("devin");
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [workdirs, setWorkdirs] = useState<Workdir[]>([]);
   const [devinCwd, setDevinCwd] = useState("");
@@ -111,6 +109,7 @@ export default function SessionVoiceClient() {
   const [newText, setNewText] = useState("");
   const [sendingOutbox, setSendingOutbox] = useState<string | null>(null);
   const [micMuted, setMicMuted] = useState(false);
+  const [voiceMuted, setVoiceMuted] = useState(false);
   const [devinBusy, setDevinBusy] = useState(false);
   const [devinTimings, setDevinTimings] = useState<TimingRow[]>([]);
 
@@ -126,6 +125,7 @@ export default function SessionVoiceClient() {
   const convTitleRef = useRef<string | null>(null);
   const convStartRef = useRef(0);
   const micMutedRef = useRef(false);
+  const voiceMutedRef = useRef(voiceMuted);
   const activeDevinCwdRef = useRef<string | null>(null);
   const devinBusyRef = useRef(false);
 
@@ -232,8 +232,10 @@ export default function SessionVoiceClient() {
     let reply = opening;
     while (browserRunningRef.current) {
       log("Agent", reply);
-      setStatus("Speaking...");
-      await b.speak(forSpeech(reply));
+      if (!voiceMutedRef.current) {
+        setStatus("Speaking...");
+        await b.speak(forSpeech(reply));
+      }
       let heard: string | null = null;
       while (browserRunningRef.current && !heard) {
         if (micMutedRef.current) {
@@ -401,7 +403,10 @@ export default function SessionVoiceClient() {
     setDevinBusy(true);
     const clientStarted = performance.now();
     try {
-      const res = await api.devinChat(text, cwd);
+      const out = voiceMutedRef.current
+        ? `${text}\n\n(Voice output is muted: do the work, then reply with at most one short confirmation line. No report, no summary, no bullets.)`
+        : text;
+      const res = await api.devinChat(out, cwd);
       const clientMs = Math.round(performance.now() - clientStarted);
       const d: any = await res.json();
       if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
@@ -449,6 +454,14 @@ export default function SessionVoiceClient() {
     setMicMuted(on);
     conversationRef.current?.setMicMuted?.(on);
     if (on) bvRef.current?.stopListening?.();
+  }
+
+  function toggleVoiceMute() {
+    const on = !voiceMutedRef.current;
+    voiceMutedRef.current = on;
+    setVoiceMuted(on);
+    localStorage.setItem("sessionVoice.voiceMuted", on ? "1" : "0");
+    if (on) window.speechSynthesis?.cancel();
   }
 
   const setDevinTalkActive = (on: boolean) => {
@@ -575,7 +588,7 @@ export default function SessionVoiceClient() {
       const out = await devinChat(text, await ensureDevin());
       log("Agent", out.reply || "(done, no reply text)");
       if (out.activity?.length) log("Tools", out.activity.join(" | "));
-      if (out.reply && window.speechSynthesis) {
+      if (out.reply && window.speechSynthesis && !voiceMutedRef.current) {
         const b = await bv();
         const err = await b.speak(forSpeech(out.reply));
         if (err && err !== "no-tts") {
@@ -718,6 +731,8 @@ export default function SessionVoiceClient() {
   const DEVIN_CWD_KEY = "session-voice:devin-cwd";
 
   useEffect(() => {
+    voiceMutedRef.current = localStorage.getItem("sessionVoice.voiceMuted") === "1";
+    setVoiceMuted(voiceMutedRef.current);
     let mounted = true;
     let offVoices: (() => void) | null = null;
     void (async () => {
@@ -800,7 +815,11 @@ export default function SessionVoiceClient() {
     if (v !== "devin" && v !== "assistant" && v !== "elevenlabs") return;
     setAgent(v);
     const eng =
-      v === "elevenlabs" ? "elevenlabs" : v === "assistant" ? brain.split("|")[0] : engine;
+      v === "elevenlabs"
+        ? "elevenlabs"
+        : v === "assistant"
+          ? brain.split("|")[0]
+          : engine;
     if (v !== "devin" && eng && eng !== engine) {
       setEngine(eng);
       localStorage.setItem(ENGINE_KEY, eng);
@@ -850,8 +869,8 @@ export default function SessionVoiceClient() {
           <CardHeader>
             <CardTitle>Voice</CardTitle>
             <CardDescription>
-              Pick an agent and press Start. Devin works the repo, the assistant
-              model reads it, ElevenLabs discusses a saved session.
+              Pick an agent and press Start. Devin works the repo, the assistant model
+              reads it, ElevenLabs discusses a saved session.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
@@ -926,7 +945,10 @@ export default function SessionVoiceClient() {
                   onValueChange={(v) => v && onSharedBrainChange(v)}
                   onOpenChange={(open) => {
                     if (open)
-                      void api.providers().then(setProviders).catch(() => {});
+                      void api
+                        .providers()
+                        .then(setProviders)
+                        .catch(() => {});
                   }}
                   disabled={!providers.some((p) => p.available)}
                 >
@@ -959,6 +981,25 @@ export default function SessionVoiceClient() {
                     Cancel turn
                   </Button>
                 )}
+                <Button
+                  variant={voiceMuted ? "secondary" : "outline"}
+                  size="sm"
+                  className="h-8"
+                  hidden={voiceList.length === 0}
+                  onClick={toggleVoiceMute}
+                  title={
+                    voiceMuted
+                      ? "Unmute spoken replies"
+                      : "Mute spoken replies - replies still appear as text"
+                  }
+                >
+                  {voiceMuted ? (
+                    <VolumeX className="size-4" />
+                  ) : (
+                    <Volume2 className="size-4" />
+                  )}
+                  {voiceMuted ? "Voice off" : "Voice on"}
+                </Button>
                 <div
                   className="min-w-0 flex-1 sm:max-w-64"
                   hidden={voiceList.length === 0 || agent === "elevenlabs"}
@@ -968,9 +1009,7 @@ export default function SessionVoiceClient() {
                     onValueChange={(v) => {
                       if (v == null) return;
                       setVoiceName(v);
-                      void bv().then((b) =>
-                        b.setVoiceName(v === "auto" ? "" : v),
-                      );
+                      void bv().then((b) => b.setVoiceName(v === "auto" ? "" : v));
                     }}
                   >
                     <SelectTrigger
@@ -1267,8 +1306,8 @@ export default function SessionVoiceClient() {
 
           {elevenBlocked && (
             <p className="text-xs text-muted-foreground">
-              ElevenLabs is unavailable {elevenBlocked} The first available fallback
-              is selected.
+              ElevenLabs is unavailable {elevenBlocked} The first available fallback is
+              selected.
             </p>
           )}
 
@@ -1284,48 +1323,48 @@ export default function SessionVoiceClient() {
                         onValueChange={(v) => v != null && setReaderSessionId(v)}
                         disabled={sessions.length === 0}
                       >
-                    <SelectTrigger
-                      size="sm"
-                      className="w-full"
-                      title="Saved session to discuss"
-                    >
-                      <SelectValue placeholder="No saved sessions" />
-                    </SelectTrigger>
-                    <SelectContent position="popper" className="max-h-80">
-                      {sessions.map((s) => (
-                        <SelectItem key={s.id} value={s.id}>
-                          {s.title} ({s.text.length.toLocaleString()} chars)
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
+                        <SelectTrigger
+                          size="sm"
+                          className="w-full"
+                          title="Saved session to discuss"
+                        >
+                          <SelectValue placeholder="No saved sessions" />
+                        </SelectTrigger>
+                        <SelectContent position="popper" className="max-h-80">
+                          {sessions.map((s) => (
+                            <SelectItem key={s.id} value={s.id}>
+                              {s.title} ({s.text.length.toLocaleString()} chars)
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
                       </Select>
                     </div>
                   )}
-                <Button
-                  size="sm"
-                  disabled={!sel}
-                  title="Talk through the selected session with the engine picked above"
-                  onClick={() =>
-                    sel &&
-                    (engine === "elevenlabs"
-                      ? startConversation(sel)
-                      : startBrowserConversation(sel))
-                  }
-                >
-                  Discuss
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={!sel}
-                  title="Delete the selected session"
-                  onClick={() => sel && deleteSession(sel)}
-                >
-                  Delete
-                </Button>
-              </div>
-            );
-          })()}
+                  <Button
+                    size="sm"
+                    disabled={!sel}
+                    title="Talk through the selected session with the engine picked above"
+                    onClick={() =>
+                      sel &&
+                      (engine === "elevenlabs"
+                        ? startConversation(sel)
+                        : startBrowserConversation(sel))
+                    }
+                  >
+                    Discuss
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={!sel}
+                    title="Delete the selected session"
+                    onClick={() => sel && deleteSession(sel)}
+                  >
+                    Delete
+                  </Button>
+                </div>
+              );
+            })()}
         </section>
       </div>
     </>
