@@ -44,10 +44,10 @@ function pickVoice() {
     en.find((v) => v.localService) ||
     en[0] ||
     null;
-  pickedVoice =
-    (chosen && !(chosenStalled && !chosen.localService) ? chosen : null) ||
-    (preferRemoteVoice && remoteVoice) ||
-    fallbackVoice;
+  const chosenUsable = chosen && !(chosenStalled && !chosen.localService);
+  const autoRemote =
+    preferRemoteVoice && remoteVoice && remoteVoice !== chosen ? remoteVoice : null;
+  pickedVoice = (chosenUsable ? chosen : null) || autoRemote || fallbackVoice;
 }
 if (window.speechSynthesis) {
   pickVoice();
@@ -168,7 +168,10 @@ export function speak(text) {
       const remoteFailure = () => {
         if (!u.voice || u.voice.localService) return;
         remoteStalls += 1;
-        if (chosenVoiceURI && u.voice === pickedVoice) {
+        const isChosen =
+          chosenVoiceURI &&
+          (u.voice.voiceURI === chosenVoiceURI || u.voice.name === chosenVoiceURI);
+        if (isChosen && u.voice === pickedVoice) {
           chosenStalled = true;
           pickVoice();
           return;
@@ -248,16 +251,16 @@ export function listen({
       } catch {}
       fn(v);
     };
+    const transcript = () => (final + interim).trim();
     const arm = () => {
       clearTimeout(silenceTimer);
-      const unfinished =
-        interim.trim().length > 0 || INCOMPLETE_TAIL.test((final + interim).trim());
+      const unfinished = interim.trim().length > 0 || INCOMPLETE_TAIL.test(transcript());
       silenceTimer = setTimeout(
-        () => settle(resolve, final.trim()),
+        () => settle(resolve, transcript()),
         unfinished ? thinkingMs : doneMs,
       );
     };
-    const maxTimer = setTimeout(() => settle(resolve, final.trim()), maxMs);
+    const maxTimer = setTimeout(() => settle(resolve, transcript()), maxMs);
     const noSpeechTimer = setTimeout(() => settle(reject, "no-speech"), 8000);
     r.onresult = (e) => {
       if (settled) return;
@@ -274,7 +277,7 @@ export function listen({
     r.onerror = (e) => settle(reject, e.error);
     r.onend = () => {
       if (!heard) settle(reject, "no-speech");
-      else settle(resolve, final.trim());
+      else settle(resolve, transcript());
     };
     r.start();
   });

@@ -29,11 +29,11 @@
 - `prompts.json` is the single prompt source for every voice path; `prompts.py` expands `{fragment}` placeholders server-side, the web client fetches expanded prompts via `GET /api/prompts`, and `{{var}}` placeholders are ElevenLabs dynamic variables
 - Browser-speech paths (no ElevenLabs credits): Web Speech API + `/api/llm/chat`; the vinext app in `web/` is the only frontend
 - Local STT: `POST /api/transcribe` (multipart audio) runs faster-whisper locally — lazy-loads `WHISPER_MODEL` (default `base`) on first call. `/api/transcribe/providers` reports availability; the transcribe page cycles MediaRecorder every 8s for near-realtime output
-- LLM providers: `openrouter` (env keys) and `ollama`. Ollama calls native `/api/chat` with `think:false` — skips chain-of-thought; the `/v1` route is ~25x slower
+- LLM providers: `openrouter` (env keys) and `ollama`. Ollama calls native `/api/chat` with `think:false` — skips chain-of-thought; the `/v1` route is ~25x slower. Providers hide Ollama models whose `/api/show` capabilities omit `tools`
 - `/api/llm/chat` with `tools:true` runs a read-only tool loop (max 6 rounds):
   - `list_files` browses dirs; `read_file` is paged (`start_line`/`max_lines`); `search_files` is regex (skips .git/node_modules/dist/venvs, 100-match cap) under `SESSION_VOICE_REPOS_ROOT` only.
   - All writes and commands go through `send_instruction` to the outbox (still needs approval).
-  - OpenRouter only; the browser voice loop passes `tools:true` so the talk model can browse and hand any change to Devin.
+  - The browser voice loop passes `tools:true` so the talk model can browse and hand any change to Devin.
 - `devin_bridge.py`: one `devin acp` subprocess per repo cwd, newline-delimited JSON-RPC on stdio.
   - Replies = concatenated `agent_message_chunk` session/updates; `agent_thought_chunk` is reasoning, never spoken.
   - Non-JSON log lines on stdout are skipped.
