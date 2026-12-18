@@ -68,8 +68,10 @@ const speechPathTokens = (text: string) =>
     .split(/(\s+)/)
     .map((part) => {
       if (!part.includes("/")) return part;
-      const trailing = part.match(/[.,!?;:]+$/)?.[0] ?? "";
-      const core = part.slice(0, part.length - trailing.length);
+      let end = part.length;
+      while (end > 0 && ".,!?;:".includes(part.charAt(end - 1))) end--;
+      const trailing = part.slice(end);
+      const core = part.slice(0, end);
       const pieces = core.split("/");
       const tail = pieces[pieces.length - 1];
       const valid = pieces.every(
