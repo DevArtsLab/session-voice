@@ -128,6 +128,7 @@ export default function SessionVoiceClient() {
   const convStartRef = useRef(0);
   const micMutedRef = useRef(false);
   const typedQueueRef = useRef<string[]>([]);
+  const outboxSeenRef = useRef<Record<string, string>>({});
   const voiceMutedRef = useRef(voiceMuted);
   const activeDevinCwdRef = useRef<string | null>(null);
   const devinBusyRef = useRef(false);
@@ -198,7 +199,30 @@ export default function SessionVoiceClient() {
   }
 
   async function loadOutbox() {
-    setOutbox(await api.outbox());
+    const items = await api.outbox();
+    setOutbox(items);
+    const seen = outboxSeenRef.current;
+    for (const item of items) {
+      const prev = seen[item.id];
+      seen[item.id] = item.status;
+      if (prev === item.status) continue;
+      if (item.status !== "sent" && item.status !== "failed") continue;
+      if (prev !== "approved" && prev !== "processing") continue;
+      const outcome =
+        item.status === "sent"
+          ? `The instruction you queued for ${item.session || "the repo"} is done. Devin replied: ${item.reply || "(no reply text)"}`
+          : `The instruction you queued for ${item.session || "the repo"} failed: ${item.error || "unknown error"}`;
+      log("Tools", outcome);
+      try {
+        conversationRef.current?.sendContextualUpdate?.(outcome);
+      } catch {}
+      if (browserRunningRef.current) {
+        typedQueueRef.current.push(`[outbox update] ${outcome}`);
+        bvRef.current?.stopListening?.();
+      }
+    }
+    for (const id of Object.keys(seen))
+      if (!items.some((x) => x.id === id)) delete seen[id];
   }
 
   function stopBrowserVoice() {
