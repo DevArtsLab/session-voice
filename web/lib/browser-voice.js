@@ -219,7 +219,12 @@ export function speak(text) {
 const INCOMPLETE_TAIL =
   /\b(and|but|or|so|because|although|if|when|while|since|the|a|an|to|of|in|on|for|with|at|by|my|your|our|their|this|that|these|those|is|are|was|were|be|been)\s*$/i;
 
-export function listen({ doneMs = 1800, thinkingMs = 4000, maxMs = 60000, onInterim } = {}) {
+export function listen({
+  doneMs = 1800,
+  thinkingMs = 4000,
+  maxMs = 120000,
+  onInterim,
+} = {}) {
   return new Promise((resolve, reject) => {
     const r = new SpeechRecognition();
     activeRecognition = r;
@@ -255,6 +260,7 @@ export function listen({ doneMs = 1800, thinkingMs = 4000, maxMs = 60000, onInte
     const maxTimer = setTimeout(() => settle(resolve, final.trim()), maxMs);
     const noSpeechTimer = setTimeout(() => settle(reject, "no-speech"), 8000);
     r.onresult = (e) => {
+      if (settled) return;
       interim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (e.results[i].isFinal) final += e.results[i][0].transcript + " ";
