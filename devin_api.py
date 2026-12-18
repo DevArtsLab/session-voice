@@ -90,7 +90,11 @@ def _free_first(options: list[dict]) -> list[dict]:
     free = _cli_free_uids()
     if not free:
         return options
-    return sorted(options, key=lambda o: o.get("value") not in free)
+    tagged = [
+        {**o, "name": f"{o['name']} (free)"} if o.get("value") in free else dict(o)
+        for o in options
+    ]
+    return sorted(tagged, key=lambda o: o.get("value") not in free)
 
 
 @router.get("/api/devin/model")
