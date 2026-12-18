@@ -19,7 +19,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import PageHeader from "@/components/layout/page-header";
 import { Label } from "@/components/ui/label";
 import {
@@ -105,8 +104,6 @@ export default function SessionVoiceClient() {
   const [voiceList, setVoiceList] = useState<
     { uri: string; name: string; lang: string; local: boolean }[]
   >([]);
-  const [newTitle, setNewTitle] = useState("");
-  const [newText, setNewText] = useState("");
   const [sendingOutbox, setSendingOutbox] = useState<string | null>(null);
   const [micMuted, setMicMuted] = useState(false);
   const [voiceMuted, setVoiceMuted] = useState(false);
@@ -125,6 +122,7 @@ export default function SessionVoiceClient() {
   const convTitleRef = useRef<string | null>(null);
   const convStartRef = useRef(0);
   const micMutedRef = useRef(false);
+  const typedQueueRef = useRef<string[]>([]);
   const voiceMutedRef = useRef(voiceMuted);
   const activeDevinCwdRef = useRef<string | null>(null);
   const devinBusyRef = useRef(false);
@@ -238,6 +236,11 @@ export default function SessionVoiceClient() {
       }
       let heard: string | null = null;
       while (browserRunningRef.current && !heard) {
+        const queued = typedQueueRef.current.shift();
+        if (queued) {
+          heard = queued;
+          break;
+        }
         if (micMutedRef.current) {
           setStatus("Listening... (mic muted)");
           await new Promise((r) => setTimeout(r, 250));
@@ -577,6 +580,37 @@ export default function SessionVoiceClient() {
     setEndVisible(false);
   }
 
+  async function onSend() {
+    const text = devinText.trim();
+    if (!text) return;
+    if (agent === "devin") return sendDevinText();
+    if (agent === "elevenlabs" && conversationRef.current) {
+      setDevinText("");
+      log("You", text);
+      conversationRef.current.sendUserMessage?.(text);
+      return;
+    }
+    if (browserRunningRef.current) {
+      setDevinText("");
+      typedQueueRef.current.push(text);
+      bvRef.current?.stopListening?.();
+      return;
+    }
+    setDevinText("");
+    try {
+      setStatus("Generating title...");
+      const title = await autoTitle(text);
+      const res = await api.createSession(title, text);
+      const session: Session = await res.json();
+      void loadSessions();
+      setStatus("");
+      if (agent === "elevenlabs") return startConversation(session);
+      return startBrowserConversation(session);
+    } catch (e: any) {
+      setStatus(`Error: ${e?.message || e}`);
+    }
+  }
+
   async function sendDevinText() {
     const text = devinText.trim();
     if (!text) return;
@@ -691,21 +725,6 @@ export default function SessionVoiceClient() {
     setEndVisible(false);
     if (!convSavedRef.current) await saveConversation();
     else setStatus("Ended");
-  }
-
-  async function addSession() {
-    let title = newTitle.trim();
-    const text = newText.trim();
-    if (!text) return;
-    if (!title) {
-      setStatus("Generating title...");
-      title = await autoTitle(text);
-      setStatus("");
-    }
-    await api.createSession(title, text);
-    setNewTitle("");
-    setNewText("");
-    void loadSessions();
   }
 
   async function deleteSession(s: Session) {
@@ -1192,15 +1211,15 @@ export default function SessionVoiceClient() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
-                    void sendDevinText();
+                    void onSend();
                   }
                 }}
               />
               <Button
                 variant="outline"
-                title="Send the typed or dictated text to Devin"
+                title="Send the typed or dictated text to the picked agent"
                 disabled={devinBusy}
-                onClick={sendDevinText}
+                onClick={onSend}
               >
                 Send
               </Button>
@@ -1266,44 +1285,6 @@ export default function SessionVoiceClient() {
         )}
 
         <section className="flex flex-col gap-4">
-          <div>
-            <h2 className="text-base font-semibold tracking-tight">Session reader</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Save a long text session, then discuss it by voice instead of reading it.
-            </p>
-          </div>
-
-          <Card size="sm">
-            <Accordion type="single" collapsible>
-              <AccordionItem value="add" className="border-b-0">
-                <AccordionTrigger className="px-4 py-3 hover:no-underline">
-                  Add a session
-                </AccordionTrigger>
-                <AccordionContent className="flex flex-col gap-3 px-4 pb-4">
-                  <Input
-                    placeholder="Title (empty = auto-generated)"
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                  />
-                  <Textarea
-                    placeholder="Paste the long text here"
-                    value={newText}
-                    onChange={(e) => setNewText(e.target.value)}
-                  />
-                  <div>
-                    <Button
-                      size="sm"
-                      title="Save the pasted session text for voice discussion"
-                      onClick={addSession}
-                    >
-                      Save session
-                    </Button>
-                  </div>
-                </AccordionContent>
-              </AccordionItem>
-            </Accordion>
-          </Card>
-
           {elevenBlocked && (
             <p className="text-xs text-muted-foreground">
               ElevenLabs is unavailable {elevenBlocked} The first available fallback is
