@@ -101,6 +101,8 @@ const forSpeech = (t: string) =>
 const pathTail = (path: string | null | undefined) =>
   (path || "").split(/[\\/]/).filter(Boolean).pop() || path || "?";
 
+const NEW_DISCUSSION_ID = "__new__";
+
 export default function SessionVoiceClient() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [statusText, setStatusText] = useState("");
@@ -394,7 +396,7 @@ export default function SessionVoiceClient() {
     setEndVisible(false);
   }
 
-  async function startBrowserConversation(session: Session) {
+  async function startBrowserConversation(session: Session, seed?: string) {
     const b = await bv();
     if (conversationRef.current) await conversationRef.current.endSession();
     stopBrowserVoice();
@@ -421,6 +423,10 @@ export default function SessionVoiceClient() {
     convPathRef.current = null;
     convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
     const messages: { role: string; content: string }[] = [];
+    if (seed) {
+      messages.push({ role: "user", content: seed });
+      log("You", seed);
+    }
     const brainLabel =
       providers.find((p) => `${p.provider}|${p.model}` === brain)?.label || "?";
     setStatus(`Thinking... (${brainLabel})`);
@@ -959,8 +965,69 @@ export default function SessionVoiceClient() {
       localStorage.setItem(ENGINE_KEY, eng);
     }
   };
+  async function startVoiceSeededDiscussion() {
+    const b = await bv();
+    if (!b.SpeechRecognition || !window.speechSynthesis) {
+      setStatus(
+        "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).",
+      );
+      return;
+    }
+    const brain = currentBrain();
+    const brainAvailable = providers.some(
+      (p) => p.available && p.provider === brain.provider && p.model === brain.model,
+    );
+    if (!brainAvailable) {
+      setStatus("Pick an available assistant model first.");
+      return;
+    }
+    browserRunningRef.current = true;
+    setEndVisible(true);
+    setStatus("Listening for your first message...");
+    let heard: string;
+    try {
+      heard = await b.listen({
+        onInterim: (t: string) => {
+          setStatus("Listening...");
+          logLive("You", t);
+        },
+      });
+    } catch (e) {
+      clearLive();
+      if (!browserRunningRef.current) return;
+      browserRunningRef.current = false;
+      setEndVisible(false);
+      setStatus(e === "no-speech" ? "No speech heard, try again." : `Mic error: ${e}`);
+      return;
+    }
+    clearLive();
+    if (!browserRunningRef.current) return;
+    if (!heard.trim()) {
+      browserRunningRef.current = false;
+      setEndVisible(false);
+      setStatus("No speech heard, try again.");
+      return;
+    }
+    try {
+      setStatus("Generating title...");
+      const title = await autoTitle(heard);
+      const res = await api.createSession(title, heard);
+      const data: any = await res.json();
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      void loadSessions();
+      setStatus("");
+      return startBrowserConversation(data, heard);
+    } catch (e: any) {
+      browserRunningRef.current = false;
+      setEndVisible(false);
+      setStatus(`Error: ${e?.message || e}`);
+    }
+  }
+
   const onStart = () => {
     if (agent === "devin") return startDevinConversation(resumeOffer);
+    if (agent === "assistant" && readerSessionId === NEW_DISCUSSION_ID)
+      return startVoiceSeededDiscussion();
     const sel = sessions.find((x) => x.id === readerSessionId);
     if (agent === "elevenlabs") {
       if (!sel) return setStatus("Pick a saved session first.");
@@ -1078,6 +1145,12 @@ export default function SessionVoiceClient() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent position="popper" className="max-h-80">
+                      <SelectGroup>
+                        <SelectLabel>New</SelectLabel>
+                        <SelectItem value={`session:${NEW_DISCUSSION_ID}`}>
+                          New voice discussion
+                        </SelectItem>
+                      </SelectGroup>
                       <SelectGroup>
                         <SelectLabel>Repos</SelectLabel>
                         {workdirs.map((d) => (
