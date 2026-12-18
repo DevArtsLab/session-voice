@@ -1026,7 +1026,7 @@ export default function SessionVoiceClient() {
                   disabled={devinModelInfo.options.length === 0}
                 >
                   <SelectTrigger
-                    className="w-full sm:w-56"
+                    className="w-full sm:flex-1"
                     title="Model Devin runs in this repo - loads once a session exists"
                   >
                     <SelectValue placeholder={devinModelInfo.name || "Devin model"} />
@@ -1054,7 +1054,7 @@ export default function SessionVoiceClient() {
                   disabled={!providers.some((p) => p.available)}
                 >
                   <SelectTrigger
-                    className="w-full sm:w-56"
+                    className="w-full sm:flex-1"
                     title="Model answering for the assistant - not Devin"
                   >
                     <SelectValue placeholder="Model" />
@@ -1072,7 +1072,7 @@ export default function SessionVoiceClient() {
                   </SelectContent>
                 </Select>
               )}
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2 sm:ml-auto">
                 <Button
                   variant={voiceMuted ? "secondary" : "outline"}
                   size="sm"
