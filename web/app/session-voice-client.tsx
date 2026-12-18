@@ -1081,8 +1081,8 @@ export default function SessionVoiceClient() {
                   onClick={toggleVoiceMute}
                   title={
                     voiceMuted
-                      ? "Unmute spoken replies"
-                      : "Mute spoken replies - replies still appear as text"
+                      ? "Hear spoken replies again"
+                      : "Stop hearing spoken replies - they still appear as text"
                   }
                 >
                   {voiceMuted ? (
@@ -1090,7 +1090,7 @@ export default function SessionVoiceClient() {
                   ) : (
                     <Volume2 className="size-4" />
                   )}
-                  {voiceMuted ? "Voice off" : "Voice on"}
+                  Hear
                 </Button>
                 <div
                   className="min-w-0 flex-1 sm:max-w-64"
@@ -1147,15 +1147,6 @@ export default function SessionVoiceClient() {
                   )}
                   {statusText}
                 </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  title="Save this chat as a markdown transcript"
-                  disabled={saveDisabled}
-                  onClick={saveConversation}
-                >
-                  Save transcript
-                </Button>
                 {endVisible && (
                   <>
                     <Button
@@ -1170,14 +1161,6 @@ export default function SessionVoiceClient() {
                         <Mic className="size-4" />
                       )}
                       {micMuted ? "Unmute" : "Mute"}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      title="End the active voice conversation"
-                      onClick={onEnd}
-                    >
-                      End conversation
                     </Button>
                   </>
                 )}
@@ -1240,11 +1223,11 @@ export default function SessionVoiceClient() {
                   (agent === "assistant" && voiceCodeBlocked && !sessions.length) ||
                   (agent === "elevenlabs" && (!!elevenBlocked || !sessions.length))
                 }
-                onClick={onStart}
-                variant={devinVoiceActive ? "secondary" : "default"}
+                onClick={endVisible ? () => void onEnd() : onStart}
+                variant={endVisible ? "secondary" : "default"}
               >
-                {agent === "devin" && devinVoiceActive
-                  ? "Stop voice chat"
+                {endVisible
+                  ? "End"
                   : agent === "devin" && resumeOffer
                     ? "Resume voice chat"
                     : "Talk"}
