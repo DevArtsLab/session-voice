@@ -101,6 +101,7 @@ export default function SessionVoiceClient() {
   const [devinVoiceActive, setDevinVoiceActive] = useState(false);
   const [resumeOffer, setResumeOffer] = useState(false);
   const [voiceName, setVoiceName] = useState("auto");
+  const [autoVoiceName, setAutoVoiceName] = useState("");
   const [voiceList, setVoiceList] = useState<
     { uri: string; name: string; lang: string; local: boolean }[]
   >([]);
@@ -835,7 +836,11 @@ export default function SessionVoiceClient() {
       if (!mounted) return;
       setVoiceList(b.listVoices());
       setVoiceName(b.getVoiceName() || "auto");
-      offVoices = b.onVoicesChanged(() => setVoiceList(b.listVoices()));
+      setAutoVoiceName(b.voiceInfo()?.picked?.name || "");
+      offVoices = b.onVoicesChanged(() => {
+        setVoiceList(b.listVoices());
+        setAutoVoiceName(b.voiceInfo()?.picked?.name || "");
+      });
       let elevenUsable = true;
       try {
         const q = await api.quota();
@@ -1209,7 +1214,9 @@ export default function SessionVoiceClient() {
                       <SelectValue placeholder="Voice" />
                     </SelectTrigger>
                     <SelectContent position="popper" className="max-h-80">
-                      <SelectItem value="auto">Auto (recommended)</SelectItem>
+                      <SelectItem value="auto">
+                        Auto{autoVoiceName ? ` (${autoVoiceName})` : ""}
+                      </SelectItem>
                       {voiceList.map((v) => (
                         <SelectItem key={v.uri} value={v.uri}>
                           {v.name} ({v.lang})
