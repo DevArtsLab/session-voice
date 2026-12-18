@@ -23,7 +23,9 @@ import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -562,11 +564,6 @@ export default function SessionVoiceClient() {
   devinCwdRef.current = devinCwd;
 
   useEffect(() => {
-    if (!sessions.some((s) => s.id === readerSessionId))
-      setReaderSessionId(sessions[0]?.id ?? "");
-  }, [sessions, readerSessionId]);
-
-  useEffect(() => {
     const onVis = () => {
       if (!document.hidden && devinVoiceActiveRef.current) {
         setResumeOffer(true);
@@ -903,7 +900,7 @@ export default function SessionVoiceClient() {
     if (agent === "devin") return startDevinConversation(resumeOffer);
     const sel = sessions.find((x) => x.id === readerSessionId);
     if (agent === "elevenlabs") {
-      if (!sel) return setStatus("Pick a saved session below first.");
+      if (!sel) return setStatus("Pick a saved session first.");
       return startConversation(sel);
     }
     if (sel) return startBrowserConversation(sel);
@@ -944,7 +941,22 @@ export default function SessionVoiceClient() {
             <div className="flex flex-col gap-1.5">
               {agent === "elevenlabs" ? (
                 <>
-                  <Label id="ctx-label">Saved session to discuss</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label id="ctx-label">Saved session to discuss</Label>
+                    {sessions.find((x) => x.id === readerSessionId) && (
+                      <button
+                        type="button"
+                        className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                        title="Delete the selected session"
+                        onClick={() => {
+                          const sel = sessions.find((x) => x.id === readerSessionId);
+                          if (sel) void deleteSession(sel);
+                        }}
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
                   <Select
                     value={readerSessionId}
                     onValueChange={(v) => v != null && setReaderSessionId(v)}
@@ -959,6 +971,68 @@ export default function SessionVoiceClient() {
                           {x.title}
                         </SelectItem>
                       ))}
+                    </SelectContent>
+                  </Select>
+                </>
+              ) : agent === "assistant" ? (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label id="ctx2-label">Repo or session to work on</Label>
+                    {sessions.find((x) => x.id === readerSessionId) && (
+                      <button
+                        type="button"
+                        className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                        title="Delete the selected session"
+                        onClick={() => {
+                          const sel = sessions.find((x) => x.id === readerSessionId);
+                          if (sel) void deleteSession(sel);
+                        }}
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                  <Select
+                    value={
+                      readerSessionId
+                        ? `session:${readerSessionId}`
+                        : `repo:${devinCwd}`
+                    }
+                    onValueChange={(v) => {
+                      if (!v) return;
+                      if (v.startsWith("session:")) {
+                        setReaderSessionId(v.slice("session:".length));
+                      } else if (v.startsWith("repo:")) {
+                        const path = v.slice("repo:".length);
+                        setReaderSessionId("");
+                        setDevinCwd(path);
+                        localStorage.setItem(DEVIN_CWD_KEY, path);
+                        void loadDevinModel();
+                      }
+                    }}
+                  >
+                    <SelectTrigger className="w-full" aria-labelledby="ctx2-label">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-h-80">
+                      <SelectGroup>
+                        <SelectLabel>Repos</SelectLabel>
+                        {workdirs.map((d) => (
+                          <SelectItem key={d.path} value={`repo:${d.path}`}>
+                            {d.name}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                      {sessions.length > 0 && (
+                        <SelectGroup>
+                          <SelectLabel>Saved sessions</SelectLabel>
+                          {sessions.map((x) => (
+                            <SelectItem key={x.id} value={`session:${x.id}`}>
+                              {x.title}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      )}
                     </SelectContent>
                   </Select>
                 </>
@@ -1216,12 +1290,12 @@ export default function SessionVoiceClient() {
                   agent === "devin"
                     ? "Talk hands-free with the Devin agent in the repo selected above"
                     : agent === "elevenlabs"
-                      ? "Discuss the saved session picked below with ElevenLabs"
-                      : "Ask the assistant model about this repo, or discuss the session picked below"
+                      ? "Discuss the picked saved session with ElevenLabs"
+                      : "Ask the assistant model about this repo, or discuss a saved session if one is picked"
                 }
                 disabled={
-                  (agent === "assistant" && voiceCodeBlocked && !sessions.length) ||
-                  (agent === "elevenlabs" && (!!elevenBlocked || !sessions.length))
+                  (agent === "assistant" && voiceCodeBlocked && !readerSessionId) ||
+                  (agent === "elevenlabs" && (!!elevenBlocked || !readerSessionId))
                 }
                 onClick={endVisible ? () => void onEnd() : onStart}
                 variant={endVisible ? "secondary" : "default"}
@@ -1349,69 +1423,12 @@ export default function SessionVoiceClient() {
           </Card>
         )}
 
-        <section className="flex flex-col gap-4">
-          {elevenBlocked && (
-            <p className="text-xs text-muted-foreground">
-              ElevenLabs is unavailable {elevenBlocked} The first available fallback is
-              selected.
-            </p>
-          )}
-
-          {agent !== "devin" &&
-            (() => {
-              const sel = sessions.find((s) => s.id === readerSessionId);
-              return (
-                <div className="flex items-center gap-3">
-                  {agent === "assistant" && (
-                    <div className="min-w-0 flex-1">
-                      <Select
-                        value={sel ? sel.id : ""}
-                        onValueChange={(v) => v != null && setReaderSessionId(v)}
-                        disabled={sessions.length === 0}
-                      >
-                        <SelectTrigger
-                          size="sm"
-                          className="w-full"
-                          title="Saved session to discuss"
-                        >
-                          <SelectValue placeholder="No saved sessions" />
-                        </SelectTrigger>
-                        <SelectContent position="popper" className="max-h-80">
-                          {sessions.map((s) => (
-                            <SelectItem key={s.id} value={s.id}>
-                              {s.title} ({s.text.length.toLocaleString()} chars)
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  )}
-                  <Button
-                    size="sm"
-                    disabled={!sel}
-                    title="Talk through the selected session with the engine picked above"
-                    onClick={() =>
-                      sel &&
-                      (engine === "elevenlabs"
-                        ? startConversation(sel)
-                        : startBrowserConversation(sel))
-                    }
-                  >
-                    Discuss
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={!sel}
-                    title="Delete the selected session"
-                    onClick={() => sel && deleteSession(sel)}
-                  >
-                    Delete
-                  </Button>
-                </div>
-              );
-            })()}
-        </section>
+        {elevenBlocked && (
+          <p className="text-xs text-muted-foreground">
+            ElevenLabs is unavailable {elevenBlocked} The first available fallback is
+            selected.
+          </p>
+        )}
       </div>
     </>
   );
