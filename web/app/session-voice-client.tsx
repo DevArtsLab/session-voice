@@ -365,7 +365,7 @@ export default function SessionVoiceClient() {
     setEndVisible(false);
   }
 
-  async function startBrowserConversation(session: Session) {
+  async function startBrowserConversation(session: Session, seed?: string) {
     const b = await bv();
     if (conversationRef.current) await conversationRef.current.endSession();
     stopBrowserVoice();
@@ -387,10 +387,12 @@ export default function SessionVoiceClient() {
     }
     browserRunningRef.current = true;
     setEndVisible(true);
+    setReaderSessionId(session.id);
     convTitleRef.current = session.title;
     convPathRef.current = null;
     convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
     const messages: { role: string; content: string }[] = [];
+    if (seed) messages.push({ role: "user", content: seed });
     const brainLabel =
       providers.find((p) => `${p.provider}|${p.model}` === brain)?.label || "?";
     setStatus(`Thinking... (${brainLabel})`);
@@ -927,6 +929,47 @@ export default function SessionVoiceClient() {
       localStorage.setItem(ENGINE_KEY, eng);
     }
   };
+  async function startVoiceSeededDiscussion() {
+    const b = await bv();
+    if (!b.SpeechRecognition || !window.speechSynthesis) {
+      setStatus(
+        "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).",
+      );
+      return;
+    }
+    setStatus("Listening for your first message...");
+    let heard: string;
+    try {
+      heard = await b.listen({
+        onInterim: (t: string) => {
+          setStatus("Listening...");
+          logLive("You", t);
+        },
+      });
+    } catch (e) {
+      clearLive();
+      setStatus(e === "no-speech" ? "No speech heard, try again." : `Mic error: ${e}`);
+      return;
+    }
+    clearLive();
+    if (!heard.trim()) {
+      setStatus("No speech heard, try again.");
+      return;
+    }
+    log("You", heard);
+    try {
+      setStatus("Generating title...");
+      const title = await autoTitle(heard);
+      const res = await api.createSession(title, heard);
+      const session: Session = await res.json();
+      void loadSessions();
+      setStatus("");
+      return startBrowserConversation(session, heard);
+    } catch (e: any) {
+      setStatus(`Error: ${e?.message || e}`);
+    }
+  }
+
   const onStart = () => {
     if (agent === "devin") return startDevinConversation(resumeOffer);
     const sel = sessions.find((x) => x.id === readerSessionId);
@@ -935,6 +978,7 @@ export default function SessionVoiceClient() {
       return startConversation(sel);
     }
     if (sel) return startBrowserConversation(sel);
+    if (brain.split("|")[0] !== "openrouter") return startVoiceSeededDiscussion();
     return startCodeConversation();
   };
 
