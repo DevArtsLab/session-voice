@@ -77,6 +77,7 @@ class AcpBridge:
         )
         self.session_id: str | None = None
         self.model: str | None = None
+        self.model_options: list[dict] = []
         self._model_value: str | None = None
         self._model_name: str | None = None
         self._thought_level: str | None = None
@@ -219,6 +220,13 @@ class AcpBridge:
                     (o.get("name") for o in opt.get("options", []) if o.get("value") == cur),
                     cur,
                 )
+                opts = [
+                    {"value": o.get("value"), "name": o.get("name")}
+                    for o in opt.get("options", [])
+                    if o.get("value") and o.get("name")
+                ]
+                if opts:
+                    self.model_options = opts
             elif opt.get("id") == "thought_level":
                 self._thought_level = cur
         name = self._model_name or self._model_value
@@ -241,6 +249,16 @@ class AcpBridge:
                     "params": {"sessionId": self.session_id},
                 }
             )
+
+    def set_model(self, value: str) -> None:
+        if not self.session_id:
+            raise AcpError("no session; call new_session() first")
+        result = self._rpc(
+            "session/set_config_option",
+            {"sessionId": self.session_id, "configId": "model", "value": value},
+            timeout=30,
+        )
+        self._apply_config_options(result.get("configOptions", []))
 
     def prompt(self, text: str, timeout: float = 600) -> dict:
         if not self.session_id:

@@ -41,6 +41,42 @@ def devin_session(body: DevinStartIn):
     }
 
 
+def _live_bridge(cwd: str | None):
+    if not cwd:
+        return None
+    key = str(Path(cwd).expanduser().resolve())
+    with _bridges_lock:
+        bridge = _devin_bridges.get(key)
+    return bridge if bridge and bridge.alive else None
+
+
+@router.get("/api/devin/model")
+def devin_model(cwd: str | None = None):
+    bridge = _live_bridge(cwd)
+    if not bridge or not bridge.session_id:
+        return {"current": None, "name": None, "options": []}
+    return {
+        "current": bridge._model_value,
+        "name": bridge.model,
+        "options": bridge.model_options,
+    }
+
+
+@router.post("/api/devin/model")
+def devin_model_set(body: dict):
+    cwd, value = body.get("cwd"), body.get("value")
+    if not value:
+        raise HTTPException(status_code=400, detail="missing model value")
+    bridge = _live_bridge(cwd)
+    if not bridge or not bridge.session_id:
+        raise HTTPException(status_code=409, detail="no live Devin session for this repo yet")
+    try:
+        bridge.set_model(value)
+    except AcpError as e:
+        raise HTTPException(status_code=502, detail=f"set model failed: {e}")
+    return {"current": bridge._model_value, "name": bridge.model}
+
+
 @router.get("/api/devin/workdirs", response_model=list[WorkdirOut])
 def devin_workdirs():
     cwd = APP_ROOT
