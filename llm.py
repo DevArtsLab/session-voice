@@ -40,14 +40,25 @@ def _openrouter_free_models() -> list[str]:
     try:
         r = httpx.get(f"{base}/models", timeout=8)
         data = r.json().get("data", [])
-        free = [
-            m["id"]
-            for m in data
-            if isinstance(m.get("id"), str)
-            and m.get("pricing", {}).get("prompt") == "0"
-            and m.get("pricing", {}).get("completion") == "0"
-            and "toolcall" not in m["id"].lower()
-        ]
+        free = []
+        for m in data:
+            if not isinstance(m, dict):
+                continue
+            model = m.get("id")
+            if not isinstance(model, str) or "toolcall" in model.lower():
+                continue
+            pricing = m.get("pricing") or {}
+            supported = m.get("supported_parameters") or []
+            modality = (m.get("architecture") or {}).get("modality") or ""
+            output_modality = modality.split("->", 1)[-1].split("+")
+            if (
+                pricing.get("prompt") == "0"
+                and pricing.get("completion") == "0"
+                and "tools" in supported
+                and "text" in output_modality
+            ):
+                free.append(model)
+        free.sort(key=lambda model: (model != "openrouter/free", model))
     except Exception:
         free = []
     _free_models_cache = (time.time(), free)
@@ -70,6 +81,25 @@ def ollama_models():
         return []
 
 
+_OLLAMA_CAPS_TTL = 600
+_ollama_caps_cache: dict[str, tuple[float, frozenset | None]] = {}
+
+
+def ollama_capabilities(model: str) -> frozenset | None:
+    cached = _ollama_caps_cache.get(model)
+    if cached and time.time() - cached[0] < _OLLAMA_CAPS_TTL:
+        return cached[1]
+    host = llm_providers_list()["ollama"]["base"].removesuffix("/v1")
+    try:
+        r = httpx.post(f"{host}/api/show", json={"model": model}, timeout=2)
+        caps = r.json().get("capabilities")
+        result = frozenset(caps) if isinstance(caps, list) else None
+    except Exception:
+        result = None
+    _ollama_caps_cache[model] = (time.time(), result)
+    return result
+
+
 @router.get("/api/llm/providers", response_model=list[ProviderOut])
 def llm_providers():
     cfg = llm_providers_list()
@@ -84,7 +114,11 @@ def llm_providers():
     ]
     running = ollama_models()
     if running:
-        out += [{"provider": "ollama", "model": m, "label": f"Ollama: {m}", "available": True} for m in running]
+        for m in running:
+            caps = ollama_capabilities(m)
+            tools = caps is None or "tools" in caps
+            label = f"Ollama: {m}" if tools else f"Ollama: {m} (no tool calling)"
+            out.append({"provider": "ollama", "model": m, "label": label, "available": tools})
     else:
         out.append(
             {
@@ -198,6 +232,7 @@ _SEARCH_SKIP_DIRS = {
     "venv",
     "__pycache__",
     ".next",
+    ".cloudflare",
     ".turbo",
     ".wrangler",
     ".playwright-mcp",
@@ -855,7 +890,11 @@ def _llm_tool_run(name: str, args: dict, base: Path) -> str:
             item = _outbox_enqueue(session, instruction)
         except HTTPException as e:
             if e.status_code == 409:
-                return json.dumps({"error": "duplicate rejected: identical instruction already sent or in flight recently; do not re-send it"})
+                return json.dumps(
+                    {
+                        "error": "duplicate rejected: identical instruction already sent or in flight recently; do not re-send it"
+                    }
+                )
             raise
         return json.dumps({"queued": item["id"], "session": session, "note": "queued; runs after user approval"})
     return json.dumps({"error": f"unknown tool {name}"})

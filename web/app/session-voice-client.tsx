@@ -63,14 +63,34 @@ const getPrompts = (): Promise<Record<string, string>> => {
 const fillPrompt = (t: string, vars: Record<string, string>) =>
   t.replace(/(?<!\{)\{(\w+)\}(?!\})/g, (m, k) => vars[k] ?? m);
 
+const speechPathTokens = (text: string) =>
+  text
+    .split(/(\s+)/)
+    .map((part) => {
+      if (!part.includes("/")) return part;
+      const trailing = part.match(/[.,!?;:]+$/)?.[0] ?? "";
+      const core = part.slice(0, part.length - trailing.length);
+      const pieces = core.split("/");
+      const tail = pieces[pieces.length - 1];
+      const valid = pieces.every(
+        (piece, index) => /^[\w.-]+$/.test(piece) || (index === 0 && piece === ""),
+      );
+      const plainEnglishSlash =
+        pieces.length === 2 && !core.startsWith("/") && !tail.includes(".");
+      if (!valid || !tail || plainEnglishSlash) return part;
+      return `${tail}${trailing}`;
+    })
+    .join("");
+
 const forSpeech = (t: string) =>
-  (t || "")
-    .replace(/```[\s\S]*?```/g, " code block omitted. ")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/\[([^\[\]()]*)\]\(([^()]*)\)/g, "$1")
-    .replace(/https?:\/\/\S+/g, "link")
-    .replace(/\/?[\w.-]+\/[\w./-]+/g, (m) => ` ${m.split("/").pop()}`)
-    .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, "")
+  speechPathTokens(
+    (t || "")
+      .replace(/```[\s\S]*?```/g, " code block omitted. ")
+      .replace(/`([^`]*)`/g, "$1")
+      .replace(/\[([^\[\]()]*)\]\(([^()]*)\)/g, "$1")
+      .replace(/https?:\/\/\S+/g, "link"),
+  )
+    .replace(/^[ \t]*(?:[-*+]|\d+\.)[ \t]+/gm, "")
     .replace(/[#*_>|]/g, " ")
     .replace(/;/g, ", ")
     .replace(/:\s/g, ", ")
@@ -230,6 +250,7 @@ export default function SessionVoiceClient() {
 
   function stopBrowserVoice() {
     browserRunningRef.current = false;
+    typedQueueRef.current = [];
     clearLive();
     bvRef.current?.stopAll();
   }
@@ -312,8 +333,11 @@ export default function SessionVoiceClient() {
       return;
     }
     const brain = currentBrain();
-    if (brain.provider !== "openrouter") {
-      setStatus("Pick an OpenRouter model in the brain dropdown for voice coding.");
+    const brainAvailable = providers.some(
+      (p) => p.available && p.provider === brain.provider && p.model === brain.model,
+    );
+    if (!brainAvailable) {
+      setStatus("Pick an available assistant model first.");
       return;
     }
     const cwd = devinCwdRef.current;
@@ -365,7 +389,7 @@ export default function SessionVoiceClient() {
     setEndVisible(false);
   }
 
-  async function startBrowserConversation(session: Session, seed?: string) {
+  async function startBrowserConversation(session: Session) {
     const b = await bv();
     if (conversationRef.current) await conversationRef.current.endSession();
     stopBrowserVoice();
@@ -392,7 +416,6 @@ export default function SessionVoiceClient() {
     convPathRef.current = null;
     convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
     const messages: { role: string; content: string }[] = [];
-    if (seed) messages.push({ role: "user", content: seed });
     const brainLabel =
       providers.find((p) => `${p.provider}|${p.model}` === brain)?.label || "?";
     setStatus(`Thinking... (${brainLabel})`);
@@ -507,14 +530,15 @@ export default function SessionVoiceClient() {
   };
 
   const DEVIN_MODEL_KEY = "session-voice:devin-model";
+  const devinModelKey = (cwd: string | null) => `${DEVIN_MODEL_KEY}:${cwd || ""}`;
 
-  async function loadDevinModel() {
+  async function loadDevinModel(cwd = devinCwdRef.current) {
     try {
-      const res = await api.devinModel(devinCwdRef.current);
+      const res = await api.devinModel(cwd);
       if (!res.ok) return;
       const info: any = await res.json();
       if (!info.current) {
-        const want = localStorage.getItem(DEVIN_MODEL_KEY);
+        const want = localStorage.getItem(devinModelKey(cwd));
         if (want && info.options?.some((o: { value: string }) => o.value === want))
           info.current = want;
       }
@@ -522,16 +546,16 @@ export default function SessionVoiceClient() {
     } catch {}
   }
 
-  async function applyStoredDevinModel() {
-    const want = localStorage.getItem(DEVIN_MODEL_KEY);
+  async function applyStoredDevinModel(cwd = devinCwdRef.current) {
+    const want = localStorage.getItem(devinModelKey(cwd));
     if (!want) return;
     try {
-      const res = await api.devinModel(devinCwdRef.current);
+      const res = await api.devinModel(cwd);
       if (!res.ok) return;
       const info: any = await res.json();
-      if (!info.current || info.current === want) return;
+      if (info.current === want) return;
       if (!info.options?.some((o: { value: string }) => o.value === want)) return;
-      await api.setDevinModel(devinCwdRef.current, want);
+      await api.setDevinModel(cwd, want);
     } catch {}
   }
 
@@ -562,7 +586,7 @@ export default function SessionVoiceClient() {
   }
 
   async function onDevinModelChange(value: string) {
-    localStorage.setItem(DEVIN_MODEL_KEY, value);
+    localStorage.setItem(devinModelKey(devinCwdRef.current), value);
     setDevinModelInfo((i) => ({ ...i, current: value }));
     try {
       const res = await api.setDevinModel(devinCwdRef.current, value);
@@ -584,8 +608,8 @@ export default function SessionVoiceClient() {
     const d: any = await res.json();
     if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
     recordDevinTimings([{ label: "ensure Devin session", ms }]);
-    await applyStoredDevinModel();
-    void loadDevinModel();
+    await applyStoredDevinModel(cwd);
+    void loadDevinModel(cwd);
     return d.cwd;
   };
 
@@ -765,6 +789,7 @@ export default function SessionVoiceClient() {
           send_instruction: async ({ session, instruction }: any) => {
             const res = await api.instructions(session, instruction);
             const item: any = await res.json();
+            if (!res.ok) return { status: "error", error: item.detail || `HTTP ${res.status}` };
             log("Tool", `queued instruction ${item.id}`);
             return { status: item.status, id: item.id };
           },
@@ -811,6 +836,7 @@ export default function SessionVoiceClient() {
   async function deleteSession(s: Session) {
     if (!confirm(`Delete "${s.title}"?`)) return;
     await api.deleteSession(s.id);
+    if (readerSessionId === s.id) setReaderSessionId("");
     void loadSessions();
   }
 
@@ -861,6 +887,18 @@ export default function SessionVoiceClient() {
       setProviders(ps);
       const usable = (v: string | null) =>
         ps.some((x: Provider) => x.provider === v && x.available);
+      const savedBrain = localStorage.getItem(BRAIN_KEY);
+      const brainOk = ps.some(
+        (p: Provider) => p.available && `${p.provider}|${p.model}` === savedBrain,
+      );
+      const firstBrain = ps.find((p: Provider) => p.available);
+      const initialBrain = brainOk
+        ? savedBrain!
+        : firstBrain
+          ? `${firstBrain.provider}|${firstBrain.model}`
+          : "";
+      setBrain(initialBrain);
+      const brainProvider = initialBrain.split("|")[0];
       const savedEngine = localStorage.getItem(ENGINE_KEY);
       const engineOptions = [
         "elevenlabs",
@@ -869,38 +907,25 @@ export default function SessionVoiceClient() {
       const engineUsable = (v: string | null) =>
         v === "elevenlabs" ? elevenUsable : usable(v);
       const firstUsable = engineOptions.find(engineUsable);
-      const eng = engineUsable(savedEngine)
-        ? savedEngine!
-        : (firstUsable ?? "elevenlabs");
+      const eng =
+        brainProvider ||
+        (engineUsable(savedEngine) ? savedEngine! : (firstUsable ?? "elevenlabs"));
       setEngine(eng);
-      const savedBrain = localStorage.getItem(BRAIN_KEY);
-      const brainOk = ps.some(
-        (p: Provider) =>
-          p.available &&
-          `${p.provider}|${p.model}` === savedBrain &&
-          p.provider === eng,
-      );
-      const firstBrain = ps.find((p: Provider) => p.available && p.provider === eng);
-      setBrain(
-        brainOk
-          ? savedBrain!
-          : firstBrain
-            ? `${firstBrain.provider}|${firstBrain.model}`
-            : "",
-      );
       const dirs = await api.workdirs();
       if (!mounted) return;
       setWorkdirs(dirs);
       const savedCwd = localStorage.getItem(DEVIN_CWD_KEY);
-      if (savedCwd && dirs.some((d: Workdir) => d.path === savedCwd))
-        setDevinCwd(savedCwd);
-      else {
+      let initialCwd = "";
+      if (savedCwd && dirs.some((d: Workdir) => d.path === savedCwd)) {
+        initialCwd = savedCwd;
+      } else {
         const fallback = dirs.find((d) => d.current) ?? dirs[0];
-        if (fallback) setDevinCwd(fallback.path);
+        initialCwd = fallback?.path || "";
       }
+      if (initialCwd) setDevinCwd(initialCwd);
       void loadSessions();
       void loadOutbox();
-      void loadDevinModel();
+      void loadDevinModel(initialCwd);
     })();
     const t = setInterval(() => void loadOutbox(), 5000);
     return () => {
@@ -929,47 +954,6 @@ export default function SessionVoiceClient() {
       localStorage.setItem(ENGINE_KEY, eng);
     }
   };
-  async function startVoiceSeededDiscussion() {
-    const b = await bv();
-    if (!b.SpeechRecognition || !window.speechSynthesis) {
-      setStatus(
-        "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).",
-      );
-      return;
-    }
-    setStatus("Listening for your first message...");
-    let heard: string;
-    try {
-      heard = await b.listen({
-        onInterim: (t: string) => {
-          setStatus("Listening...");
-          logLive("You", t);
-        },
-      });
-    } catch (e) {
-      clearLive();
-      setStatus(e === "no-speech" ? "No speech heard, try again." : `Mic error: ${e}`);
-      return;
-    }
-    clearLive();
-    if (!heard.trim()) {
-      setStatus("No speech heard, try again.");
-      return;
-    }
-    log("You", heard);
-    try {
-      setStatus("Generating title...");
-      const title = await autoTitle(heard);
-      const res = await api.createSession(title, heard);
-      const session: Session = await res.json();
-      void loadSessions();
-      setStatus("");
-      return startBrowserConversation(session, heard);
-    } catch (e: any) {
-      setStatus(`Error: ${e?.message || e}`);
-    }
-  }
-
   const onStart = () => {
     if (agent === "devin") return startDevinConversation(resumeOffer);
     const sel = sessions.find((x) => x.id === readerSessionId);
@@ -978,7 +962,6 @@ export default function SessionVoiceClient() {
       return startConversation(sel);
     }
     if (sel) return startBrowserConversation(sel);
-    if (brain.split("|")[0] !== "openrouter") return startVoiceSeededDiscussion();
     return startCodeConversation();
   };
 
@@ -1082,7 +1065,7 @@ export default function SessionVoiceClient() {
                         setReaderSessionId("");
                         setDevinCwd(path);
                         localStorage.setItem(DEVIN_CWD_KEY, path);
-                        void loadDevinModel();
+                        void loadDevinModel(path);
                       }
                     }}
                   >
@@ -1133,7 +1116,7 @@ export default function SessionVoiceClient() {
                       if (!v) return;
                       setDevinCwd(v);
                       localStorage.setItem(DEVIN_CWD_KEY, v);
-                      void loadDevinModel();
+                      void loadDevinModel(v);
                     }}
                   >
                     <SelectTrigger className="w-full" aria-labelledby="repo-label">
