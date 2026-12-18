@@ -15,7 +15,6 @@ import {
   CardAction,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -90,7 +89,6 @@ export default function SessionVoiceClient() {
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [workdirs, setWorkdirs] = useState<Workdir[]>([]);
   const [devinCwd, setDevinCwd] = useState("");
-  const [devinStatus, setDevinStatus] = useState<string | null>(null);
   const [devinText, setDevinText] = useState("");
   const [providers, setProviders] = useState<Provider[]>([]);
   const [engine, setEngine] = useState("");
@@ -108,6 +106,11 @@ export default function SessionVoiceClient() {
   const [micMuted, setMicMuted] = useState(false);
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [devinBusy, setDevinBusy] = useState(false);
+  const [devinModelInfo, setDevinModelInfo] = useState<{
+    current: string | null;
+    name: string | null;
+    options: { value: string; name: string }[];
+  }>({ current: null, name: null, options: [] });
   const [devinTimings, setDevinTimings] = useState<TimingRow[]>([]);
 
   const bvRef = useRef<any>(null);
@@ -472,6 +475,42 @@ export default function SessionVoiceClient() {
     setDevinVoiceActive(on);
   };
 
+  const DEVIN_MODEL_KEY = "session-voice:devin-model";
+
+  async function loadDevinModel() {
+    try {
+      const res = await api.devinModel(devinCwdRef.current);
+      if (res.ok) setDevinModelInfo(await res.json());
+    } catch {}
+  }
+
+  async function applyStoredDevinModel() {
+    const want = localStorage.getItem(DEVIN_MODEL_KEY);
+    if (!want) return;
+    try {
+      const res = await api.devinModel(devinCwdRef.current);
+      if (!res.ok) return;
+      const info: any = await res.json();
+      if (!info.current || info.current === want) return;
+      if (!info.options?.some((o: { value: string }) => o.value === want)) return;
+      await api.setDevinModel(devinCwdRef.current, want);
+    } catch {}
+  }
+
+  async function onDevinModelChange(value: string) {
+    localStorage.setItem(DEVIN_MODEL_KEY, value);
+    try {
+      const res = await api.setDevinModel(devinCwdRef.current, value);
+      if (!res.ok) {
+        const d: any = await res.json().catch(() => ({}));
+        setStatus(`Model change failed: ${d.detail || res.status}`);
+      }
+    } catch (e: any) {
+      setStatus(`Model change failed: ${e?.message || e}`);
+    }
+    void loadDevinModel();
+  }
+
   const ensureDevin = async () => {
     const cwd = devinCwdRef.current;
     const started = performance.now();
@@ -480,31 +519,13 @@ export default function SessionVoiceClient() {
     const d: any = await res.json();
     if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
     recordDevinTimings([{ label: "ensure Devin session", ms }]);
-    showDevinStatus(d);
+    await applyStoredDevinModel();
+    void loadDevinModel();
     return d.cwd;
   };
 
   const devinCwdRef = useRef(devinCwd);
   devinCwdRef.current = devinCwd;
-
-  const showDevinStatus = (d: any) => {
-    const verb = d.resumed ? "Resumed" : "Connected";
-    setDevinStatus(
-      d.model
-        ? `${verb}: ${d.sessionId} - ${d.model} - ${d.cwd}`
-        : `${verb}: ${d.sessionId} @ ${d.cwd}`,
-    );
-  };
-
-  async function loadDevinStatus() {
-    try {
-      const list = await api.devinStatus();
-      const live =
-        list.find((x) => x.alive && x.cwd === devinCwdRef.current) ||
-        list.find((x) => x.alive);
-      if (live) showDevinStatus(live);
-    } catch {}
-  }
 
   useEffect(() => {
     if (!sessions.some((s) => s.id === readerSessionId))
@@ -815,7 +836,7 @@ export default function SessionVoiceClient() {
       }
       void loadSessions();
       void loadOutbox();
-      void loadDevinStatus();
+      void loadDevinModel();
     })();
     const t = setInterval(() => void loadOutbox(), 5000);
     return () => {
@@ -885,13 +906,6 @@ export default function SessionVoiceClient() {
 
       <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6">
         <Card>
-          <CardHeader>
-            <CardTitle>Voice</CardTitle>
-            <CardDescription>
-              Pick an agent and press Start. Devin works the repo, the assistant model
-              reads it, ElevenLabs discusses a saved session.
-            </CardDescription>
-          </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
               {agent === "elevenlabs" ? (
@@ -923,7 +937,7 @@ export default function SessionVoiceClient() {
                       if (!v) return;
                       setDevinCwd(v);
                       localStorage.setItem(DEVIN_CWD_KEY, v);
-                      void loadDevinStatus();
+                      void loadDevinModel();
                     }}
                   >
                     <SelectTrigger className="w-full" aria-labelledby="repo-label">
@@ -958,6 +972,27 @@ export default function SessionVoiceClient() {
                   </SelectItem>
                 </SelectContent>
               </Select>
+              {agent === "devin" && (
+                <Select
+                  value={devinModelInfo.current ?? ""}
+                  onValueChange={(v) => v && void onDevinModelChange(v)}
+                  disabled={devinModelInfo.options.length === 0}
+                >
+                  <SelectTrigger
+                    className="w-full sm:w-56"
+                    title="Model Devin runs in this repo - loads once a session exists"
+                  >
+                    <SelectValue placeholder={devinModelInfo.name || "Devin model"} />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className="max-h-80">
+                    {devinModelInfo.options.map((o) => (
+                      <SelectItem key={o.value} value={o.value}>
+                        {o.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
               {agent === "assistant" && (
                 <Select
                   value={brain}
@@ -1050,31 +1085,6 @@ export default function SessionVoiceClient() {
               </div>
             </div>
           </CardContent>
-          {(devinStatus || devinTimings.length > 0) && (
-            <CardFooter className="flex flex-col items-start gap-2 text-xs text-muted-foreground">
-              {devinStatus && <div>{devinStatus}</div>}
-              {devinTimings.length > 0 && (
-                <Accordion type="single" collapsible className="w-full">
-                  <AccordionItem value="timing" className="border-b-0">
-                    <AccordionTrigger className="py-1 text-xs hover:no-underline">
-                      Recent turn timing
-                    </AccordionTrigger>
-                    <AccordionContent className="grid w-full gap-1 pb-1">
-                      {devinTimings.map((row) => (
-                        <div
-                          key={row.id}
-                          className="flex justify-between gap-4 font-mono"
-                        >
-                          <span className="min-w-0 truncate">{row.label}</span>
-                          <span>{row.ms == null ? "-" : `${row.ms} ms`}</span>
-                        </div>
-                      ))}
-                    </AccordionContent>
-                  </AccordionItem>
-                </Accordion>
-              )}
-            </CardFooter>
-          )}
         </Card>
 
         <Card>
@@ -1226,6 +1236,31 @@ export default function SessionVoiceClient() {
             </div>
           </CardContent>
         </Card>
+
+        {devinTimings.length > 0 && (
+          <div className="flex flex-col items-start gap-2 px-1 text-xs text-muted-foreground">
+            {devinTimings.length > 0 && (
+              <Accordion type="single" collapsible className="w-full">
+                <AccordionItem value="timing" className="border-b-0">
+                  <AccordionTrigger className="py-1 text-xs hover:no-underline">
+                    Recent turn timing
+                  </AccordionTrigger>
+                  <AccordionContent className="grid w-full gap-1 pb-1">
+                    {devinTimings.map((row) => (
+                      <div
+                        key={row.id}
+                        className="flex justify-between gap-4 font-mono"
+                      >
+                        <span className="min-w-0 truncate">{row.label}</span>
+                        <span>{row.ms == null ? "-" : `${row.ms} ms`}</span>
+                      </div>
+                    ))}
+                  </AccordionContent>
+                </AccordionItem>
+              </Accordion>
+            )}
+          </div>
+        )}
 
         {outbox.length > 0 && (
           <Card size="sm">
