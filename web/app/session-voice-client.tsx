@@ -1073,15 +1073,6 @@ export default function SessionVoiceClient() {
                 </Select>
               )}
               <div className="flex flex-wrap gap-2">
-                {devinBusy && (
-                  <Button
-                    variant="destructive"
-                    title="Cancel the in-flight Devin turn"
-                    onClick={cancelDevin}
-                  >
-                    Cancel turn
-                  </Button>
-                )}
                 <Button
                   variant={voiceMuted ? "secondary" : "outline"}
                   size="sm"
@@ -1272,14 +1263,23 @@ export default function SessionVoiceClient() {
                   }
                 }}
               />
-              <Button
-                variant="outline"
-                title="Send the typed or dictated text to the picked agent"
-                disabled={devinBusy}
-                onClick={onSend}
-              >
-                Send
-              </Button>
+              {devinBusy ? (
+                <Button
+                  variant="destructive"
+                  title="Cancel the in-flight Devin turn"
+                  onClick={cancelDevin}
+                >
+                  Cancel turn
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  title="Send the typed or dictated text to the picked agent"
+                  onClick={onSend}
+                >
+                  Send
+                </Button>
+              )}
             </div>
           </CardContent>
         </Card>
