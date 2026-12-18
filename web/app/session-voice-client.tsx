@@ -72,6 +72,8 @@ const forSpeech = (t: string) =>
     .replace(/\/?[\w.-]+\/[\w./-]+/g, (m) => ` ${m.split("/").pop()}`)
     .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, "")
     .replace(/[#*_>|]/g, " ")
+    .replace(/;/g, ", ")
+    .replace(/:\s/g, ", ")
     .replace(/\s{2,}/g, " ");
 
 const pathTail = (path: string | null | undefined) =>
@@ -85,6 +87,7 @@ export default function SessionVoiceClient() {
   >(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [readerSessionId, setReaderSessionId] = useState("");
+  const [talkMode, setTalkMode] = useState<"chat" | "code">("chat");
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [workdirs, setWorkdirs] = useState<Workdir[]>([]);
   const [devinCwd, setDevinCwd] = useState("");
@@ -802,36 +805,32 @@ export default function SessionVoiceClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const onEngineChange = (v: string) => {
-    setEngine(v);
-    localStorage.setItem(ENGINE_KEY, v);
-    const saved = localStorage.getItem(BRAIN_KEY);
-    const ok = providers.some(
-      (p) => p.available && `${p.provider}|${p.model}` === saved && p.provider === v,
-    );
-    const first = providers.find((p) => p.available && p.provider === v);
-    setBrain(ok ? saved! : first ? `${first.provider}|${first.model}` : "");
+  const onDiscussEngineChange = (v: string) => {
+    const target =
+      v === "brain"
+        ? (providers.some(
+            (p) => p.provider === brain.split("|")[0] && p.available,
+          )
+            ? brain.split("|")[0]
+            : providers.find((p) => p.available)?.provider)
+        : v;
+    if (!target) return;
+    setEngine(target);
+    localStorage.setItem(ENGINE_KEY, target);
   };
   const onBrainChange = (v: string) => {
     setBrain(v);
     localStorage.setItem(BRAIN_KEY, v);
   };
+  const onSharedBrainChange = (v: string) => {
+    onBrainChange(v);
+    const prov = v.split("|")[0];
+    if (engine !== "elevenlabs" && prov !== engine) {
+      setEngine(prov);
+      localStorage.setItem(ENGINE_KEY, prov);
+    }
+  };
 
-  const engineOptions = [
-    {
-      value: "elevenlabs",
-      label: elevenBlocked ? `ElevenLabs ${elevenBlocked}` : "ElevenLabs",
-      disabled: !!elevenBlocked,
-    },
-    ...[...new Set(providers.map((p) => p.provider))].map((p) => ({
-      value: p,
-      label: p === "openrouter" ? "OpenRouter" : p === "ollama" ? "Ollama" : p,
-      disabled: !providers.some((x) => x.provider === p && x.available),
-    })),
-  ];
-  const brainOptions = providers.filter((p) => p.provider === engine);
-  const brainDisabled =
-    engine === "elevenlabs" || !brainOptions.some((p) => p.available);
   const selectedWorkdir = workdirs.find((d) => d.path === devinCwd);
   const voiceCodeBlocked = !selectedWorkdir?.voiceCode;
 
@@ -889,29 +888,91 @@ export default function SessionVoiceClient() {
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <Button
                 className="sm:shrink-0"
-                title="Talk hands-free with the Devin agent in the repo selected above"
-                onClick={() => startDevinConversation(resumeOffer)}
+                title={
+                  talkMode === "code"
+                    ? voiceCodeBlocked
+                      ? "Voice code requires a repo inside SESSION_VOICE_REPOS_ROOT"
+                      : "Talk and edit this repo with the OpenRouter brain picked below"
+                    : "Talk hands-free with the Devin agent in the repo selected above"
+                }
+                disabled={talkMode === "code" && voiceCodeBlocked}
+                onClick={() =>
+                  talkMode === "code"
+                    ? startCodeConversation()
+                    : startDevinConversation(resumeOffer)
+                }
                 variant={devinVoiceActive ? "secondary" : "default"}
               >
-                {resumeOffer
-                  ? "Resume voice chat"
-                  : devinVoiceActive
-                    ? "Stop voice chat"
-                    : "Start voice chat"}
+                {talkMode === "code"
+                  ? "Start"
+                  : resumeOffer
+                    ? "Resume voice chat"
+                    : devinVoiceActive
+                      ? "Stop voice chat"
+                      : "Start"}
               </Button>
-              <Button
-                className="sm:shrink-0"
-                variant="outline"
-                title={
-                  voiceCodeBlocked
-                    ? "Voice code requires a repo inside SESSION_VOICE_REPOS_ROOT"
-                    : "Talk and edit this repo with the OpenRouter brain picked below"
+              <Select
+                value={talkMode}
+                onValueChange={(v) =>
+                  v === "chat" || v === "code" ? setTalkMode(v) : null
                 }
-                disabled={voiceCodeBlocked}
-                onClick={() => startCodeConversation()}
               >
-                Voice code
-              </Button>
+                <SelectTrigger
+                  size="sm"
+                  className="w-full sm:w-40"
+                  title="What the voice session drives"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="chat">Talk to Devin</SelectItem>
+                  <SelectItem value="code" disabled={voiceCodeBlocked}>
+                    Ask about code ({brain.split("|")[0] || "provider"})
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <Select
+                value={brain}
+                onValueChange={(v) => v && onSharedBrainChange(v)}
+                disabled={!providers.some((p) => p.available)}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full sm:w-56"
+                  title="Assistant model for Ask about code and Discuss - not Devin"
+                >
+                  <SelectValue placeholder="Assistant model" />
+                </SelectTrigger>
+                <SelectContent position="popper" className="max-h-80">
+                  {providers.map((p) => (
+                    <SelectItem
+                      key={`${p.provider}|${p.model}`}
+                      value={`${p.provider}|${p.model}`}
+                      disabled={!p.available}
+                    >
+                      {p.available ? p.label : `${p.label} (unavailable)`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select
+                value={engine === "elevenlabs" ? "elevenlabs" : "brain"}
+                onValueChange={(v) => v && onDiscussEngineChange(v)}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full sm:w-48"
+                  title="Agent for the Discuss button below"
+                >
+                  <SelectValue placeholder="Discuss engine" />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="elevenlabs" disabled={!!elevenBlocked}>
+                    Discuss: ElevenLabs{elevenBlocked ? ` ${elevenBlocked}` : ""}
+                  </SelectItem>
+                  <SelectItem value="brain">Discuss: assistant model</SelectItem>
+                </SelectContent>
+              </Select>
               <div className="flex min-w-0 flex-1 gap-2">
                 <Input
                   className="min-w-0 flex-1"
@@ -1210,71 +1271,12 @@ export default function SessionVoiceClient() {
             </Accordion>
           </Card>
 
-          <Card size="sm">
-            <CardHeader>
-              <CardTitle>Reader engine</CardTitle>
-              <CardDescription>
-                Used only by the Discuss buttons below. OpenRouter is cloud, Ollama is
-                local; Talk to Devin uses neither.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              {elevenBlocked && (
-                <p className="text-xs text-muted-foreground">
-                  ElevenLabs is unavailable {elevenBlocked} The first available fallback
-                  is selected.
-                </p>
-              )}
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-52">
-                  <Label id="reader-engine-label">Engine</Label>
-                  <Select value={engine} onValueChange={(v) => v && onEngineChange(v)}>
-                    <SelectTrigger
-                      size="sm"
-                      className="w-full"
-                      aria-labelledby="reader-engine-label"
-                    >
-                      <SelectValue placeholder="Engine" />
-                    </SelectTrigger>
-                    <SelectContent position="popper">
-                      {engineOptions.map((o) => (
-                        <SelectItem key={o.value} value={o.value} disabled={o.disabled}>
-                          {o.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-72">
-                  <Label id="reader-model-label">Model</Label>
-                  <Select
-                    value={brain}
-                    onValueChange={(v) => v && onBrainChange(v)}
-                    disabled={brainDisabled}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      className="w-full"
-                      aria-labelledby="reader-model-label"
-                    >
-                      <SelectValue placeholder="Model" />
-                    </SelectTrigger>
-                    <SelectContent position="popper">
-                      {brainOptions.map((p) => (
-                        <SelectItem
-                          key={`${p.provider}|${p.model}`}
-                          value={`${p.provider}|${p.model}`}
-                          disabled={!p.available}
-                        >
-                          {p.available ? p.label : `${p.label} (unavailable)`}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+          {elevenBlocked && (
+            <p className="text-xs text-muted-foreground">
+              ElevenLabs is unavailable {elevenBlocked} The first available fallback
+              is selected.
+            </p>
+          )}
 
           {(() => {
             const sel = sessions.find((s) => s.id === readerSessionId);
