@@ -34,7 +34,12 @@ const SessionOut = z
 const SessionIn = z
   .object({ title: z.string(), text: z.string() })
   .passthrough();
-const TokenOut = z.object({ token: z.string() }).passthrough();
+const TokenOut = z
+  .object({
+    token: z.string(),
+    model_id: z.union([z.string(), z.null()]).optional(),
+  })
+  .passthrough();
 const QuotaOut = z
   .object({
     tier: z.union([z.string(), z.null()]).optional(),
@@ -57,6 +62,24 @@ const DevinSessionOut = z
     resumed: z.boolean(),
   })
   .passthrough();
+const cwd = z.union([z.string(), z.null()]).optional();
+const DevinModelOptionOut = z
+  .object({ value: z.string(), name: z.string() })
+  .passthrough();
+const DevinModelOut = z
+  .object({
+    current: z.union([z.string(), z.null()]),
+    name: z.union([z.string(), z.null()]),
+    options: z.array(DevinModelOptionOut).default([]),
+  })
+  .partial()
+  .passthrough();
+const DevinModelSetIn = z
+  .object({
+    cwd: z.union([z.string(), z.null()]).optional(),
+    value: z.string(),
+  })
+  .passthrough();
 const WorkdirOut = z
   .object({
     path: z.string(),
@@ -67,7 +90,6 @@ const WorkdirOut = z
     sessionId: z.union([z.string(), z.null()]).optional(),
   })
   .passthrough();
-const cwd = z.union([z.string(), z.null()]).optional();
 const DevinConversationOut = z
   .object({
     sessionId: z.string(),
@@ -204,8 +226,11 @@ export const schemas = {
   AgentOut,
   DevinStartIn,
   DevinSessionOut,
-  WorkdirOut,
   cwd,
+  DevinModelOptionOut,
+  DevinModelOut,
+  DevinModelSetIn,
+  WorkdirOut,
   DevinConversationOut,
   DevinLoadIn,
   DevinStatusOut,
@@ -278,6 +303,48 @@ const endpoints = makeApi([
           .optional(),
       })
       .passthrough(),
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/api/devin/model",
+    alias: "devin_model_api_devin_model_get",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "cwd",
+        type: "Query",
+        schema: cwd,
+      },
+    ],
+    response: DevinModelOut,
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/api/devin/model",
+    alias: "devin_model_set_api_devin_model_post",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: DevinModelSetIn,
+      },
+    ],
+    response: DevinModelOut,
     errors: [
       {
         status: 422,
@@ -539,6 +606,13 @@ const endpoints = makeApi([
   },
   {
     method: "get",
+    path: "/api/prompts",
+    alias: "get_prompts_api_prompts_get",
+    requestFormat: "json",
+    response: z.unknown(),
+  },
+  {
+    method: "get",
     path: "/api/quota",
     alias: "quota_api_quota_get",
     requestFormat: "json",
@@ -549,7 +623,7 @@ const endpoints = makeApi([
     path: "/api/scribe-token",
     alias: "scribe_token_api_scribe_token_get",
     requestFormat: "json",
-    response: z.object({ token: z.string() }).passthrough(),
+    response: TokenOut,
   },
   {
     method: "get",

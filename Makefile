@@ -4,7 +4,7 @@ check:
 	.venv/bin/ruff check .
 	.venv/bin/ruff format --check .
 	python3 scripts/build_showcase_meta.py --check
-	cd web && corepack pnpm exec tsc --noEmit && corepack pnpm build
+	cd web && corepack pnpm build && corepack pnpm exec tsc --noEmit
 
 lint:
 	.venv/bin/ruff check .

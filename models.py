@@ -100,6 +100,22 @@ class DevinStatusOut(BaseModel):
     resumed: bool
 
 
+class DevinModelOptionOut(BaseModel):
+    value: str
+    name: str
+
+
+class DevinModelOut(BaseModel):
+    current: str | None = None
+    name: str | None = None
+    options: list[DevinModelOptionOut] = []
+
+
+class DevinModelSetIn(BaseModel):
+    cwd: str | None = None
+    value: str
+
+
 class DevinConversationOut(BaseModel):
     sessionId: str
     title: str | None = None

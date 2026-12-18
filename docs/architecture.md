@@ -81,7 +81,7 @@ Repository discovery:
 ```
 pasted text -> Conversation.startSession(dynamicVariables:
              session_title, session_content)
-mic <-> ElevenLabs convai websocket (agent prompt = AGENT_PROMPT in voice.py)
+mic <-> ElevenLabs convai websocket (session text enters prompt as dynamic variables)
 agent tool call -> clientTools.save_note        -> note route
                 -> clientTools.send_instruction -> instruction route
                                                -> outbox worker -> AcpBridge.prompt
@@ -126,7 +126,8 @@ mic or shared tab audio -> Scribe realtime   (single-use token route)
 | Instruction queue      | `data/outbox.json`       | instruction routes and the outbox worker |
 | Spoken artifacts       | `transcripts/`, `notes/` | transcript and note routes               |
 | Devin conversation     | Devin's own store        | `devin acp` (outside this repo)          |
-| Brain/provider choice  | browser localStorage     | UI select                                |
+| Prompt templates       | `prompts.json`           | edited by hand, expanded by `prompts.py` |
+| Brain/provider + voice | browser localStorage     | UI selects                               |
 | Transcript file handle | `convPath` in page JS    | `saveConversation()`                     |
 
 ## Transcript file lifecycle

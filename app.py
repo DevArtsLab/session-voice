@@ -32,6 +32,7 @@ import devin_runtime  # noqa: E402
 import files_api  # noqa: E402
 import llm  # noqa: E402
 import outbox  # noqa: E402
+import prompts_api  # noqa: E402
 import telegram_api  # noqa: E402
 import transcribe  # noqa: E402
 import voice  # noqa: E402
@@ -54,6 +55,7 @@ auth.add_trusted_host_middleware(app)
 
 for r in (
     files_api.router,
+    prompts_api.router,
     voice.router,
     devin_api.router,
     outbox.router,
