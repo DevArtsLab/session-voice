@@ -65,11 +65,25 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cwd }),
     }),
+  devinSessionNew: (cwd: string | null) =>
+    apiFetch("/api/devin/session/new", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd }),
+    }),
   devinChat: (text: string, cwd: string | null) =>
     apiFetch("/api/devin/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text, cwd }),
+    }),
+  devinModel: (cwd: string | null) =>
+    apiFetch(`/api/devin/model${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`),
+  setDevinModel: (cwd: string | null, value: string) =>
+    apiFetch("/api/devin/model", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd, value }),
     }),
   devinCancel: (cwd: string | null) =>
     apiFetch("/api/devin/cancel", {

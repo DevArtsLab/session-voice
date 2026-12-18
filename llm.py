@@ -2,6 +2,7 @@ import ast
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 import httpx
@@ -27,9 +28,48 @@ def llm_providers_list():
     }
 
 
+_FREE_MODELS_TTL = 600
+_free_models_cache: tuple[float, list[str]] = (0.0, [])
+
+
+def _openrouter_free_models() -> list[str]:
+    global _free_models_cache
+    if time.time() - _free_models_cache[0] < _FREE_MODELS_TTL:
+        return _free_models_cache[1]
+    base = llm_providers_list()["openrouter"]["base"]
+    try:
+        r = httpx.get(f"{base}/models", timeout=8)
+        data = r.json().get("data", [])
+        free = []
+        for m in data:
+            if not isinstance(m, dict):
+                continue
+            model = m.get("id")
+            if not isinstance(model, str) or "toolcall" in model.lower():
+                continue
+            pricing = m.get("pricing") or {}
+            supported = m.get("supported_parameters") or []
+            modality = (m.get("architecture") or {}).get("modality") or ""
+            output_modality = modality.split("->", 1)[-1].split("+")
+            if (
+                pricing.get("prompt") == "0"
+                and pricing.get("completion") == "0"
+                and "tools" in supported
+                and "text" in output_modality
+            ):
+                free.append(model)
+        free.sort(key=lambda model: (model != "openrouter/free", model))
+    except Exception:
+        free = []
+    _free_models_cache = (time.time(), free)
+    return free
+
+
 def openrouter_models():
-    env = os.getenv("LLM_MODELS") or os.getenv("LLM_MODEL") or "openai/gpt-4o-mini"
-    return [m.strip() for m in env.split(",") if m.strip()]
+    env = os.getenv("LLM_MODELS") or os.getenv("LLM_MODEL")
+    if env:
+        return [m.strip() for m in env.split(",") if m.strip()]
+    return _openrouter_free_models() or ["openai/gpt-4o-mini"]
 
 
 def ollama_models():
@@ -39,6 +79,25 @@ def ollama_models():
         return [m["name"] for m in r.json().get("models", [])]
     except Exception:
         return []
+
+
+_OLLAMA_CAPS_TTL = 600
+_ollama_caps_cache: dict[str, tuple[float, frozenset | None]] = {}
+
+
+def ollama_capabilities(model: str) -> frozenset | None:
+    cached = _ollama_caps_cache.get(model)
+    if cached and time.time() - cached[0] < _OLLAMA_CAPS_TTL:
+        return cached[1]
+    host = llm_providers_list()["ollama"]["base"].removesuffix("/v1")
+    try:
+        r = httpx.post(f"{host}/api/show", json={"model": model}, timeout=2)
+        caps = r.json().get("capabilities")
+        result = frozenset(caps) if isinstance(caps, list) else None
+    except Exception:
+        result = None
+    _ollama_caps_cache[model] = (time.time(), result)
+    return result
 
 
 @router.get("/api/llm/providers", response_model=list[ProviderOut])
@@ -55,7 +114,11 @@ def llm_providers():
     ]
     running = ollama_models()
     if running:
-        out += [{"provider": "ollama", "model": m, "label": f"Ollama: {m}", "available": True} for m in running]
+        for m in running:
+            caps = ollama_capabilities(m)
+            tools = caps is None or "tools" in caps
+            label = f"Ollama: {m}" if tools else f"Ollama: {m} (no tool calling)"
+            out.append({"provider": "ollama", "model": m, "label": label, "available": tools})
     else:
         out.append(
             {
@@ -169,6 +232,7 @@ _SEARCH_SKIP_DIRS = {
     "venv",
     "__pycache__",
     ".next",
+    ".cloudflare",
     ".turbo",
     ".wrangler",
     ".playwright-mcp",
@@ -822,9 +886,63 @@ def _llm_tool_run(name: str, args: dict, base: Path) -> str:
         instruction = str(args.get("instruction", "")).strip()
         if not session or not instruction:
             return json.dumps({"error": "session and instruction required"})
-        item = _outbox_enqueue(session, instruction)
+        try:
+            item = _outbox_enqueue(session, instruction)
+        except HTTPException as e:
+            if e.status_code == 409:
+                return json.dumps(
+                    {
+                        "error": "duplicate rejected: identical instruction already sent or in flight recently; do not re-send it"
+                    }
+                )
+            raise
         return json.dumps({"queued": item["id"], "session": session, "note": "queued; runs after user approval"})
     return json.dumps({"error": f"unknown tool {name}"})
+
+
+def _ollama_tool_loop(cfg: dict, model: str, msgs: list[dict], base: Path) -> tuple[str, list[str]]:
+    host = cfg["base"].removesuffix("/v1")
+    actions: list[str] = []
+    for _ in range(LLM_TOOL_MAX_ROUNDS):
+        r = httpx.post(
+            f"{host}/api/chat",
+            json={
+                "model": model,
+                "stream": False,
+                "think": False,
+                "messages": msgs,
+                "tools": _LLM_TOOLS,
+            },
+            timeout=120,
+        )
+        if r.status_code != 200:
+            raise HTTPException(status_code=502, detail=r.text[:500])
+        try:
+            msg = r.json()["message"]
+        except (ValueError, KeyError, IndexError, TypeError):
+            raise HTTPException(status_code=502, detail=f"malformed ollama response: {r.text[:300]}")
+        calls = msg.get("tool_calls") or []
+        if not calls:
+            return (msg.get("content") or "").strip(), actions
+        msgs.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
+        for call in calls:
+            fn = call.get("function", {})
+            name = fn.get("name", "?")
+            raw_args = fn.get("arguments")
+            if isinstance(raw_args, str):
+                try:
+                    args = json.loads(raw_args or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+            else:
+                args = raw_args or {}
+            try:
+                result = _llm_tool_run(name, args, base)
+            except Exception as e:
+                result = json.dumps({"error": str(e)[:300]})
+            actions.append(name)
+            msgs.append({"role": "tool", "tool_name": name, "content": result})
+    raise HTTPException(status_code=502, detail="tool loop exceeded max rounds")
 
 
 def _llm_tool_loop(cfg: dict, model: str, msgs: list[dict], base: Path) -> tuple[str, list[str]]:
@@ -884,13 +1002,14 @@ def llm_chat(body: ChatIn):
         )
     msgs = [{"role": "system", "content": body.system}] + body.messages
     if body.tools:
-        if pid != "openrouter":
-            raise HTTPException(status_code=400, detail="tools only supported on openrouter")
         try:
             base = _llm_tool_path(body.cwd or ".", _repos_root())
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
-        reply, actions = _llm_tool_loop(cfg, model, msgs, base)
+        if pid == "ollama":
+            reply, actions = _ollama_tool_loop(cfg, model, msgs, base)
+        else:
+            reply, actions = _llm_tool_loop(cfg, model, msgs, base)
         return {"reply": reply, "model": model, "actions": actions}
     try:
         if pid == "ollama":

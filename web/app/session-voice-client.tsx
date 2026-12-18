@@ -1,6 +1,6 @@
 "use client";
 
-import { Info, Mic, MicOff } from "lucide-react";
+import { Info, Mic, MicOff, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import {
@@ -15,17 +15,17 @@ import {
   CardAction,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import PageHeader from "@/components/layout/page-header";
 import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -45,33 +45,63 @@ type TimingRow = { id: number; label: string; ms: number | null };
 let msgId = 0;
 let timingRowId = 0;
 
-const companionSystem = (s: Session) =>
-  `You are a calm, sharp reading companion. You turn long walls of text into a short spoken conversation.
+let promptsPromise: Promise<Record<string, string>> | null = null;
+const getPrompts = (): Promise<Record<string, string>> => {
+  if (!promptsPromise)
+    promptsPromise = import("@/lib/browser-voice.js")
+      .then((b) => b.apiFetch("/api/prompts"))
+      .then(async (r: Response) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return (await r.json()) as Record<string, string>;
+      })
+      .catch((e: unknown) => {
+        promptsPromise = null;
+        throw e;
+      });
+  return promptsPromise;
+};
+const fillPrompt = (t: string, vars: Record<string, string>) =>
+  t.replace(/(?<!\{)\{(\w+)\}(?!\})/g, (m, k) => vars[k] ?? m);
 
-Tone: conversational, plain English, no jargon. Short turns: 2-3 sentences max unless the user asks for detail. No lists longer than 4 items spoken at once.
-
-Goal: open with ONE sentence on what this session is actually about, then ask what the user wants from it. No topic menus, no offers unless the user asks.
-
-Rules: the session text is a transcript snapshot, chronological top to bottom. Work described as planned or future may already be done; do not present old plans as pending tasks. If asked about current state, say what you know rather than guessing.
-
-Tools: you are read-only. list_files browses directories, search_files finds text across the workspace by regex, read_file reads files and pages long ones via start_line. When the user asks about a folder, repo, or where something lives, call list_files or search_files first instead of asking for exact paths. For ANY file change or command, hand it to the Devin coding agent with send_instruction and say it is queued awaiting approval, never that it ran. When the user asks what happened to an instruction, call outbox_status and report its status and Devin's reply. If no tool was called, do not claim an action happened.
-
-Session title: ${s.title}
-
-Session content:
-${s.text}`;
-
-const VOICE_PREAMBLE = `This is a live voice conversation. Rules for every reply you give: plain spoken English, at most 3 sentences unless I ask for detail, no markdown or code blocks (describe code in words), one short line about what you are doing before starting long work, and if I ask you to change code actually do it with your tools. Reply "ready" to confirm.`;
+const speechPathTokens = (text: string) =>
+  text
+    .split(/(\s+)/)
+    .map((part) => {
+      if (!part.includes("/")) return part;
+      let end = part.length;
+      while (end > 0 && ".,!?;:".includes(part.charAt(end - 1))) end--;
+      const trailing = part.slice(end);
+      const core = part.slice(0, end);
+      const pieces = core.split("/");
+      const tail = pieces[pieces.length - 1];
+      const valid = pieces.every(
+        (piece, index) => /^[\w.-]+$/.test(piece) || (index === 0 && piece === ""),
+      );
+      const plainEnglishSlash =
+        pieces.length === 2 && !core.startsWith("/") && !tail.includes(".");
+      if (!valid || !tail || plainEnglishSlash) return part;
+      return `${tail}${trailing}`;
+    })
+    .join("");
 
 const forSpeech = (t: string) =>
-  (t || "")
-    .replace(/```[^`]*```/g, " code block omitted. ")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/\[([^\[\]()]*)\]\(([^()]*)\)/g, "$1")
-    .replace(/[#*_>|]/g, " ");
+  speechPathTokens(
+    (t || "")
+      .replace(/```[\s\S]*?```/g, " code block omitted. ")
+      .replace(/`([^`]*)`/g, "$1")
+      .replace(/\[([^\[\]()]*)\]\(([^()]*)\)/g, "$1")
+      .replace(/https?:\/\/\S+/g, "link"),
+  )
+    .replace(/^[ \t]*(?:[-*+]|\d+\.)[ \t]+/gm, "")
+    .replace(/[#*_>|]/g, " ")
+    .replace(/;/g, ", ")
+    .replace(/:\s/g, ", ")
+    .replace(/\s{2,}/g, " ");
 
 const pathTail = (path: string | null | undefined) =>
   (path || "").split(/[\\/]/).filter(Boolean).pop() || path || "?";
+
+const NEW_DISCUSSION_ID = "__new__";
 
 export default function SessionVoiceClient() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -80,10 +110,11 @@ export default function SessionVoiceClient() {
     "listening" | "speaking" | "busy" | null
   >(null);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [readerSessionId, setReaderSessionId] = useState("");
+  const [agent, setAgent] = useState<"devin" | "assistant" | "elevenlabs">("devin");
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [workdirs, setWorkdirs] = useState<Workdir[]>([]);
   const [devinCwd, setDevinCwd] = useState("");
-  const [devinStatus, setDevinStatus] = useState<string | null>(null);
   const [devinText, setDevinText] = useState("");
   const [providers, setProviders] = useState<Provider[]>([]);
   const [engine, setEngine] = useState("");
@@ -93,12 +124,20 @@ export default function SessionVoiceClient() {
   const [saveDisabled, setSaveDisabled] = useState(true);
   const [devinVoiceActive, setDevinVoiceActive] = useState(false);
   const [resumeOffer, setResumeOffer] = useState(false);
-  const [speakReplies, setSpeakReplies] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [newText, setNewText] = useState("");
+  const [voiceName, setVoiceName] = useState("auto");
+  const [autoVoiceName, setAutoVoiceName] = useState("");
+  const [voiceList, setVoiceList] = useState<
+    { uri: string; name: string; lang: string; local: boolean }[]
+  >([]);
   const [sendingOutbox, setSendingOutbox] = useState<string | null>(null);
   const [micMuted, setMicMuted] = useState(false);
+  const [voiceMuted, setVoiceMuted] = useState(false);
   const [devinBusy, setDevinBusy] = useState(false);
+  const [devinModelInfo, setDevinModelInfo] = useState<{
+    current: string | null;
+    name: string | null;
+    options: { value: string; name: string }[];
+  }>({ current: null, name: null, options: [] });
   const [devinTimings, setDevinTimings] = useState<TimingRow[]>([]);
 
   const bvRef = useRef<any>(null);
@@ -108,12 +147,14 @@ export default function SessionVoiceClient() {
   const conversationRef = useRef<any>(null);
   const browserRunningRef = useRef(false);
   const devinVoiceActiveRef = useRef(false);
-  const speakRepliesRef = useRef(false);
   const convSavedRef = useRef(true);
   const convPathRef = useRef<string | null>(null);
   const convTitleRef = useRef<string | null>(null);
   const convStartRef = useRef(0);
   const micMutedRef = useRef(false);
+  const typedQueueRef = useRef<string[]>([]);
+  const outboxSeenRef = useRef<Record<string, string>>({});
+  const voiceMutedRef = useRef(voiceMuted);
   const activeDevinCwdRef = useRef<string | null>(null);
   const devinBusyRef = useRef(false);
 
@@ -183,11 +224,37 @@ export default function SessionVoiceClient() {
   }
 
   async function loadOutbox() {
-    setOutbox(await api.outbox());
+    const items = await api.outbox();
+    setOutbox(items);
+    const seen = outboxSeenRef.current;
+    for (const item of items) {
+      const prev = seen[item.id];
+      seen[item.id] = item.status;
+      if (prev === item.status) continue;
+      if (item.status !== "sent" && item.status !== "failed") continue;
+      if (prev !== "approved" && prev !== "processing") continue;
+      const outcome =
+        item.status === "sent"
+          ? `The instruction you queued for ${item.session || "the repo"} is done. Devin replied: ${item.reply || "(no reply text)"}`
+          : `The instruction you queued for ${item.session || "the repo"} failed: ${item.error || "unknown error"}`;
+      if (!browserRunningRef.current) log("Tools", outcome);
+      try {
+        conversationRef.current?.sendContextualUpdate?.(outcome);
+      } catch {}
+      if (browserRunningRef.current) {
+        typedQueueRef.current.push(
+          `[system notification, not a user request - report it in one short sentence and never re-send instructions] ${outcome}`,
+        );
+        bvRef.current?.stopListening?.();
+      }
+    }
+    for (const id of Object.keys(seen))
+      if (!items.some((x) => x.id === id)) delete seen[id];
   }
 
   function stopBrowserVoice() {
     browserRunningRef.current = false;
+    typedQueueRef.current = [];
     clearLive();
     bvRef.current?.stopAll();
   }
@@ -220,10 +287,17 @@ export default function SessionVoiceClient() {
     let reply = opening;
     while (browserRunningRef.current) {
       log("Agent", reply);
-      setStatus("Speaking...");
-      await b.speak(forSpeech(reply));
+      if (!voiceMutedRef.current) {
+        setStatus("Speaking...");
+        await b.speak(forSpeech(reply));
+      }
       let heard: string | null = null;
       while (browserRunningRef.current && !heard) {
+        const queued = typedQueueRef.current.shift();
+        if (queued) {
+          heard = queued;
+          break;
+        }
         if (micMutedRef.current) {
           setStatus("Listening... (mic muted)");
           await new Promise((r) => setTimeout(r, 250));
@@ -238,13 +312,16 @@ export default function SessionVoiceClient() {
             },
           });
         } catch (e) {
-          if (e !== "no-speech" && e !== "aborted")
+          if (e !== "no-speech" && e !== "aborted") {
             setStatus(`Mic error: ${e}, retrying...`);
+            await new Promise((r) => setTimeout(r, 500));
+          }
         }
       }
       clearLive();
       if (!browserRunningRef.current) break;
-      log("You", heard!);
+      const systemNotice = heard!.startsWith("[system notification");
+      log(systemNotice ? "System" : "You", heard!);
       setStatus("Thinking...");
       const out = await send(heard!);
       reply = typeof out === "string" ? out : out.reply;
@@ -263,8 +340,11 @@ export default function SessionVoiceClient() {
       return;
     }
     const brain = currentBrain();
-    if (brain.provider !== "openrouter") {
-      setStatus("Pick an OpenRouter model in the brain dropdown for voice coding.");
+    const brainAvailable = providers.some(
+      (p) => p.available && p.provider === brain.provider && p.model === brain.model,
+    );
+    if (!brainAvailable) {
+      setStatus("Pick an available assistant model first.");
       return;
     }
     const cwd = devinCwdRef.current;
@@ -274,20 +354,23 @@ export default function SessionVoiceClient() {
       return;
     }
     const repoName = cwd.split("/").filter(Boolean).pop() || cwd;
+    let system: string;
+    try {
+      system = fillPrompt((await getPrompts()).voice_code_system, {
+        cwd,
+        repo_name: repoName,
+      });
+    } catch (e: any) {
+      setStatus(`Error: ${e?.message || e}`);
+      return;
+    }
     browserRunningRef.current = true;
     setEndVisible(true);
     convTitleRef.current = `voice code ${repoName}`;
     convPathRef.current = null;
     convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
-    const system = `You are a coding agent in a live voice conversation.
-
-Working directory: ${cwd} (repo: ${repoName}). Paths for read_file and write_file are relative to this repo unless absolute.
-
-Rules for every reply: plain spoken English, at most 3 sentences, no markdown or code blocks, describe code in words, one short line about what you are doing before long work.
-
-Tools: you are read-only. list_files browses directories, search_files finds text by regex, read_file reads files and pages long ones via start_line. For ANY file change or command, call send_instruction with session "${repoName}" and say it is queued awaiting approval, never that it ran. When asked what happened to an instruction, call outbox_status and report status and reply. Never claim an action you did not perform via a tool.`;
-    const opts = { ...brain, tools: true, cwd };
     const messages: { role: string; content: string }[] = [];
+    const talkOptions = () => ({ ...currentBrain(), tools: true, cwd });
     try {
       const opening = await b.ask(
         system,
@@ -297,12 +380,12 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
             content: `Say ready and name the repo you are working in (${repoName}).`,
           },
         ],
-        opts,
+        { ...brain, cwd },
       );
       messages.push({ role: "assistant", content: opening });
       await voiceLoop(opening, async (heard) => {
         messages.push({ role: "user", content: heard });
-        const r = await b.ask(system, messages, opts);
+        const r = await b.ask(system, messages, talkOptions());
         messages.push({ role: "assistant", content: r });
         return r;
       });
@@ -313,7 +396,7 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
     setEndVisible(false);
   }
 
-  async function startBrowserConversation(session: Session) {
+  async function startBrowserConversation(session: Session, seed?: string) {
     const b = await bv();
     if (conversationRef.current) await conversationRef.current.endSession();
     stopBrowserVoice();
@@ -323,13 +406,27 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
       );
       return;
     }
+    let system: string;
+    try {
+      system = fillPrompt((await getPrompts()).companion_system, {
+        session_title: session.title,
+        session_text: session.text,
+      });
+    } catch (e: any) {
+      setStatus(`Error: ${e?.message || e}`);
+      return;
+    }
     browserRunningRef.current = true;
     setEndVisible(true);
+    setReaderSessionId(session.id);
     convTitleRef.current = session.title;
     convPathRef.current = null;
     convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
-    const system = companionSystem(session);
     const messages: { role: string; content: string }[] = [];
+    if (seed) {
+      messages.push({ role: "user", content: seed });
+      log("You", seed);
+    }
     const brainLabel =
       providers.find((p) => `${p.provider}|${p.model}` === brain)?.label || "?";
     setStatus(`Thinking... (${brainLabel})`);
@@ -340,7 +437,7 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
           {
             role: "user",
             content:
-              "In one sentence, what is this session about? Then ask what I want to dig into.",
+              "In one sentence, say what this session is about, then wait for my request.",
           },
         ],
         currentBrain(),
@@ -351,7 +448,7 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
         const options = currentBrain();
         const r = await b.ask(system, messages, {
           ...options,
-          tools: options.provider === "openrouter",
+          tools: true,
         });
         messages.push({ role: "assistant", content: r });
         return r;
@@ -377,7 +474,10 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
     setDevinBusy(true);
     const clientStarted = performance.now();
     try {
-      const res = await api.devinChat(text, cwd);
+      const out = voiceMutedRef.current
+        ? `${text}\n\n(Voice output is muted: do the work, then reply with at most one short confirmation line. No report, no summary, no bullets.)`
+        : text;
+      const res = await api.devinChat(out, cwd);
       const clientMs = Math.round(performance.now() - clientStarted);
       const d: any = await res.json();
       if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
@@ -427,10 +527,89 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
     if (on) bvRef.current?.stopListening?.();
   }
 
+  function toggleVoiceMute() {
+    const on = !voiceMutedRef.current;
+    voiceMutedRef.current = on;
+    setVoiceMuted(on);
+    localStorage.setItem("sessionVoice.voiceMuted", on ? "1" : "0");
+    if (on) window.speechSynthesis?.cancel();
+  }
+
   const setDevinTalkActive = (on: boolean) => {
     devinVoiceActiveRef.current = on;
     setDevinVoiceActive(on);
   };
+
+  const DEVIN_MODEL_KEY = "session-voice:devin-model";
+  const devinModelKey = (cwd: string | null) => `${DEVIN_MODEL_KEY}:${cwd || ""}`;
+
+  async function loadDevinModel(cwd = devinCwdRef.current) {
+    try {
+      const res = await api.devinModel(cwd);
+      if (!res.ok) return;
+      const info: any = await res.json();
+      if (!info.current) {
+        const want = localStorage.getItem(devinModelKey(cwd));
+        if (want && info.options?.some((o: { value: string }) => o.value === want))
+          info.current = want;
+      }
+      setDevinModelInfo(info);
+    } catch {}
+  }
+
+  async function applyStoredDevinModel(cwd = devinCwdRef.current) {
+    const want = localStorage.getItem(devinModelKey(cwd));
+    if (!want) return;
+    try {
+      const res = await api.devinModel(cwd);
+      if (!res.ok) return;
+      const info: any = await res.json();
+      if (info.current === want) return;
+      if (!info.options?.some((o: { value: string }) => o.value === want)) return;
+      await api.setDevinModel(cwd, want);
+    } catch {}
+  }
+
+  async function onNewDevinSession() {
+    if (
+      !confirm(
+        "Start a fresh Devin session in this repo? The current one stays in Devin's history but this repo unlinks from it.",
+      )
+    )
+      return;
+    try {
+      setStatus("Starting fresh session...");
+      const res = await api.devinSessionNew(devinCwdRef.current);
+      if (!res.ok) {
+        const d: any = await res.json().catch(() => ({}));
+        setStatus(`New session failed: ${d.detail || res.status}`);
+        return;
+      }
+      setStatus("Fresh session ready.");
+      void loadDevinModel();
+      void api
+        .workdirs()
+        .then(setWorkdirs)
+        .catch(() => {});
+    } catch (e: any) {
+      setStatus(`New session failed: ${e?.message || e}`);
+    }
+  }
+
+  async function onDevinModelChange(value: string) {
+    localStorage.setItem(devinModelKey(devinCwdRef.current), value);
+    setDevinModelInfo((i) => ({ ...i, current: value }));
+    try {
+      const res = await api.setDevinModel(devinCwdRef.current, value);
+      if (!res.ok && res.status !== 409) {
+        const d: any = await res.json().catch(() => ({}));
+        setStatus(`Model change failed: ${d.detail || res.status}`);
+      }
+    } catch (e: any) {
+      setStatus(`Model change failed: ${e?.message || e}`);
+    }
+    void loadDevinModel();
+  }
 
   const ensureDevin = async () => {
     const cwd = devinCwdRef.current;
@@ -440,31 +619,13 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
     const d: any = await res.json();
     if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
     recordDevinTimings([{ label: "ensure Devin session", ms }]);
-    showDevinStatus(d);
+    await applyStoredDevinModel(cwd);
+    void loadDevinModel(cwd);
     return d.cwd;
   };
 
   const devinCwdRef = useRef(devinCwd);
   devinCwdRef.current = devinCwd;
-
-  const showDevinStatus = (d: any) => {
-    const verb = d.resumed ? "Resumed" : "Connected";
-    setDevinStatus(
-      d.model
-        ? `${verb}: ${d.sessionId} - ${d.model} - ${d.cwd}`
-        : `${verb}: ${d.sessionId} @ ${d.cwd}`,
-    );
-  };
-
-  async function loadDevinStatus() {
-    try {
-      const list = await api.devinStatus();
-      const live =
-        list.find((x) => x.alive && x.cwd === devinCwdRef.current) ||
-        list.find((x) => x.alive);
-      if (live) showDevinStatus(live);
-    } catch {}
-  }
 
   useEffect(() => {
     const onVis = () => {
@@ -515,7 +676,7 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
         kickoff = { reply: "Welcome back. What next?" };
       } else {
         setStatus("Briefing Devin...");
-        await devinChat(VOICE_PREAMBLE, cwd);
+        await devinChat((await getPrompts()).voice_preamble, cwd);
         kickoff = await devinChat(
           "Say hi and ask what I want to work on. Keep it to one or two spoken sentences.",
           cwd,
@@ -535,6 +696,37 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
     setEndVisible(false);
   }
 
+  async function onSend() {
+    const text = devinText.trim();
+    if (!text) return;
+    if (agent === "devin") return sendDevinText();
+    if (agent === "elevenlabs" && conversationRef.current) {
+      setDevinText("");
+      log("You", text);
+      conversationRef.current.sendUserMessage?.(text);
+      return;
+    }
+    if (browserRunningRef.current) {
+      setDevinText("");
+      typedQueueRef.current.push(text);
+      bvRef.current?.stopListening?.();
+      return;
+    }
+    setDevinText("");
+    try {
+      setStatus("Generating title...");
+      const title = await autoTitle(text);
+      const res = await api.createSession(title, text);
+      const session: Session = await res.json();
+      void loadSessions();
+      setStatus("");
+      if (agent === "elevenlabs") return startConversation(session);
+      return startBrowserConversation(session);
+    } catch (e: any) {
+      setStatus(`Error: ${e?.message || e}`);
+    }
+  }
+
   async function sendDevinText() {
     const text = devinText.trim();
     if (!text) return;
@@ -546,10 +738,10 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
       const out = await devinChat(text, await ensureDevin());
       log("Agent", out.reply || "(done, no reply text)");
       if (out.activity?.length) log("Tools", out.activity.join(" | "));
-      if (speakRepliesRef.current && out.reply) {
+      if (out.reply && window.speechSynthesis && !voiceMutedRef.current) {
         const b = await bv();
         const err = await b.speak(forSpeech(out.reply));
-        if (err) {
+        if (err && err !== "no-tts") {
           setStatus(`Speech blocked (${err}) - tap the reply to hear it.`);
         }
       }
@@ -558,19 +750,6 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
       return;
     }
     setStatus("");
-  }
-
-  async function toggleSpeakReplies() {
-    const b = await bv();
-    if (!window.speechSynthesis) {
-      setStatus("This browser has no speech synthesis.");
-      return;
-    }
-    const on = !speakRepliesRef.current;
-    speakRepliesRef.current = on;
-    setSpeakReplies(on);
-    if (on) await b.speak("Voice replies on");
-    else speechSynthesis.cancel();
   }
 
   async function startConversation(session: Session) {
@@ -621,6 +800,7 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
           send_instruction: async ({ session, instruction }: any) => {
             const res = await api.instructions(session, instruction);
             const item: any = await res.json();
+            if (!res.ok) return { status: "error", error: item.detail || `HTTP ${res.status}` };
             log("Tool", `queued instruction ${item.id}`);
             return { status: item.status, id: item.id };
           },
@@ -664,24 +844,10 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
     else setStatus("Ended");
   }
 
-  async function addSession() {
-    let title = newTitle.trim();
-    const text = newText.trim();
-    if (!text) return;
-    if (!title) {
-      setStatus("Generating title...");
-      title = await autoTitle(text);
-      setStatus("");
-    }
-    await api.createSession(title, text);
-    setNewTitle("");
-    setNewText("");
-    void loadSessions();
-  }
-
   async function deleteSession(s: Session) {
     if (!confirm(`Delete "${s.title}"?`)) return;
     await api.deleteSession(s.id);
+    if (readerSessionId === s.id) setReaderSessionId("");
     void loadSessions();
   }
 
@@ -702,10 +868,20 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
   const DEVIN_CWD_KEY = "session-voice:devin-cwd";
 
   useEffect(() => {
+    voiceMutedRef.current = localStorage.getItem("sessionVoice.voiceMuted") === "1";
+    setVoiceMuted(voiceMutedRef.current);
     let mounted = true;
+    let offVoices: (() => void) | null = null;
     void (async () => {
       const b = await bv();
       if (!mounted) return;
+      setVoiceList(b.listVoices());
+      setVoiceName(b.getVoiceName() || "auto");
+      setAutoVoiceName(b.voiceInfo()?.picked?.name || "");
+      offVoices = b.onVoicesChanged(() => {
+        setVoiceList(b.listVoices());
+        setAutoVoiceName(b.voiceInfo()?.picked?.name || "");
+      });
       let elevenUsable = true;
       try {
         const q = await api.quota();
@@ -722,6 +898,18 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
       setProviders(ps);
       const usable = (v: string | null) =>
         ps.some((x: Provider) => x.provider === v && x.available);
+      const savedBrain = localStorage.getItem(BRAIN_KEY);
+      const brainOk = ps.some(
+        (p: Provider) => p.available && `${p.provider}|${p.model}` === savedBrain,
+      );
+      const firstBrain = ps.find((p: Provider) => p.available);
+      const initialBrain = brainOk
+        ? savedBrain!
+        : firstBrain
+          ? `${firstBrain.provider}|${firstBrain.model}`
+          : "";
+      setBrain(initialBrain);
+      const brainProvider = initialBrain.split("|")[0];
       const savedEngine = localStorage.getItem(ENGINE_KEY);
       const engineOptions = [
         "elevenlabs",
@@ -730,77 +918,134 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
       const engineUsable = (v: string | null) =>
         v === "elevenlabs" ? elevenUsable : usable(v);
       const firstUsable = engineOptions.find(engineUsable);
-      const eng = engineUsable(savedEngine)
-        ? savedEngine!
-        : (firstUsable ?? "elevenlabs");
+      const eng =
+        brainProvider ||
+        (engineUsable(savedEngine) ? savedEngine! : (firstUsable ?? "elevenlabs"));
       setEngine(eng);
-      const savedBrain = localStorage.getItem(BRAIN_KEY);
-      const brainOk = ps.some(
-        (p: Provider) =>
-          p.available &&
-          `${p.provider}|${p.model}` === savedBrain &&
-          p.provider === eng,
-      );
-      const firstBrain = ps.find((p: Provider) => p.available && p.provider === eng);
-      setBrain(
-        brainOk
-          ? savedBrain!
-          : firstBrain
-            ? `${firstBrain.provider}|${firstBrain.model}`
-            : "",
-      );
       const dirs = await api.workdirs();
       if (!mounted) return;
       setWorkdirs(dirs);
       const savedCwd = localStorage.getItem(DEVIN_CWD_KEY);
-      if (savedCwd && dirs.some((d: Workdir) => d.path === savedCwd))
-        setDevinCwd(savedCwd);
-      else {
+      let initialCwd = "";
+      if (savedCwd && dirs.some((d: Workdir) => d.path === savedCwd)) {
+        initialCwd = savedCwd;
+      } else {
         const fallback = dirs.find((d) => d.current) ?? dirs[0];
-        if (fallback) setDevinCwd(fallback.path);
+        initialCwd = fallback?.path || "";
       }
+      if (initialCwd) setDevinCwd(initialCwd);
       void loadSessions();
       void loadOutbox();
-      void loadDevinStatus();
+      void loadDevinModel(initialCwd);
     })();
     const t = setInterval(() => void loadOutbox(), 5000);
     return () => {
       mounted = false;
       clearInterval(t);
+      offVoices?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const onEngineChange = (v: string) => {
-    setEngine(v);
-    localStorage.setItem(ENGINE_KEY, v);
-    const saved = localStorage.getItem(BRAIN_KEY);
-    const ok = providers.some(
-      (p) => p.available && `${p.provider}|${p.model}` === saved && p.provider === v,
-    );
-    const first = providers.find((p) => p.available && p.provider === v);
-    setBrain(ok ? saved! : first ? `${first.provider}|${first.model}` : "");
-  };
   const onBrainChange = (v: string) => {
     setBrain(v);
     localStorage.setItem(BRAIN_KEY, v);
   };
+  const onAgentChange = (v: string) => {
+    if (v !== "devin" && v !== "assistant" && v !== "elevenlabs") return;
+    setAgent(v);
+    const eng =
+      v === "elevenlabs"
+        ? "elevenlabs"
+        : v === "assistant"
+          ? brain.split("|")[0]
+          : engine;
+    if (v !== "devin" && eng && eng !== engine) {
+      setEngine(eng);
+      localStorage.setItem(ENGINE_KEY, eng);
+    }
+  };
+  async function startVoiceSeededDiscussion() {
+    const b = await bv();
+    if (!b.SpeechRecognition || !window.speechSynthesis) {
+      setStatus(
+        "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).",
+      );
+      return;
+    }
+    const brain = currentBrain();
+    const brainAvailable = providers.some(
+      (p) => p.available && p.provider === brain.provider && p.model === brain.model,
+    );
+    if (!brainAvailable) {
+      setStatus("Pick an available assistant model first.");
+      return;
+    }
+    browserRunningRef.current = true;
+    setEndVisible(true);
+    setStatus("Listening for your first message...");
+    let heard: string;
+    try {
+      heard = await b.listen({
+        onInterim: (t: string) => {
+          setStatus("Listening...");
+          logLive("You", t);
+        },
+      });
+    } catch (e) {
+      clearLive();
+      if (!browserRunningRef.current) return;
+      browserRunningRef.current = false;
+      setEndVisible(false);
+      setStatus(e === "no-speech" ? "No speech heard, try again." : `Mic error: ${e}`);
+      return;
+    }
+    clearLive();
+    if (!browserRunningRef.current) return;
+    if (!heard.trim()) {
+      browserRunningRef.current = false;
+      setEndVisible(false);
+      setStatus("No speech heard, try again.");
+      return;
+    }
+    try {
+      setStatus("Generating title...");
+      const title = await autoTitle(heard);
+      const res = await api.createSession(title, heard);
+      const data: any = await res.json();
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      void loadSessions();
+      setStatus("");
+      return startBrowserConversation(data, heard);
+    } catch (e: any) {
+      browserRunningRef.current = false;
+      setEndVisible(false);
+      setStatus(`Error: ${e?.message || e}`);
+    }
+  }
 
-  const engineOptions = [
-    {
-      value: "elevenlabs",
-      label: elevenBlocked ? `ElevenLabs ${elevenBlocked}` : "ElevenLabs",
-      disabled: !!elevenBlocked,
-    },
-    ...[...new Set(providers.map((p) => p.provider))].map((p) => ({
-      value: p,
-      label: p === "openrouter" ? "OpenRouter" : p === "ollama" ? "Ollama" : p,
-      disabled: !providers.some((x) => x.provider === p && x.available),
-    })),
-  ];
-  const brainOptions = providers.filter((p) => p.provider === engine);
-  const brainDisabled =
-    engine === "elevenlabs" || !brainOptions.some((p) => p.available);
+  const onStart = () => {
+    if (agent === "devin") return startDevinConversation(resumeOffer);
+    if (agent === "assistant" && readerSessionId === NEW_DISCUSSION_ID)
+      return startVoiceSeededDiscussion();
+    const sel = sessions.find((x) => x.id === readerSessionId);
+    if (agent === "elevenlabs") {
+      if (!sel) return setStatus("Pick a saved session first.");
+      return startConversation(sel);
+    }
+    if (sel) return startBrowserConversation(sel);
+    return startCodeConversation();
+  };
+
+  const onSharedBrainChange = (v: string) => {
+    onBrainChange(v);
+    const prov = v.split("|")[0];
+    if (engine !== "elevenlabs" && prov !== engine) {
+      setEngine(prov);
+      localStorage.setItem(ENGINE_KEY, prov);
+    }
+  };
+
   const selectedWorkdir = workdirs.find((d) => d.path === devinCwd);
   const voiceCodeBlocked = !selectedWorkdir?.voiceCode;
 
@@ -822,130 +1067,274 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
 
       <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6">
         <Card>
-          <CardHeader>
-            <CardTitle>Talk to Devin</CardTitle>
-            <CardDescription>
-              Start a voice conversation with a Devin coding session. Devin itself is
-              the brain and can read and edit code in the repo you pick.
-            </CardDescription>
-          </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
-              <Label id="repo-label">Repo for Devin to work in</Label>
-              <Select
-                value={devinCwd}
-                onValueChange={(v) => {
-                  if (!v) return;
-                  setDevinCwd(v);
-                  localStorage.setItem(DEVIN_CWD_KEY, v);
-                  void loadDevinStatus();
-                }}
-              >
-                <SelectTrigger className="w-full" aria-labelledby="repo-label">
-                  <SelectValue placeholder="Pick a repo" />
-                </SelectTrigger>
-                <SelectContent position="popper" className="max-h-80">
-                  {workdirs.map((d) => (
-                    <SelectItem key={d.path} value={d.path}>
-                      {d.name}
-                      {d.current ? " (this project)" : ""}
-                      {d.sessionId ? ` - resumes ${d.sessionId}` : ""}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {agent === "elevenlabs" ? (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label id="ctx-label">Saved session to discuss</Label>
+                    {sessions.find((x) => x.id === readerSessionId) && (
+                      <button
+                        type="button"
+                        className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                        title="Delete the selected session"
+                        onClick={() => {
+                          const sel = sessions.find((x) => x.id === readerSessionId);
+                          if (sel) void deleteSession(sel);
+                        }}
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                  <Select
+                    value={readerSessionId}
+                    onValueChange={(v) => v != null && setReaderSessionId(v)}
+                    disabled={sessions.length === 0}
+                  >
+                    <SelectTrigger className="w-full" aria-labelledby="ctx-label">
+                      <SelectValue placeholder="No saved sessions" />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-h-80">
+                      {sessions.map((x) => (
+                        <SelectItem key={x.id} value={x.id}>
+                          {x.title}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </>
+              ) : agent === "assistant" ? (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label id="ctx2-label">Repo or session to work on</Label>
+                    {sessions.find((x) => x.id === readerSessionId) && (
+                      <button
+                        type="button"
+                        className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                        title="Delete the selected session"
+                        onClick={() => {
+                          const sel = sessions.find((x) => x.id === readerSessionId);
+                          if (sel) void deleteSession(sel);
+                        }}
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                  <Select
+                    value={
+                      readerSessionId
+                        ? `session:${readerSessionId}`
+                        : `repo:${devinCwd}`
+                    }
+                    onValueChange={(v) => {
+                      if (!v) return;
+                      if (v.startsWith("session:")) {
+                        setReaderSessionId(v.slice("session:".length));
+                      } else if (v.startsWith("repo:")) {
+                        const path = v.slice("repo:".length);
+                        setReaderSessionId("");
+                        setDevinCwd(path);
+                        localStorage.setItem(DEVIN_CWD_KEY, path);
+                        void loadDevinModel(path);
+                      }
+                    }}
+                  >
+                    <SelectTrigger className="w-full" aria-labelledby="ctx2-label">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-h-80">
+                      <SelectGroup>
+                        <SelectLabel>New</SelectLabel>
+                        <SelectItem value={`session:${NEW_DISCUSSION_ID}`}>
+                          New voice discussion
+                        </SelectItem>
+                      </SelectGroup>
+                      <SelectGroup>
+                        <SelectLabel>Repos</SelectLabel>
+                        {workdirs.map((d) => (
+                          <SelectItem key={d.path} value={`repo:${d.path}`}>
+                            {d.name}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                      {sessions.length > 0 && (
+                        <SelectGroup>
+                          <SelectLabel>Saved sessions</SelectLabel>
+                          {sessions.map((x) => (
+                            <SelectItem key={x.id} value={`session:${x.id}`}>
+                              {x.title}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      )}
+                    </SelectContent>
+                  </Select>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label id="repo-label">Repo to work in</Label>
+                    {agent === "devin" &&
+                      workdirs.find((d) => d.path === devinCwd)?.sessionId && (
+                        <button
+                          type="button"
+                          className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                          title="Forget the linked session and start the next conversation fresh"
+                          onClick={() => void onNewDevinSession()}
+                        >
+                          New session
+                        </button>
+                      )}
+                  </div>
+                  <Select
+                    value={devinCwd}
+                    onValueChange={(v) => {
+                      if (!v) return;
+                      setDevinCwd(v);
+                      localStorage.setItem(DEVIN_CWD_KEY, v);
+                      void loadDevinModel(v);
+                    }}
+                  >
+                    <SelectTrigger className="w-full" aria-labelledby="repo-label">
+                      <SelectValue placeholder="Pick a repo" />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-h-80">
+                      {workdirs.map((d) => (
+                        <SelectItem key={d.path} value={d.path}>
+                          {d.name}
+                          {d.current ? " (this project)" : ""}
+                          {d.sessionId ? ` - resumes ${d.sessionId}` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </>
+              )}
             </div>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <Button
-                className="sm:shrink-0"
-                title="Talk hands-free with the Devin agent in the repo selected above"
-                onClick={() => startDevinConversation(resumeOffer)}
-                variant={devinVoiceActive ? "secondary" : "default"}
-              >
-                {resumeOffer
-                  ? "Resume voice chat"
-                  : devinVoiceActive
-                    ? "Stop voice chat"
-                    : "Start voice chat"}
-              </Button>
-              <Button
-                className="sm:shrink-0"
-                variant="outline"
-                title={
-                  voiceCodeBlocked
-                    ? "Voice code requires a repo inside SESSION_VOICE_REPOS_ROOT"
-                    : "Talk and edit this repo with the OpenRouter brain picked below"
-                }
-                disabled={voiceCodeBlocked}
-                onClick={() => startCodeConversation()}
-              >
-                Voice code
-              </Button>
-              <div className="flex min-w-0 flex-1 gap-2">
-                <Input
-                  className="min-w-0 flex-1"
-                  placeholder="type or dictate, then Enter or Send"
-                  value={devinText}
-                  disabled={devinBusy}
-                  onChange={(e) => setDevinText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void sendDevinText();
-                  }}
-                />
-                <Button
-                  variant="outline"
-                  title="Send the typed or dictated text to Devin"
-                  disabled={devinBusy}
-                  onClick={sendDevinText}
+              <Select value={agent} onValueChange={onAgentChange}>
+                <SelectTrigger
+                  className="w-full sm:w-44"
+                  title="Agent the Start button talks to"
                 >
-                  Send
-                </Button>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {devinBusy && (
-                  <Button
-                    variant="destructive"
-                    title="Cancel the in-flight Devin turn"
-                    onClick={cancelDevin}
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="devin">Devin</SelectItem>
+                  <SelectItem value="assistant">Assistant model</SelectItem>
+                  <SelectItem value="elevenlabs" disabled={!!elevenBlocked}>
+                    ElevenLabs
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              {agent === "devin" && (
+                <Select
+                  value={devinModelInfo.current ?? ""}
+                  onValueChange={(v) => v && void onDevinModelChange(v)}
+                  disabled={devinModelInfo.options.length === 0}
+                >
+                  <SelectTrigger
+                    className="w-full sm:flex-1"
+                    title="Model Devin runs in this repo - loads once a session exists"
                   >
-                    Cancel turn
-                  </Button>
-                )}
-                <Button
-                  variant={speakReplies ? "secondary" : "outline"}
-                  title="Read Devin's replies aloud through the browser voice"
-                  onClick={toggleSpeakReplies}
+                    <SelectValue placeholder={devinModelInfo.name || "Devin model"} />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className="max-h-80">
+                    {devinModelInfo.options.map((o) => (
+                      <SelectItem key={o.value} value={o.value}>
+                        {o.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              {agent === "assistant" && (
+                <Select
+                  value={brain}
+                  onValueChange={(v) => v && onSharedBrainChange(v)}
+                  onOpenChange={(open) => {
+                    if (open)
+                      void api
+                        .providers()
+                        .then(setProviders)
+                        .catch(() => {});
+                  }}
+                  disabled={!providers.some((p) => p.available)}
                 >
-                  Speak replies
+                  <SelectTrigger
+                    className="w-full sm:flex-1"
+                    title="Model answering for the assistant - not Devin"
+                  >
+                    <SelectValue placeholder="Model" />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className="max-h-80">
+                    {providers.map((p) => (
+                      <SelectItem
+                        key={`${p.provider}|${p.model}`}
+                        value={`${p.provider}|${p.model}`}
+                        disabled={!p.available}
+                      >
+                        {p.available ? p.label : `${p.label} (unavailable)`}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              <div className="flex flex-wrap gap-2 sm:ml-auto">
+                <Button
+                  variant={voiceMuted ? "secondary" : "outline"}
+                  size="sm"
+                  className="h-8"
+                  hidden={voiceList.length === 0}
+                  onClick={toggleVoiceMute}
+                  title={
+                    voiceMuted
+                      ? "Hear spoken replies again"
+                      : "Stop hearing spoken replies - they still appear as text"
+                  }
+                >
+                  {voiceMuted ? (
+                    <VolumeX className="size-4" />
+                  ) : (
+                    <Volume2 className="size-4" />
+                  )}
+                  Hear
                 </Button>
+                <div
+                  className="min-w-0 flex-1 sm:max-w-64"
+                  hidden={voiceList.length === 0 || agent === "elevenlabs"}
+                >
+                  <Select
+                    value={voiceName}
+                    onValueChange={(v) => {
+                      if (v == null) return;
+                      setVoiceName(v);
+                      void bv().then((b) => b.setVoiceName(v === "auto" ? "" : v));
+                    }}
+                  >
+                    <SelectTrigger
+                      className="w-full"
+                      title="Browser voice used for spoken replies"
+                    >
+                      <SelectValue placeholder="Voice" />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-h-80">
+                      <SelectItem value="auto">
+                        Auto{autoVoiceName ? ` (${autoVoiceName})` : ""}
+                      </SelectItem>
+                      {voiceList.map((v) => (
+                        <SelectItem key={v.uri} value={v.uri}>
+                          {v.name} ({v.lang})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
             </div>
           </CardContent>
-          {(devinStatus || devinTimings.length > 0) && (
-            <CardFooter className="flex flex-col items-start gap-2 text-xs text-muted-foreground">
-              {devinStatus && <div>{devinStatus}</div>}
-              {devinTimings.length > 0 && (
-                <Accordion type="single" collapsible className="w-full">
-                  <AccordionItem value="timing" className="border-b-0">
-                    <AccordionTrigger className="py-1 text-xs hover:no-underline">
-                      Recent turn timing
-                    </AccordionTrigger>
-                    <AccordionContent className="grid w-full gap-1 pb-1">
-                      {devinTimings.map((row) => (
-                        <div
-                          key={row.id}
-                          className="flex justify-between gap-4 font-mono"
-                        >
-                          <span className="min-w-0 truncate">{row.label}</span>
-                          <span>{row.ms == null ? "-" : `${row.ms} ms`}</span>
-                        </div>
-                      ))}
-                    </AccordionContent>
-                  </AccordionItem>
-                </Accordion>
-              )}
-            </CardFooter>
-          )}
         </Card>
 
         <Card>
@@ -970,15 +1359,6 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
                   )}
                   {statusText}
                 </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  title="Save this chat as a markdown transcript"
-                  disabled={saveDisabled}
-                  onClick={saveConversation}
-                >
-                  Save transcript
-                </Button>
                 {endVisible && (
                   <>
                     <Button
@@ -993,14 +1373,6 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
                         <Mic className="size-4" />
                       )}
                       {micMuted ? "Unmute" : "Mute"}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      title="End the active voice conversation"
-                      onClick={onEnd}
-                    >
-                      End conversation
                     </Button>
                   </>
                 )}
@@ -1049,10 +1421,90 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
                 </div>
               ))}
             </div>
+            <div className="mt-3 flex items-end gap-2">
+              <Button
+                className="shrink-0"
+                title={
+                  agent === "devin"
+                    ? "Talk hands-free with the Devin agent in the repo selected above"
+                    : agent === "elevenlabs"
+                      ? "Discuss the picked saved session with ElevenLabs"
+                      : "Ask the assistant model about this repo, or discuss a saved session if one is picked"
+                }
+                disabled={
+                  (agent === "assistant" && voiceCodeBlocked && !readerSessionId) ||
+                  (agent === "elevenlabs" && (!!elevenBlocked || !readerSessionId))
+                }
+                onClick={endVisible ? () => void onEnd() : onStart}
+                variant={endVisible ? "secondary" : "default"}
+              >
+                {endVisible
+                  ? "End"
+                  : agent === "devin" && resumeOffer
+                    ? "Resume voice chat"
+                    : "Talk"}
+              </Button>
+              <Textarea
+                className="max-h-40 min-h-8 min-w-0 flex-1 py-1"
+                placeholder="type or dictate, then Enter or Send"
+                value={devinText}
+                disabled={devinBusy}
+                rows={1}
+                onChange={(e) => setDevinText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void onSend();
+                  }
+                }}
+              />
+              {devinBusy ? (
+                <Button
+                  variant="destructive"
+                  title="Cancel the in-flight Devin turn"
+                  onClick={cancelDevin}
+                >
+                  Cancel turn
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  title="Send the typed or dictated text to the picked agent"
+                  onClick={onSend}
+                >
+                  Send
+                </Button>
+              )}
+            </div>
           </CardContent>
         </Card>
 
-        {outbox.length > 0 && (
+        {devinTimings.length > 0 && (
+          <div className="flex flex-col items-start gap-2 px-1 text-xs text-muted-foreground">
+            {devinTimings.length > 0 && (
+              <Accordion type="single" collapsible className="w-full">
+                <AccordionItem value="timing" className="border-b-0">
+                  <AccordionTrigger className="py-1 text-xs hover:no-underline">
+                    Recent turn timing
+                  </AccordionTrigger>
+                  <AccordionContent className="grid w-full gap-1 pb-1">
+                    {devinTimings.map((row) => (
+                      <div
+                        key={row.id}
+                        className="flex justify-between gap-4 font-mono"
+                      >
+                        <span className="min-w-0 truncate">{row.label}</span>
+                        <span>{row.ms == null ? "-" : `${row.ms} ms`}</span>
+                      </div>
+                    ))}
+                  </AccordionContent>
+                </AccordionItem>
+              </Accordion>
+            )}
+          </div>
+        )}
+
+        {outbox.some((i) => i.status !== "sent") && (
           <Card size="sm">
             <CardHeader>
               <CardTitle>Instructions queued for Devin</CardTitle>
@@ -1062,193 +1514,64 @@ Tools: you are read-only. list_files browses directories, search_files finds tex
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-2.5">
-              {outbox.map((i) => (
-                <div key={i.id} className="flex flex-wrap items-center gap-2 sm:gap-3">
-                  <span className="min-w-0 flex-1 text-sm">
-                    {i.session}
-                    <span className="text-muted-foreground">
-                      {i.status === "sent"
-                        ? `  sent -> ${pathTail(i.sentTo)}`
-                        : i.status === "failed"
-                          ? `  failed: ${i.error || "?"}`
-                          : i.status === "processing"
-                            ? "  processing..."
-                            : i.status === "approved"
-                              ? "  approved, sending..."
-                              : "  awaiting approval"}
+              {outbox
+                .filter((i) => i.status !== "sent")
+                .map((i) => (
+                  <div
+                    key={i.id}
+                    className="flex flex-wrap items-center gap-2 sm:gap-3"
+                  >
+                    <span className="min-w-0 flex-1 text-sm">
+                      {i.session}
+                      <span className="text-muted-foreground">
+                        {i.status === "sent"
+                          ? `  sent -> ${pathTail(i.sentTo)}`
+                          : i.status === "failed"
+                            ? `  failed: ${i.error || "?"}`
+                            : i.status === "processing"
+                              ? "  processing..."
+                              : i.status === "approved"
+                                ? "  approved, sending..."
+                                : "  awaiting approval"}
+                      </span>
                     </span>
-                  </span>
-                  <details className="relative inline-flex">
-                    <summary
-                      className="flex cursor-pointer list-none rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
-                      aria-label={`Show instruction for ${i.session || "this repository"}`}
-                      title="Show instruction"
-                    >
-                      <Info className="h-4 w-4 text-muted-foreground" />
-                    </summary>
-                    <span className="absolute bottom-full left-1/2 z-10 mb-1.5 w-72 -translate-x-1/2 rounded-md border bg-popover p-2.5 text-xs leading-normal text-popover-foreground shadow-md">
-                      {i.instruction}
-                    </span>
-                  </details>
-                  {i.status !== "sent" &&
-                    i.status !== "processing" &&
-                    i.status !== "approved" && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        title="Approve and deliver this instruction to Devin"
-                        disabled={sendingOutbox === i.id}
-                        onClick={() => sendOutboxItem(i)}
+                    <details className="relative inline-flex">
+                      <summary
+                        className="flex cursor-pointer list-none rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
+                        aria-label={`Show instruction for ${i.session || "this repository"}`}
+                        title="Show instruction"
                       >
-                        {sendingOutbox === i.id ? "Approving..." : "Approve & send"}
-                      </Button>
-                    )}
-                </div>
-              ))}
+                        <Info className="h-4 w-4 text-muted-foreground" />
+                      </summary>
+                      <span className="absolute bottom-full left-1/2 z-10 mb-1.5 w-72 -translate-x-1/2 rounded-md border bg-popover p-2.5 text-xs leading-normal text-popover-foreground shadow-md">
+                        {i.instruction}
+                      </span>
+                    </details>
+                    {i.status !== "sent" &&
+                      i.status !== "processing" &&
+                      i.status !== "approved" && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          title="Approve and deliver this instruction to Devin"
+                          disabled={sendingOutbox === i.id}
+                          onClick={() => sendOutboxItem(i)}
+                        >
+                          {sendingOutbox === i.id ? "Approving..." : "Approve & send"}
+                        </Button>
+                      )}
+                  </div>
+                ))}
             </CardContent>
           </Card>
         )}
 
-        <section className="flex flex-col gap-4">
-          <div>
-            <h2 className="text-base font-semibold tracking-tight">Session reader</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Save a long text session, then discuss it by voice instead of reading it.
-            </p>
-          </div>
-
-          <Card size="sm">
-            <Accordion type="single" collapsible>
-              <AccordionItem value="add" className="border-b-0">
-                <AccordionTrigger className="px-4 py-3 hover:no-underline">
-                  Add a session
-                </AccordionTrigger>
-                <AccordionContent className="flex flex-col gap-3 px-4 pb-4">
-                  <Input
-                    placeholder="Title (empty = auto-generated)"
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                  />
-                  <Textarea
-                    placeholder="Paste the long text here"
-                    value={newText}
-                    onChange={(e) => setNewText(e.target.value)}
-                  />
-                  <div>
-                    <Button
-                      size="sm"
-                      title="Save the pasted session text for voice discussion"
-                      onClick={addSession}
-                    >
-                      Save session
-                    </Button>
-                  </div>
-                </AccordionContent>
-              </AccordionItem>
-            </Accordion>
-          </Card>
-
-          <Card size="sm">
-            <CardHeader>
-              <CardTitle>Reader engine</CardTitle>
-              <CardDescription>
-                Used only by the Discuss buttons below. OpenRouter is cloud, Ollama is
-                local; Talk to Devin uses neither.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              {elevenBlocked && (
-                <p className="text-xs text-muted-foreground">
-                  ElevenLabs is unavailable {elevenBlocked} The first available fallback
-                  is selected.
-                </p>
-              )}
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-52">
-                  <Label id="reader-engine-label">Engine</Label>
-                  <Select value={engine} onValueChange={(v) => v && onEngineChange(v)}>
-                    <SelectTrigger
-                      size="sm"
-                      className="w-full"
-                      aria-labelledby="reader-engine-label"
-                    >
-                      <SelectValue placeholder="Engine" />
-                    </SelectTrigger>
-                    <SelectContent position="popper">
-                      {engineOptions.map((o) => (
-                        <SelectItem key={o.value} value={o.value} disabled={o.disabled}>
-                          {o.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-72">
-                  <Label id="reader-model-label">Model</Label>
-                  <Select
-                    value={brain}
-                    onValueChange={(v) => v && onBrainChange(v)}
-                    disabled={brainDisabled}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      className="w-full"
-                      aria-labelledby="reader-model-label"
-                    >
-                      <SelectValue placeholder="Model" />
-                    </SelectTrigger>
-                    <SelectContent position="popper">
-                      {brainOptions.map((p) => (
-                        <SelectItem
-                          key={`${p.provider}|${p.model}`}
-                          value={`${p.provider}|${p.model}`}
-                          disabled={!p.available}
-                        >
-                          {p.available ? p.label : `${p.label} (unavailable)`}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <div className="flex flex-col gap-3">
-            {sessions.map((s) => (
-              <Card key={s.id} size="sm">
-                <CardContent className="flex items-center gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium">{s.title}</div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">
-                      {s.text.length.toLocaleString()} chars -{" "}
-                      {new Date(s.createdAt).toLocaleString()}
-                    </div>
-                  </div>
-                  <Button
-                    size="sm"
-                    title="Talk through this session with the engine picked above"
-                    onClick={() =>
-                      engine === "elevenlabs"
-                        ? startConversation(s)
-                        : startBrowserConversation(s)
-                    }
-                  >
-                    Discuss
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    title="Delete this saved session"
-                    onClick={() => deleteSession(s)}
-                  >
-                    Delete
-                  </Button>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </section>
+        {elevenBlocked && (
+          <p className="text-xs text-muted-foreground">
+            ElevenLabs is unavailable {elevenBlocked} The first available fallback is
+            selected.
+          </p>
+        )}
       </div>
     </>
   );

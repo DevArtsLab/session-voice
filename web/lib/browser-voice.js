@@ -8,14 +8,22 @@ let activeRecognition = null;
 const REMOTE_QUALITY_VOICES = ["Google US English", "Microsoft Aria"];
 const APPLE_NEURAL_VOICES = ["Allison", "Ava", "Evan", "Susan", "Tom"];
 const LOCAL_FALLBACK_VOICES = ["Samantha", "Microsoft Zira", "Karen"];
+const VOICE_KEY = "session-voice:voice";
 let pickedVoice = null;
 let remoteVoice = null;
 let fallbackVoice = null;
 let preferRemoteVoice = true;
 let remoteStalls = 0;
+let chosenVoiceURI = localStorage.getItem(VOICE_KEY) || "";
+let chosenStalled = false;
+const voiceListeners = new Set();
 function pickVoice() {
   if (!window.speechSynthesis) return;
-  const en = speechSynthesis.getVoices().filter((v) => v.lang.startsWith("en"));
+  const all = speechSynthesis.getVoices();
+  const en = all.filter((v) => v.lang.startsWith("en"));
+  const chosen = chosenVoiceURI
+    ? all.find((v) => v.voiceURI === chosenVoiceURI || v.name === chosenVoiceURI)
+    : null;
   const byName = (names, local) => {
     for (const name of names) {
       const v = en.find((v) => v.name.includes(name) && (!local || v.localService));
@@ -36,11 +44,47 @@ function pickVoice() {
     en.find((v) => v.localService) ||
     en[0] ||
     null;
-  pickedVoice = (preferRemoteVoice && remoteVoice) || fallbackVoice;
+  const chosenUsable = chosen && !(chosenStalled && !chosen.localService);
+  const autoRemote =
+    preferRemoteVoice && remoteVoice && remoteVoice !== chosen ? remoteVoice : null;
+  pickedVoice = (chosenUsable ? chosen : null) || autoRemote || fallbackVoice;
 }
 if (window.speechSynthesis) {
   pickVoice();
-  speechSynthesis.onvoiceschanged = pickVoice;
+  speechSynthesis.onvoiceschanged = () => {
+    pickVoice();
+    voiceListeners.forEach((cb) => cb());
+  };
+}
+
+export function listVoices() {
+  if (!window.speechSynthesis) return [];
+  return speechSynthesis.getVoices().map((v) => ({
+    uri: v.voiceURI || v.name,
+    name: v.name,
+    lang: v.lang,
+    local: v.localService,
+    isDefault: v.default,
+  }));
+}
+
+export function getVoiceName() {
+  return chosenVoiceURI;
+}
+
+export function setVoiceName(uri) {
+  chosenVoiceURI = uri || "";
+  chosenStalled = false;
+  if (chosenVoiceURI) localStorage.setItem(VOICE_KEY, chosenVoiceURI);
+  else localStorage.removeItem(VOICE_KEY);
+  preferRemoteVoice = true;
+  remoteStalls = 0;
+  pickVoice();
+}
+
+export function onVoicesChanged(cb) {
+  voiceListeners.add(cb);
+  return () => voiceListeners.delete(cb);
 }
 
 export function voiceInfo() {
@@ -112,6 +156,7 @@ export function speak(text) {
       if (pickedVoice) u.voice = pickedVoice;
       u.rate = 1.05;
       let advanced = false;
+      let retried = false;
       const advance = (result) => {
         if (advanced || finished || id !== turn) return;
         advanced = true;
@@ -123,6 +168,14 @@ export function speak(text) {
       const remoteFailure = () => {
         if (!u.voice || u.voice.localService) return;
         remoteStalls += 1;
+        const isChosen =
+          chosenVoiceURI &&
+          (u.voice.voiceURI === chosenVoiceURI || u.voice.name === chosenVoiceURI);
+        if (isChosen && u.voice === pickedVoice) {
+          chosenStalled = true;
+          pickVoice();
+          return;
+        }
         if (remoteStalls >= 2) {
           preferRemoteVoice = false;
           pickVoice();
@@ -133,7 +186,13 @@ export function speak(text) {
         advance();
       };
       u.onerror = (e) => {
-        if (e.error !== "interrupted" && e.error !== "canceled") remoteFailure();
+        if (e.error !== "interrupted" && e.error !== "canceled") {
+          remoteFailure();
+          if (!retried && u.voice && u.voice !== pickedVoice) {
+            retried = true;
+            i--;
+          }
+        }
         advance(e.error);
       };
       speechSynthesis.resume();
@@ -146,6 +205,10 @@ export function speak(text) {
           try {
             speechSynthesis.cancel();
           } catch {}
+          if (!retried && u.voice && u.voice !== pickedVoice) {
+            retried = true;
+            i--;
+          }
           advance();
         },
         Math.max(5000, u.text.length * 120),
@@ -156,7 +219,15 @@ export function speak(text) {
   });
 }
 
-export function listen({ silenceMs = 3500, maxMs = 60000, onInterim } = {}) {
+const INCOMPLETE_TAIL =
+  /\b(and|but|or|so|because|although|if|when|while|since|the|a|an|to|of|in|on|for|with|at|by|my|your|our|their|this|that|these|those|is|are|was|were|be|been)\s*$/i;
+
+export function listen({
+  doneMs = 1800,
+  thinkingMs = 4000,
+  maxMs = 120000,
+  onInterim,
+} = {}) {
   return new Promise((resolve, reject) => {
     const r = new SpeechRecognition();
     activeRecognition = r;
@@ -164,6 +235,7 @@ export function listen({ silenceMs = 3500, maxMs = 60000, onInterim } = {}) {
     r.continuous = true;
     r.interimResults = true;
     let final = "",
+      interim = "",
       heard = false,
       settled = false;
     let silenceTimer = null;
@@ -179,14 +251,20 @@ export function listen({ silenceMs = 3500, maxMs = 60000, onInterim } = {}) {
       } catch {}
       fn(v);
     };
+    const transcript = () => (final + interim).trim();
     const arm = () => {
       clearTimeout(silenceTimer);
-      silenceTimer = setTimeout(() => settle(resolve, final.trim()), silenceMs);
+      const unfinished = interim.trim().length > 0 || INCOMPLETE_TAIL.test(transcript());
+      silenceTimer = setTimeout(
+        () => settle(resolve, transcript()),
+        unfinished ? thinkingMs : doneMs,
+      );
     };
-    const maxTimer = setTimeout(() => settle(resolve, final.trim()), maxMs);
+    const maxTimer = setTimeout(() => settle(resolve, transcript()), maxMs);
     const noSpeechTimer = setTimeout(() => settle(reject, "no-speech"), 8000);
     r.onresult = (e) => {
-      let interim = "";
+      if (settled) return;
+      interim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (e.results[i].isFinal) final += e.results[i][0].transcript + " ";
         else interim += e.results[i][0].transcript;
@@ -199,7 +277,7 @@ export function listen({ silenceMs = 3500, maxMs = 60000, onInterim } = {}) {
     r.onerror = (e) => settle(reject, e.error);
     r.onend = () => {
       if (!heard) settle(reject, "no-speech");
-      else settle(resolve, final.trim());
+      else settle(resolve, transcript());
     };
     r.start();
   });

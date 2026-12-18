@@ -1,3 +1,6 @@
+import json
+import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,13 +22,15 @@ from models import (
     DevinChatOut,
     DevinConversationOut,
     DevinLoadIn,
+    DevinModelOut,
+    DevinModelSetIn,
     DevinSessionOut,
     DevinStartIn,
     DevinStatusOut,
     StatusOut,
     WorkdirOut,
 )
-from store import APP_ROOT, DEVIN_SESSIONS_FILE, _repos_root, read_json
+from store import APP_ROOT, DEVIN_SESSIONS_FILE, _repos_root, read_json, write_json
 
 router = APIRouter()
 
@@ -38,6 +43,105 @@ def devin_session(body: DevinStartIn):
         "cwd": bridge.cwd,
         "model": bridge.model,
         "resumed": getattr(bridge, "resumed", False),
+    }
+
+
+def _live_bridge(cwd: str | None):
+    if not cwd:
+        return None
+    key = str(Path(cwd).expanduser().resolve())
+    with _bridges_lock:
+        bridge = _devin_bridges.get(key)
+    return bridge if bridge and bridge.alive else None
+
+
+_MODEL_OPTIONS_FILE = APP_ROOT / "data" / "devin-model-options.json"
+
+_FREE_UIDS_TTL = 3600
+_free_uids_cache: tuple[float, frozenset] = (0.0, frozenset())
+
+
+def _cli_free_uids() -> frozenset:
+    global _free_uids_cache
+    cached_at, cached = _free_uids_cache
+    ttl = _FREE_UIDS_TTL if cached else 60
+    if time.time() - cached_at < ttl:
+        return cached
+    try:
+        from devin_bridge import _devin_bin
+
+        out = subprocess.run(
+            [_devin_bin(), "models", "list", "--format", "json"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        data = json.loads(out.stdout)
+
+        def walk(node):
+            if isinstance(node, list):
+                for child in node:
+                    yield from walk(child)
+                return
+            if not isinstance(node, dict):
+                return
+            if node.get("model_uid"):
+                yield node
+            for key in ("families", "variants", "models"):
+                yield from walk(node.get(key) or [])
+
+        free = frozenset(
+            model["model_uid"] for model in walk(data) if str(model.get("cost_tier", "")).lower() == "free"
+        )
+    except Exception:
+        free = frozenset()
+    _free_uids_cache = (time.time(), free)
+    return free
+
+
+def _free_first(options: list[dict]) -> list[dict]:
+    if not options:
+        return options
+    free = _cli_free_uids()
+    if not free:
+        return options
+    tagged = [{**o, "name": f"{o['name']} (free)"} if o.get("value") in free else dict(o) for o in options]
+    return sorted(tagged, key=lambda o: o.get("value") not in free)
+
+
+@router.get("/api/devin/model", response_model=DevinModelOut)
+def devin_model(cwd: str | None = None):
+    bridge = _live_bridge(cwd)
+    if bridge and bridge.session_id and bridge.model_options:
+        try:
+            write_json(_MODEL_OPTIONS_FILE, bridge.model_options)
+        except OSError:
+            pass
+        return {
+            "current": bridge._model_value,
+            "name": bridge.model,
+            "options": _free_first(bridge.model_options),
+        }
+    cached = read_json(_MODEL_OPTIONS_FILE, [])
+    current = bridge._model_value if bridge and bridge.session_id else None
+    name = bridge.model if bridge and bridge.session_id else None
+    return {"current": current, "name": name, "options": _free_first(cached)}
+
+
+@router.post("/api/devin/model", response_model=DevinModelOut)
+def devin_model_set(body: DevinModelSetIn):
+    value = body.value
+    bridge = _live_bridge(body.cwd)
+    if not bridge or not bridge.session_id:
+        raise HTTPException(status_code=409, detail="no live Devin session for this repo yet")
+    try:
+        bridge.set_model(value)
+    except AcpError as e:
+        raise HTTPException(status_code=502, detail=f"set model failed: {e}")
+    return {
+        "current": bridge._model_value,
+        "name": bridge.model,
+        "options": _free_first(bridge.model_options),
     }
 
 
@@ -61,7 +165,7 @@ def devin_workdirs():
         dirs.append(
             {
                 "path": str(p),
-                "name": p.name,
+                "name": f"{p.name} (workspace root)" if p == root.resolve() else p.name,
                 "repo": is_repo,
                 "current": p == cwd,
                 "voiceCode": p == root or root in p.parents,
