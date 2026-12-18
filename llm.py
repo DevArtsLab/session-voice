@@ -46,6 +46,7 @@ def _openrouter_free_models() -> list[str]:
             if isinstance(m.get("id"), str)
             and m.get("pricing", {}).get("prompt") == "0"
             and m.get("pricing", {}).get("completion") == "0"
+            and "toolcall" not in m["id"].lower()
         ]
     except Exception:
         free = []
@@ -850,7 +851,12 @@ def _llm_tool_run(name: str, args: dict, base: Path) -> str:
         instruction = str(args.get("instruction", "")).strip()
         if not session or not instruction:
             return json.dumps({"error": "session and instruction required"})
-        item = _outbox_enqueue(session, instruction)
+        try:
+            item = _outbox_enqueue(session, instruction)
+        except HTTPException as e:
+            if e.status_code == 409:
+                return json.dumps({"error": "duplicate rejected: identical instruction already sent or in flight recently; do not re-send it"})
+            raise
         return json.dumps({"queued": item["id"], "session": session, "note": "queued; runs after user approval"})
     return json.dumps({"error": f"unknown tool {name}"})
 

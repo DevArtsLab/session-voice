@@ -218,7 +218,9 @@ export default function SessionVoiceClient() {
         conversationRef.current?.sendContextualUpdate?.(outcome);
       } catch {}
       if (browserRunningRef.current) {
-        typedQueueRef.current.push(`[outbox update] ${outcome}`);
+        typedQueueRef.current.push(
+          `[system notification, not a user request - report it in one short sentence and never re-send instructions] ${outcome}`,
+        );
         bvRef.current?.stopListening?.();
       }
     }
@@ -336,8 +338,8 @@ export default function SessionVoiceClient() {
     convTitleRef.current = `voice code ${repoName}`;
     convPathRef.current = null;
     convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
-    const opts = { ...brain, tools: true, cwd };
     const messages: { role: string; content: string }[] = [];
+    const talkOptions = () => ({ ...currentBrain(), tools: true, cwd });
     try {
       const opening = await b.ask(
         system,
@@ -347,12 +349,12 @@ export default function SessionVoiceClient() {
             content: `Say ready and name the repo you are working in (${repoName}).`,
           },
         ],
-        opts,
+        { ...brain, cwd },
       );
       messages.push({ role: "assistant", content: opening });
       await voiceLoop(opening, async (heard) => {
         messages.push({ role: "user", content: heard });
-        const r = await b.ask(system, messages, opts);
+        const r = await b.ask(system, messages, talkOptions());
         messages.push({ role: "assistant", content: r });
         return r;
       });
@@ -1397,7 +1399,7 @@ export default function SessionVoiceClient() {
           </div>
         )}
 
-        {outbox.length > 0 && (
+        {outbox.some((i) => i.status !== "sent") && (
           <Card size="sm">
             <CardHeader>
               <CardTitle>Instructions queued for Devin</CardTitle>
@@ -1407,49 +1409,54 @@ export default function SessionVoiceClient() {
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-2.5">
-              {outbox.map((i) => (
-                <div key={i.id} className="flex flex-wrap items-center gap-2 sm:gap-3">
-                  <span className="min-w-0 flex-1 text-sm">
-                    {i.session}
-                    <span className="text-muted-foreground">
-                      {i.status === "sent"
-                        ? `  sent -> ${pathTail(i.sentTo)}`
-                        : i.status === "failed"
-                          ? `  failed: ${i.error || "?"}`
-                          : i.status === "processing"
-                            ? "  processing..."
-                            : i.status === "approved"
-                              ? "  approved, sending..."
-                              : "  awaiting approval"}
+              {outbox
+                .filter((i) => i.status !== "sent")
+                .map((i) => (
+                  <div
+                    key={i.id}
+                    className="flex flex-wrap items-center gap-2 sm:gap-3"
+                  >
+                    <span className="min-w-0 flex-1 text-sm">
+                      {i.session}
+                      <span className="text-muted-foreground">
+                        {i.status === "sent"
+                          ? `  sent -> ${pathTail(i.sentTo)}`
+                          : i.status === "failed"
+                            ? `  failed: ${i.error || "?"}`
+                            : i.status === "processing"
+                              ? "  processing..."
+                              : i.status === "approved"
+                                ? "  approved, sending..."
+                                : "  awaiting approval"}
+                      </span>
                     </span>
-                  </span>
-                  <details className="relative inline-flex">
-                    <summary
-                      className="flex cursor-pointer list-none rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
-                      aria-label={`Show instruction for ${i.session || "this repository"}`}
-                      title="Show instruction"
-                    >
-                      <Info className="h-4 w-4 text-muted-foreground" />
-                    </summary>
-                    <span className="absolute bottom-full left-1/2 z-10 mb-1.5 w-72 -translate-x-1/2 rounded-md border bg-popover p-2.5 text-xs leading-normal text-popover-foreground shadow-md">
-                      {i.instruction}
-                    </span>
-                  </details>
-                  {i.status !== "sent" &&
-                    i.status !== "processing" &&
-                    i.status !== "approved" && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        title="Approve and deliver this instruction to Devin"
-                        disabled={sendingOutbox === i.id}
-                        onClick={() => sendOutboxItem(i)}
+                    <details className="relative inline-flex">
+                      <summary
+                        className="flex cursor-pointer list-none rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
+                        aria-label={`Show instruction for ${i.session || "this repository"}`}
+                        title="Show instruction"
                       >
-                        {sendingOutbox === i.id ? "Approving..." : "Approve & send"}
-                      </Button>
-                    )}
-                </div>
-              ))}
+                        <Info className="h-4 w-4 text-muted-foreground" />
+                      </summary>
+                      <span className="absolute bottom-full left-1/2 z-10 mb-1.5 w-72 -translate-x-1/2 rounded-md border bg-popover p-2.5 text-xs leading-normal text-popover-foreground shadow-md">
+                        {i.instruction}
+                      </span>
+                    </details>
+                    {i.status !== "sent" &&
+                      i.status !== "processing" &&
+                      i.status !== "approved" && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          title="Approve and deliver this instruction to Devin"
+                          disabled={sendingOutbox === i.id}
+                          onClick={() => sendOutboxItem(i)}
+                        >
+                          {sendingOutbox === i.id ? "Approving..." : "Approve & send"}
+                        </Button>
+                      )}
+                  </div>
+                ))}
             </CardContent>
           </Card>
         )}
