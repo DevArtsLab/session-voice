@@ -21,6 +21,29 @@ VOICE_PREFIX = "Reply in one short spoken-style line, no lists, no markdown. Ins
 
 
 def _outbox_enqueue(session: str, instruction: str) -> dict:
+    with _outbox_lock:
+        outbox = read_json(OUTBOX_FILE, [])
+        cutoff = datetime.now(timezone.utc).timestamp() - 600
+        def recent(i):
+            try:
+                return datetime.fromisoformat(i.get("createdAt", "")).timestamp() > cutoff
+            except ValueError:
+                return False
+        dupe = next(
+            (
+                i
+                for i in outbox
+                if i.get("session") == session
+                and i.get("instruction") == instruction
+                and (i.get("status") in ("queued", "approved", "processing") or recent(i))
+            ),
+            None,
+        )
+        if dupe:
+            raise HTTPException(
+                status_code=409,
+                detail="identical instruction already in flight; not re-queued",
+            )
     item = {
         "id": str(uuid.uuid4()),
         "session": session,
