@@ -235,7 +235,7 @@ export default function SessionVoiceClient() {
         item.status === "sent"
           ? `The instruction you queued for ${item.session || "the repo"} is done. Devin replied: ${item.reply || "(no reply text)"}`
           : `The instruction you queued for ${item.session || "the repo"} failed: ${item.error || "unknown error"}`;
-      log("Tools", outcome);
+      if (!browserRunningRef.current) log("Tools", outcome);
       try {
         conversationRef.current?.sendContextualUpdate?.(outcome);
       } catch {}
@@ -310,13 +310,16 @@ export default function SessionVoiceClient() {
             },
           });
         } catch (e) {
-          if (e !== "no-speech" && e !== "aborted")
+          if (e !== "no-speech" && e !== "aborted") {
             setStatus(`Mic error: ${e}, retrying...`);
+            await new Promise((r) => setTimeout(r, 500));
+          }
         }
       }
       clearLive();
       if (!browserRunningRef.current) break;
-      log("You", heard!);
+      const systemNotice = heard!.startsWith("[system notification");
+      log(systemNotice ? "System" : "You", heard!);
       setStatus("Thinking...");
       const out = await send(heard!);
       reply = typeof out === "string" ? out : out.reply;
