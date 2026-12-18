@@ -1247,7 +1247,7 @@ export default function SessionVoiceClient() {
                   ? "Stop voice chat"
                   : agent === "devin" && resumeOffer
                     ? "Resume voice chat"
-                    : "Start"}
+                    : "Talk"}
               </Button>
               <Textarea
                 className="max-h-40 min-h-8 min-w-0 flex-1 py-1"
