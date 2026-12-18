@@ -87,7 +87,9 @@ export default function SessionVoiceClient() {
   >(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [readerSessionId, setReaderSessionId] = useState("");
-  const [talkMode, setTalkMode] = useState<"chat" | "code">("chat");
+  const [agent, setAgent] = useState<"devin" | "assistant" | "elevenlabs">(
+    "devin",
+  );
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [workdirs, setWorkdirs] = useState<Workdir[]>([]);
   const [devinCwd, setDevinCwd] = useState("");
@@ -101,7 +103,6 @@ export default function SessionVoiceClient() {
   const [saveDisabled, setSaveDisabled] = useState(true);
   const [devinVoiceActive, setDevinVoiceActive] = useState(false);
   const [resumeOffer, setResumeOffer] = useState(false);
-  const [speakReplies, setSpeakReplies] = useState(false);
   const [voiceName, setVoiceName] = useState("auto");
   const [voiceList, setVoiceList] = useState<
     { uri: string; name: string; lang: string; local: boolean }[]
@@ -120,7 +121,6 @@ export default function SessionVoiceClient() {
   const conversationRef = useRef<any>(null);
   const browserRunningRef = useRef(false);
   const devinVoiceActiveRef = useRef(false);
-  const speakRepliesRef = useRef(false);
   const convSavedRef = useRef(true);
   const convPathRef = useRef<string | null>(null);
   const convTitleRef = useRef<string | null>(null);
@@ -575,10 +575,10 @@ export default function SessionVoiceClient() {
       const out = await devinChat(text, await ensureDevin());
       log("Agent", out.reply || "(done, no reply text)");
       if (out.activity?.length) log("Tools", out.activity.join(" | "));
-      if (speakRepliesRef.current && out.reply) {
+      if (out.reply && window.speechSynthesis) {
         const b = await bv();
         const err = await b.speak(forSpeech(out.reply));
-        if (err) {
+        if (err && err !== "no-tts") {
           setStatus(`Speech blocked (${err}) - tap the reply to hear it.`);
         }
       }
@@ -587,19 +587,6 @@ export default function SessionVoiceClient() {
       return;
     }
     setStatus("");
-  }
-
-  async function toggleSpeakReplies() {
-    const b = await bv();
-    if (!window.speechSynthesis) {
-      setStatus("This browser has no speech synthesis.");
-      return;
-    }
-    const on = !speakRepliesRef.current;
-    speakRepliesRef.current = on;
-    setSpeakReplies(on);
-    if (on) await b.speak("Voice replies on");
-    else speechSynthesis.cancel();
   }
 
   async function startConversation(session: Session) {
@@ -805,23 +792,31 @@ export default function SessionVoiceClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const onDiscussEngineChange = (v: string) => {
-    const target =
-      v === "brain"
-        ? (providers.some(
-            (p) => p.provider === brain.split("|")[0] && p.available,
-          )
-            ? brain.split("|")[0]
-            : providers.find((p) => p.available)?.provider)
-        : v;
-    if (!target) return;
-    setEngine(target);
-    localStorage.setItem(ENGINE_KEY, target);
-  };
   const onBrainChange = (v: string) => {
     setBrain(v);
     localStorage.setItem(BRAIN_KEY, v);
   };
+  const onAgentChange = (v: string) => {
+    if (v !== "devin" && v !== "assistant" && v !== "elevenlabs") return;
+    setAgent(v);
+    const eng =
+      v === "elevenlabs" ? "elevenlabs" : v === "assistant" ? brain.split("|")[0] : engine;
+    if (v !== "devin" && eng && eng !== engine) {
+      setEngine(eng);
+      localStorage.setItem(ENGINE_KEY, eng);
+    }
+  };
+  const onStart = () => {
+    if (agent === "devin") return startDevinConversation(resumeOffer);
+    const sel = sessions.find((x) => x.id === readerSessionId);
+    if (agent === "elevenlabs") {
+      if (!sel) return setStatus("Pick a saved session below first.");
+      return startConversation(sel);
+    }
+    if (sel) return startBrowserConversation(sel);
+    return startCodeConversation();
+  };
+
   const onSharedBrainChange = (v: string) => {
     onBrainChange(v);
     const prov = v.split("|")[0];
@@ -853,146 +848,107 @@ export default function SessionVoiceClient() {
       <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6">
         <Card>
           <CardHeader>
-            <CardTitle>Talk to Devin</CardTitle>
+            <CardTitle>Voice</CardTitle>
             <CardDescription>
-              Start a voice conversation with a Devin coding session. Devin itself is
-              the brain and can read and edit code in the repo you pick.
+              Pick an agent and press Start. Devin works the repo, the assistant
+              model reads it, ElevenLabs discusses a saved session.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
-              <Label id="repo-label">Repo for Devin to work in</Label>
-              <Select
-                value={devinCwd}
-                onValueChange={(v) => {
-                  if (!v) return;
-                  setDevinCwd(v);
-                  localStorage.setItem(DEVIN_CWD_KEY, v);
-                  void loadDevinStatus();
-                }}
-              >
-                <SelectTrigger className="w-full" aria-labelledby="repo-label">
-                  <SelectValue placeholder="Pick a repo" />
-                </SelectTrigger>
-                <SelectContent position="popper" className="max-h-80">
-                  {workdirs.map((d) => (
-                    <SelectItem key={d.path} value={d.path}>
-                      {d.name}
-                      {d.current ? " (this project)" : ""}
-                      {d.sessionId ? ` - resumes ${d.sessionId}` : ""}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {agent === "elevenlabs" ? (
+                <>
+                  <Label id="ctx-label">Saved session to discuss</Label>
+                  <Select
+                    value={readerSessionId}
+                    onValueChange={(v) => v != null && setReaderSessionId(v)}
+                    disabled={sessions.length === 0}
+                  >
+                    <SelectTrigger className="w-full" aria-labelledby="ctx-label">
+                      <SelectValue placeholder="No saved sessions" />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-h-80">
+                      {sessions.map((x) => (
+                        <SelectItem key={x.id} value={x.id}>
+                          {x.title}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </>
+              ) : (
+                <>
+                  <Label id="repo-label">Repo to work in</Label>
+                  <Select
+                    value={devinCwd}
+                    onValueChange={(v) => {
+                      if (!v) return;
+                      setDevinCwd(v);
+                      localStorage.setItem(DEVIN_CWD_KEY, v);
+                      void loadDevinStatus();
+                    }}
+                  >
+                    <SelectTrigger className="w-full" aria-labelledby="repo-label">
+                      <SelectValue placeholder="Pick a repo" />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-h-80">
+                      {workdirs.map((d) => (
+                        <SelectItem key={d.path} value={d.path}>
+                          {d.name}
+                          {d.current ? " (this project)" : ""}
+                          {d.sessionId ? ` - resumes ${d.sessionId}` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </>
+              )}
             </div>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <Button
-                className="sm:shrink-0"
-                title={
-                  talkMode === "code"
-                    ? voiceCodeBlocked
-                      ? "Voice code requires a repo inside SESSION_VOICE_REPOS_ROOT"
-                      : "Talk and edit this repo with the OpenRouter brain picked below"
-                    : "Talk hands-free with the Devin agent in the repo selected above"
-                }
-                disabled={talkMode === "code" && voiceCodeBlocked}
-                onClick={() =>
-                  talkMode === "code"
-                    ? startCodeConversation()
-                    : startDevinConversation(resumeOffer)
-                }
-                variant={devinVoiceActive ? "secondary" : "default"}
-              >
-                {talkMode === "code"
-                  ? "Start"
-                  : resumeOffer
-                    ? "Resume voice chat"
-                    : devinVoiceActive
-                      ? "Stop voice chat"
-                      : "Start"}
-              </Button>
-              <Select
-                value={talkMode}
-                onValueChange={(v) =>
-                  v === "chat" || v === "code" ? setTalkMode(v) : null
-                }
-              >
+              <Select value={agent} onValueChange={onAgentChange}>
                 <SelectTrigger
-                  size="sm"
-                  className="w-full sm:w-40"
-                  title="What the voice session drives"
+                  className="w-full sm:w-44"
+                  title="Agent the Start button talks to"
                 >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper">
-                  <SelectItem value="chat">Talk to Devin</SelectItem>
-                  <SelectItem value="code" disabled={voiceCodeBlocked}>
-                    Ask about code ({brain.split("|")[0] || "provider"})
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-              <Select
-                value={brain}
-                onValueChange={(v) => v && onSharedBrainChange(v)}
-                disabled={!providers.some((p) => p.available)}
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="w-full sm:w-56"
-                  title="Assistant model for Ask about code and Discuss - not Devin"
-                >
-                  <SelectValue placeholder="Assistant model" />
-                </SelectTrigger>
-                <SelectContent position="popper" className="max-h-80">
-                  {providers.map((p) => (
-                    <SelectItem
-                      key={`${p.provider}|${p.model}`}
-                      value={`${p.provider}|${p.model}`}
-                      disabled={!p.available}
-                    >
-                      {p.available ? p.label : `${p.label} (unavailable)`}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Select
-                value={engine === "elevenlabs" ? "elevenlabs" : "brain"}
-                onValueChange={(v) => v && onDiscussEngineChange(v)}
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="w-full sm:w-48"
-                  title="Agent for the Discuss button below"
-                >
-                  <SelectValue placeholder="Discuss engine" />
-                </SelectTrigger>
-                <SelectContent position="popper">
+                  <SelectItem value="devin">Devin</SelectItem>
+                  <SelectItem value="assistant">Assistant model</SelectItem>
                   <SelectItem value="elevenlabs" disabled={!!elevenBlocked}>
-                    Discuss: ElevenLabs{elevenBlocked ? ` ${elevenBlocked}` : ""}
+                    ElevenLabs
                   </SelectItem>
-                  <SelectItem value="brain">Discuss: assistant model</SelectItem>
                 </SelectContent>
               </Select>
-              <div className="flex min-w-0 flex-1 gap-2">
-                <Input
-                  className="min-w-0 flex-1"
-                  placeholder="type or dictate, then Enter or Send"
-                  value={devinText}
-                  disabled={devinBusy}
-                  onChange={(e) => setDevinText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void sendDevinText();
+              {agent === "assistant" && (
+                <Select
+                  value={brain}
+                  onValueChange={(v) => v && onSharedBrainChange(v)}
+                  onOpenChange={(open) => {
+                    if (open)
+                      void api.providers().then(setProviders).catch(() => {});
                   }}
-                />
-                <Button
-                  variant="outline"
-                  title="Send the typed or dictated text to Devin"
-                  disabled={devinBusy}
-                  onClick={sendDevinText}
+                  disabled={!providers.some((p) => p.available)}
                 >
-                  Send
-                </Button>
-              </div>
+                  <SelectTrigger
+                    className="w-full sm:w-56"
+                    title="Model answering for the assistant - not Devin"
+                  >
+                    <SelectValue placeholder="Model" />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className="max-h-80">
+                    {providers.map((p) => (
+                      <SelectItem
+                        key={`${p.provider}|${p.model}`}
+                        value={`${p.provider}|${p.model}`}
+                        disabled={!p.available}
+                      >
+                        {p.available ? p.label : `${p.label} (unavailable)`}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
               <div className="flex flex-wrap gap-2">
                 {devinBusy && (
                   <Button
@@ -1003,16 +959,9 @@ export default function SessionVoiceClient() {
                     Cancel turn
                   </Button>
                 )}
-                <Button
-                  variant={speakReplies ? "secondary" : "outline"}
-                  title="Read Devin's replies aloud through the browser voice"
-                  onClick={toggleSpeakReplies}
-                >
-                  Speak replies
-                </Button>
                 <div
                   className="min-w-0 flex-1 sm:max-w-64"
-                  hidden={voiceList.length === 0}
+                  hidden={voiceList.length === 0 || agent === "elevenlabs"}
                 >
                   <Select
                     value={voiceName}
@@ -1025,7 +974,6 @@ export default function SessionVoiceClient() {
                     }}
                   >
                     <SelectTrigger
-                      size="sm"
                       className="w-full"
                       title="Browser voice used for spoken replies"
                     >
@@ -1172,6 +1120,52 @@ export default function SessionVoiceClient() {
                 </div>
               ))}
             </div>
+            <div className="mt-3 flex items-end gap-2">
+              <Button
+                className="shrink-0"
+                title={
+                  agent === "devin"
+                    ? "Talk hands-free with the Devin agent in the repo selected above"
+                    : agent === "elevenlabs"
+                      ? "Discuss the saved session picked below with ElevenLabs"
+                      : "Ask the assistant model about this repo, or discuss the session picked below"
+                }
+                disabled={
+                  (agent === "assistant" && voiceCodeBlocked && !sessions.length) ||
+                  (agent === "elevenlabs" && (!!elevenBlocked || !sessions.length))
+                }
+                onClick={onStart}
+                variant={devinVoiceActive ? "secondary" : "default"}
+              >
+                {agent === "devin" && devinVoiceActive
+                  ? "Stop voice chat"
+                  : agent === "devin" && resumeOffer
+                    ? "Resume voice chat"
+                    : "Start"}
+              </Button>
+              <Textarea
+                className="max-h-40 min-h-8 min-w-0 flex-1 py-1"
+                placeholder="type or dictate, then Enter or Send"
+                value={devinText}
+                disabled={devinBusy}
+                rows={1}
+                onChange={(e) => setDevinText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void sendDevinText();
+                  }
+                }}
+              />
+              <Button
+                variant="outline"
+                title="Send the typed or dictated text to Devin"
+                disabled={devinBusy}
+                onClick={sendDevinText}
+              >
+                Send
+              </Button>
+            </div>
           </CardContent>
         </Card>
 
@@ -1278,16 +1272,18 @@ export default function SessionVoiceClient() {
             </p>
           )}
 
-          {(() => {
-            const sel = sessions.find((s) => s.id === readerSessionId);
-            return (
-              <div className="flex items-center gap-3">
-                <div className="min-w-0 flex-1">
-                  <Select
-                    value={sel ? sel.id : ""}
-                    onValueChange={(v) => v != null && setReaderSessionId(v)}
-                    disabled={sessions.length === 0}
-                  >
+          {agent !== "devin" &&
+            (() => {
+              const sel = sessions.find((s) => s.id === readerSessionId);
+              return (
+                <div className="flex items-center gap-3">
+                  {agent === "assistant" && (
+                    <div className="min-w-0 flex-1">
+                      <Select
+                        value={sel ? sel.id : ""}
+                        onValueChange={(v) => v != null && setReaderSessionId(v)}
+                        disabled={sessions.length === 0}
+                      >
                     <SelectTrigger
                       size="sm"
                       className="w-full"
@@ -1302,8 +1298,9 @@ export default function SessionVoiceClient() {
                         </SelectItem>
                       ))}
                     </SelectContent>
-                  </Select>
-                </div>
+                      </Select>
+                    </div>
+                  )}
                 <Button
                   size="sm"
                   disabled={!sel}

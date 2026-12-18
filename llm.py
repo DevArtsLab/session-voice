@@ -2,6 +2,7 @@ import ast
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 import httpx
@@ -27,9 +28,36 @@ def llm_providers_list():
     }
 
 
+_FREE_MODELS_TTL = 600
+_free_models_cache: tuple[float, list[str]] = (0.0, [])
+
+
+def _openrouter_free_models() -> list[str]:
+    global _free_models_cache
+    if time.time() - _free_models_cache[0] < _FREE_MODELS_TTL:
+        return _free_models_cache[1]
+    base = llm_providers_list()["openrouter"]["base"]
+    try:
+        r = httpx.get(f"{base}/models", timeout=8)
+        data = r.json().get("data", [])
+        free = [
+            m["id"]
+            for m in data
+            if isinstance(m.get("id"), str)
+            and m.get("pricing", {}).get("prompt") == "0"
+            and m.get("pricing", {}).get("completion") == "0"
+        ]
+    except Exception:
+        free = []
+    _free_models_cache = (time.time(), free)
+    return free
+
+
 def openrouter_models():
-    env = os.getenv("LLM_MODELS") or os.getenv("LLM_MODEL") or "openai/gpt-4o-mini"
-    return [m.strip() for m in env.split(",") if m.strip()]
+    env = os.getenv("LLM_MODELS") or os.getenv("LLM_MODEL")
+    if env:
+        return [m.strip() for m in env.split(",") if m.strip()]
+    return _openrouter_free_models() or ["openai/gpt-4o-mini"]
 
 
 def ollama_models():
