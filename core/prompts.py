@@ -1,6 +1,6 @@
 import json
 
-from store import APP_ROOT
+from core.store import APP_ROOT
 
 PROMPTS_FILE = APP_ROOT / "prompts.json"
 

@@ -50,6 +50,13 @@ const QuotaOut = z
   })
   .passthrough();
 const AgentOut = z.object({ agentId: z.string() }).passthrough();
+const ElevenLabsModelsOut = z
+  .object({ models: z.array(z.string()), current: z.string() })
+  .passthrough();
+const ElevenLabsModelIn = z.object({ llm: z.string() }).passthrough();
+const ElevenLabsModelOut = z
+  .object({ current: z.string(), applied: z.boolean() })
+  .passthrough();
 const DevinStartIn = z
   .object({ cwd: z.union([z.string(), z.null()]) })
   .partial()
@@ -224,6 +231,9 @@ export const schemas = {
   TokenOut,
   QuotaOut,
   AgentOut,
+  ElevenLabsModelsOut,
+  ElevenLabsModelIn,
+  ElevenLabsModelOut,
   DevinStartIn,
   DevinSessionOut,
   cwd,
@@ -455,6 +465,34 @@ const endpoints = makeApi([
     alias: "devin_workdirs_api_devin_workdirs_get",
     requestFormat: "json",
     response: z.array(WorkdirOut),
+  },
+  {
+    method: "post",
+    path: "/api/elevenlabs/model",
+    alias: "set_elevenlabs_model_api_elevenlabs_model_post",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: z.object({ llm: z.string() }).passthrough(),
+      },
+    ],
+    response: ElevenLabsModelOut,
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/api/elevenlabs/models",
+    alias: "elevenlabs_models_api_elevenlabs_models_get",
+    requestFormat: "json",
+    response: ElevenLabsModelsOut,
   },
   {
     method: "post",

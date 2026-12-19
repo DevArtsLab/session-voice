@@ -2,7 +2,7 @@
 
 - Voice companion for long sessions: FastAPI backend, vinext frontend in `web/`, ElevenLabs Conversational AI + Scribe realtime STT.
 - Setup and run: README.md.
-- `app.py` is the composition root (bootstrap + lifespan + middleware); domain code lives in `voice` (ElevenLabs agent), `devin_api`/`devin_runtime` (ACP bridges), `outbox` (instruction queue), `llm` (providers + tool loop), `transcribe`, `telegram_api`, `files_api` (notes/transcripts/sessions), `models`, `auth`, `store` (paths + JSON helpers).
+- `app.py` is the composition root (bootstrap + lifespan + middleware); domain code lives in packages: `voice` (ElevenLabs agent), `devin` (`bridge`/`runtime`/`api`, the ACP bridges), `outbox` (instruction queue), `llm` (providers + tool loop), `transcribe`, `telegram`, `files` (notes/transcripts/sessions), `core` (`models`, `auth`, `store` paths + JSON helpers, `prompts`); `secretstore.py` stays at root as a CLI utility.
 
 ## Response style
 
@@ -24,9 +24,9 @@
 - `truststore.inject_into_ssl()` must precede the `elevenlabs` import (corp TLS interception)
 - `load_dotenv(".env.local")` must precede `from elevenlabs import ElevenLabs` (key read at import time)
 - `.env.local` is untracked local configuration; it may be a real file or a user-managed symlink
-- Agent id cached in `data/agent.json`; bump `AGENT_CONFIG_VERSION` in `voice.py` to force a config update. Agent model/voice: `ELEVENLABS_AGENT_LLM`, `ELEVENLABS_VOICE_ID`; Scribe STT model: `SCRIBE_MODEL` (served via `/api/scribe-token`)
+- Agent id cached in `data/agent.json`; bump `AGENT_CONFIG_VERSION` in `voice/api.py` to force a config update. Agent model/voice: `ELEVENLABS_AGENT_LLM`, `ELEVENLABS_VOICE_ID`; Scribe STT model: `SCRIBE_MODEL` (served via `/api/scribe-token`)
 - `notes/`, `data/`, `transcripts/` are agent/user runtime output, all gitignored; tracked docs live in `docs/`
-- `prompts.json` is the single prompt source for every voice path; `prompts.py` expands `{fragment}` placeholders server-side, the web client fetches expanded prompts via `GET /api/prompts`, and `{{var}}` placeholders are ElevenLabs dynamic variables
+- `prompts.json` is the single prompt source for every voice path; `core/prompts.py` expands `{fragment}` placeholders server-side, the web client fetches expanded prompts via `GET /api/prompts`, and `{{var}}` placeholders are ElevenLabs dynamic variables
 - Browser-speech paths (no ElevenLabs credits): Web Speech API + `/api/llm/chat`; the vinext app in `web/` is the only frontend
 - Local STT: `POST /api/transcribe` (multipart audio) runs faster-whisper locally — lazy-loads `WHISPER_MODEL` (default `base`) on first call. `/api/transcribe/providers` reports availability; the transcribe page cycles MediaRecorder every 8s for near-realtime output
 - LLM providers: `openrouter` (env keys) and `ollama`. Ollama calls native `/api/chat` with `think:false` — skips chain-of-thought; the `/v1` route is ~25x slower. Providers hide Ollama models whose `/api/show` capabilities omit `tools`
@@ -34,7 +34,7 @@
   - `list_files` browses dirs; `read_file` is paged (`start_line`/`max_lines`); `search_files` is regex (skips .git/node_modules/dist/venvs, 100-match cap) under `SESSION_VOICE_REPOS_ROOT` only.
   - All writes and commands go through `send_instruction` to the outbox (still needs approval).
   - The browser voice loop passes `tools:true` so the talk model can browse and hand any change to Devin.
-- `devin_bridge.py`: one `devin acp` subprocess per repo cwd, newline-delimited JSON-RPC on stdio.
+- `devin/bridge.py`: one `devin acp` subprocess per repo cwd, newline-delimited JSON-RPC on stdio.
   - Replies = concatenated `agent_message_chunk` session/updates; `agent_thought_chunk` is reasoning, never spoken.
   - Non-JSON log lines on stdout are skipped.
   - `session/request_permission` is auto-answered with the first `allow*` option — without that the turn hangs silently.
@@ -55,7 +55,7 @@
   - `token` mode: every `/api/*` call needs `Authorization: Bearer $SESSION_VOICE_TOKEN` (hmac.compare_digest).
   - `local`: loopback only.
   - Denials log `auth deny:` lines without token values.
-- Secrets resolve env -> macOS Keychain (`secretstore.py`, service `session-voice`, account = var name); `python secretstore.py set NAME` stores, `check NAME` reports source. Resolution runs before the `elevenlabs` import, so Keychain-only `ELEVENLABS_API_KEY` works
+- Secrets resolve env -> macOS Keychain (root `secretstore.py`, service `session-voice`, account = var name); `python secretstore.py set NAME` stores, `check NAME` reports source. Resolution runs before the `elevenlabs` import, so Keychain-only `ELEVENLABS_API_KEY` works
 - Telegram channel: only the exact `/api/telegram/webhook` path skips auth and it fails closed without `TELEGRAM_WEBHOOK_SECRET` + `TELEGRAM_CHAT_IDS`; other env: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CWD`, `SESSION_VOICE_PUBLIC_URL`; `/api/telegram/set-webhook` uses normal auth
 - Agent-generated content writes only to `notes/`, `transcripts/`, `data/` (all gitignored).
   - Docs (README, PRODUCT, AGENTS) change only when the architecture they describe changes.

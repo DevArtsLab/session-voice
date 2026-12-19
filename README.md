@@ -40,7 +40,7 @@ Voice front-end for Devin, session reader, and live transcription:
 
 - Backend: FastAPI + uvicorn. `app.py` bootstraps and wires routers: `voice`, `devin_api`, `outbox`, `llm`, `transcribe`, `telegram_api`, `files_api`; shared state in `store`, `devin_runtime`, `auth`, `models`.
 - Backend ownership: state, credentials, Devin ACP bridges, outbox delivery, notes, transcripts.
-- Devin bridge: `devin_bridge.py` wraps `devin acp` as newline-delimited JSON-RPC over stdio.
+- Devin bridge: `devin/bridge.py` wraps `devin acp` as newline-delimited JSON-RPC over stdio.
 - Frontend: vinext app in `web/`; only browser UI.
 - Talk to Devin: uses Devin itself as the brain.
 - Browser voice paths: browser SpeechRecognition and SpeechSynthesis.
@@ -193,6 +193,6 @@ launchctl disable gui/$(id -u)/local.session-voice-tunnel
 ## Reference
 
 - Architecture and pipeline detail: `docs/architecture.md`.
-- Runtime API contract: generated from `models.py` and the domain routers; this README does not mirror it.
+- Runtime API contract: generated from `core/models.py` and the domain routers; this README does not mirror it.
 - Agent-facing operational notes: `AGENTS.md`.
 - [Listen to the podcast](https://notebooklm.link.google/geG2v3XtAAgC).

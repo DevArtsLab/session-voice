@@ -1,13 +1,15 @@
 import hashlib
 import json
 import os
+import typing
 
 from elevenlabs import ElevenLabs
+from elevenlabs.types.llm import Llm
 from fastapi import APIRouter, HTTPException
 
-from models import AgentOut, QuotaOut, TokenOut
-from prompts import load_prompts
-from store import AGENT_FILE, read_json, write_json
+from core.models import AgentOut, ElevenLabsModelIn, ElevenLabsModelOut, ElevenLabsModelsOut, QuotaOut, TokenOut
+from core.prompts import load_prompts
+from core.store import AGENT_FILE, ELEVENLABS_LLM_FILE, read_json, write_json
 
 router = APIRouter()
 
@@ -15,7 +17,26 @@ client = ElevenLabs()
 
 AGENT_NAME = "Session Breakdown Companion"
 AGENT_CONFIG_VERSION = 5
-AGENT_LLM = os.getenv("ELEVENLABS_AGENT_LLM", "gemini-3.5-flash")
+DEFAULT_AGENT_LLM = "gemini-3.5-flash"
+
+
+def supported_llms() -> list[str]:
+    env = os.getenv("ELEVENLABS_AGENT_LLMS")
+    if env:
+        return [m.strip() for m in env.split(",") if m.strip()]
+    values: list[str] = []
+    for arg in typing.get_args(Llm):
+        for lit in typing.get_args(arg):
+            if isinstance(lit, str) and lit != "custom-llm":
+                values.append(lit)
+    return values or [DEFAULT_AGENT_LLM]
+
+
+def current_llm() -> str:
+    override = read_json(ELEVENLABS_LLM_FILE, {}) or {}
+    return override.get("llm") or os.getenv("ELEVENLABS_AGENT_LLM", DEFAULT_AGENT_LLM)
+
+
 VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL")
 SCRIBE_MODEL = os.getenv("SCRIBE_MODEL", "scribe_v3_live")
 AGENT_PROMPT = load_prompts()["agent_prompt"]
@@ -28,7 +49,7 @@ def agent_config() -> dict:
             "language": "en",
             "prompt": {
                 "prompt": AGENT_PROMPT,
-                "llm": AGENT_LLM,
+                "llm": current_llm(),
                 "temperature": 0.4,
                 "tools": [
                     {
@@ -140,3 +161,21 @@ def get_agent():
         return {"agentId": ensure_agent()}
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.get("/api/elevenlabs/models", response_model=ElevenLabsModelsOut)
+def elevenlabs_models():
+    return {"models": supported_llms(), "current": current_llm()}
+
+
+@router.post("/api/elevenlabs/model", response_model=ElevenLabsModelOut)
+def set_elevenlabs_model(body: ElevenLabsModelIn):
+    if body.llm not in supported_llms():
+        raise HTTPException(status_code=400, detail=f"unsupported llm: {body.llm}")
+    write_json(ELEVENLABS_LLM_FILE, {"llm": body.llm})
+    applied = True
+    try:
+        ensure_agent()
+    except Exception:
+        applied = False
+    return {"current": body.llm, "applied": applied}

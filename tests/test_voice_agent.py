@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import voice
+import voice.api as voice
 
 
 class FakeAgents:

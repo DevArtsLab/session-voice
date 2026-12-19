@@ -3,8 +3,8 @@ import json
 import pytest
 from fastapi import HTTPException
 
-import devin_runtime
-from devin_bridge import AcpConfigError, AcpError
+import devin.runtime as devin_runtime
+from devin.bridge import AcpConfigError, AcpError
 
 
 class FakeBridge:

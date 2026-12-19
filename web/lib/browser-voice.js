@@ -134,7 +134,50 @@ function speechParts(text) {
   return parts.length ? parts : [input];
 }
 
+const SERVER_VOICE_KEY = "session-voice:server-voice";
+let activeAudio = null;
+
+export function serverVoice() {
+  return localStorage.getItem(SERVER_VOICE_KEY) === "1";
+}
+
+export function setServerVoice(on) {
+  if (on) localStorage.setItem(SERVER_VOICE_KEY, "1");
+  else localStorage.removeItem(SERVER_VOICE_KEY);
+}
+
+async function speakServer(text) {
+  try {
+    const res = await apiFetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    if (!res.ok) return "error";
+    const url = URL.createObjectURL(await res.blob());
+    return await new Promise((resolve) => {
+      const a = new Audio(url);
+      activeAudio = a;
+      const done = (v) => {
+        activeAudio = null;
+        URL.revokeObjectURL(url);
+        resolve(v);
+      };
+      a.onended = () => done("ok");
+      a.onerror = () => done("error");
+      a.play().catch(() => done("error"));
+    });
+  } catch {
+    return "error";
+  }
+}
+
 export function speak(text) {
+  if (!serverVoice()) return speakBrowser(text);
+  return speakServer(text).then((r) => (r === "ok" ? null : speakBrowser(text)));
+}
+
+function speakBrowser(text) {
   return new Promise((resolve) => {
     if (!window.speechSynthesis) return resolve("no-tts");
     const parts = speechParts(text);
@@ -318,6 +361,9 @@ export function stopAll() {
     } catch {}
     activeRecognition = null;
   }
+  try {
+    activeAudio?.pause();
+  } catch {}
   speechSynthesis.cancel();
 }
 

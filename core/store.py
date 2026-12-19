@@ -2,7 +2,7 @@ import json
 import os
 from pathlib import Path
 
-APP_ROOT = Path(__file__).resolve().parent
+APP_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = APP_ROOT / "data"
 NOTES_DIR = APP_ROOT / "notes"
 TRANSCRIPTS_DIR = APP_ROOT / "transcripts"
@@ -11,6 +11,7 @@ SESSIONS_FILE = DATA_DIR / "sessions.json"
 AGENT_FILE = DATA_DIR / "agent.json"
 OUTBOX_FILE = DATA_DIR / "outbox.json"
 DEVIN_SESSIONS_FILE = DATA_DIR / "devin-sessions.json"
+ELEVENLABS_LLM_FILE = DATA_DIR / "elevenlabs-llm.json"
 DEVIN_CLI_DB = Path(
     os.getenv("DEVIN_SESSIONS_DB")
     or Path(os.getenv("DEVIN_SESSIONS_DIR", Path.home() / ".local/share/devin/cli")) / "sessions.db"

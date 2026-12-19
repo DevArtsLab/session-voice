@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 
 truststore.inject_into_ssl()
 
-from store import APP_ROOT  # noqa: E402
+from core.store import APP_ROOT  # noqa: E402
 
 load_dotenv(APP_ROOT / ".env.local")
 
@@ -26,16 +26,17 @@ if _from_keychain:
 
 from fastapi import FastAPI  # noqa: E402
 
-import auth  # noqa: E402
-import devin_api  # noqa: E402
-import devin_runtime  # noqa: E402
-import files_api  # noqa: E402
-import llm  # noqa: E402
-import outbox  # noqa: E402
-import prompts_api  # noqa: E402
-import telegram_api  # noqa: E402
-import transcribe  # noqa: E402
-import voice  # noqa: E402
+import core.prompts_api as prompts_api  # noqa: E402
+import devin.api as devin_api  # noqa: E402
+import devin.runtime as devin_runtime  # noqa: E402
+import files.api as files_api  # noqa: E402
+import llm.api as llm  # noqa: E402
+import outbox.api as outbox  # noqa: E402
+import telegram.api as telegram_api  # noqa: E402
+import transcribe.api as transcribe  # noqa: E402
+import tts.api as tts_api  # noqa: E402
+import voice.api as voice  # noqa: E402
+from core import auth  # noqa: E402
 
 
 @asynccontextmanager
@@ -62,5 +63,6 @@ for r in (
     llm.router,
     transcribe.router,
     telegram_api.router,
+    tts_api.router,
 ):
     app.include_router(r)

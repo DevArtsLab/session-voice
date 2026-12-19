@@ -10,6 +10,7 @@ export const WorkdirSchema = schemas.WorkdirOut;
 export const OutboxItemSchema = schemas.OutboxItem;
 export const QuotaSchema = schemas.QuotaOut;
 export const DevinStatusSchema = schemas.DevinStatusOut;
+export const ElevenLabsModelsSchema = schemas.ElevenLabsModelsOut;
 
 export type Session = z.infer<typeof SessionSchema>;
 export type Provider = z.infer<typeof ProviderSchema>;
@@ -17,6 +18,7 @@ export type Workdir = z.infer<typeof WorkdirSchema>;
 export type OutboxItem = z.infer<typeof OutboxItemSchema>;
 export type Quota = z.infer<typeof QuotaSchema>;
 export type DevinStatus = z.infer<typeof DevinStatusSchema>;
+export type ElevenLabsModels = z.infer<typeof ElevenLabsModelsSchema>;
 
 async function bv() {
   return import("@/lib/browser-voice.js");
@@ -57,6 +59,13 @@ export const api = {
     apiJson(OutboxItemSchema, `/api/outbox/${id}/approve`, { method: "POST" }),
   quota: () => apiJson(QuotaSchema, "/api/quota"),
   providers: () => apiJson(z.array(ProviderSchema), "/api/llm/providers"),
+  elevenLabsModels: () => apiJson(ElevenLabsModelsSchema, "/api/elevenlabs/models"),
+  setElevenLabsModel: (llm: string) =>
+    apiFetch("/api/elevenlabs/model", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ llm }),
+    }),
   workdirs: () => apiJson(z.array(WorkdirSchema), "/api/devin/workdirs"),
   devinStatus: () => apiJson(z.array(DevinStatusSchema), "/api/devin/status"),
   devinSession: (cwd: string | null) =>

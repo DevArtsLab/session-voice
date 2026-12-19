@@ -4,8 +4,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
-from models import NoteIn, PathOut, SessionIn, SessionOut, TranscriptIn
-from store import NOTES_DIR, SESSIONS_FILE, TRANSCRIPTS_DIR, read_json, slugify, write_json
+from core.models import NoteIn, PathOut, SessionIn, SessionOut, TranscriptIn
+from core.store import NOTES_DIR, SESSIONS_FILE, TRANSCRIPTS_DIR, read_json, slugify, write_json
 
 router = APIRouter()
 

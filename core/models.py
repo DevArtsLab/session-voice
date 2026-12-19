@@ -165,6 +165,20 @@ class AgentOut(BaseModel):
     agentId: str
 
 
+class ElevenLabsModelsOut(BaseModel):
+    models: list[str]
+    current: str
+
+
+class ElevenLabsModelIn(BaseModel):
+    llm: str
+
+
+class ElevenLabsModelOut(BaseModel):
+    current: str
+    applied: bool
+
+
 class StatusOut(BaseModel):
     status: str
 

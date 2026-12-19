@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
-from prompts import load_prompts
+from core.prompts import load_prompts
 
 router = APIRouter()
 

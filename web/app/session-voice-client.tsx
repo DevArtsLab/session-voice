@@ -120,6 +120,8 @@ export default function SessionVoiceClient() {
   const [engine, setEngine] = useState("");
   const [brain, setBrain] = useState("");
   const [elevenBlocked, setElevenBlocked] = useState<string | null>(null);
+  const [elModels, setElModels] = useState<string[]>([]);
+  const [elModel, setElModel] = useState("");
   const [endVisible, setEndVisible] = useState(false);
   const [saveDisabled, setSaveDisabled] = useState(true);
   const [devinVoiceActive, setDevinVoiceActive] = useState(false);
@@ -132,6 +134,7 @@ export default function SessionVoiceClient() {
   const [sendingOutbox, setSendingOutbox] = useState<string | null>(null);
   const [micMuted, setMicMuted] = useState(false);
   const [voiceMuted, setVoiceMuted] = useState(false);
+  const [serverVoiceOn, setServerVoiceOn] = useState(false);
   const [devinBusy, setDevinBusy] = useState(false);
   const [devinModelInfo, setDevinModelInfo] = useState<{
     current: string | null;
@@ -527,6 +530,12 @@ export default function SessionVoiceClient() {
     if (on) bvRef.current?.stopListening?.();
   }
 
+  function toggleServerVoice() {
+    const on = !serverVoiceOn;
+    setServerVoiceOn(on);
+    void bv().then((b) => b.setServerVoice(on));
+  }
+
   function toggleVoiceMute() {
     const on = !voiceMutedRef.current;
     voiceMutedRef.current = on;
@@ -870,6 +879,7 @@ export default function SessionVoiceClient() {
   useEffect(() => {
     voiceMutedRef.current = localStorage.getItem("sessionVoice.voiceMuted") === "1";
     setVoiceMuted(voiceMutedRef.current);
+    setServerVoiceOn(localStorage.getItem("session-voice:server-voice") === "1");
     let mounted = true;
     let offVoices: (() => void) | null = null;
     void (async () => {
@@ -937,6 +947,14 @@ export default function SessionVoiceClient() {
       void loadSessions();
       void loadOutbox();
       void loadDevinModel(initialCwd);
+      api
+        .elevenLabsModels()
+        .then((m) => {
+          if (!mounted) return;
+          setElModels(m.models);
+          setElModel(m.current);
+        })
+        .catch(() => {});
     })();
     const t = setInterval(() => void loadOutbox(), 5000);
     return () => {
@@ -965,6 +983,38 @@ export default function SessionVoiceClient() {
       localStorage.setItem(ENGINE_KEY, eng);
     }
   };
+  const uiProvider =
+    agent === "assistant" ? brain.split("|")[0] || "openrouter" : agent;
+  const onProviderChange = (v: string) => {
+    if (v === "devin" || v === "elevenlabs") {
+      onAgentChange(v);
+      return;
+    }
+    if (v !== "openrouter" && v !== "ollama") return;
+    setAgent("assistant");
+    if (brain.split("|")[0] !== v) {
+      const first =
+        providers.find((p) => p.provider === v && p.available) ??
+        providers.find((p) => p.provider === v);
+      if (first) onBrainChange(`${first.provider}|${first.model}`);
+    }
+    setEngine(v);
+    localStorage.setItem(ENGINE_KEY, v);
+  };
+  async function onElModelChange(v: string) {
+    setElModel(v);
+    try {
+      const res = await api.setElevenLabsModel(v);
+      const data: any = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatus(`ElevenLabs model change failed: ${data.detail || res.status}`);
+      } else if (data.applied === false) {
+        setStatus("ElevenLabs model saved - applies when the next conversation starts.");
+      }
+    } catch (e: any) {
+      setStatus(`ElevenLabs model change failed: ${e?.message || e}`);
+    }
+  }
   async function startVoiceSeededDiscussion() {
     const b = await bv();
     if (!b.SpeechRecognition || !window.speechSynthesis) {
@@ -1214,19 +1264,20 @@ export default function SessionVoiceClient() {
               )}
             </div>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <Select value={agent} onValueChange={onAgentChange}>
+              <Select value={uiProvider} onValueChange={onProviderChange}>
                 <SelectTrigger
                   className="w-full sm:w-44"
-                  title="Agent the Start button talks to"
+                  title="Provider the Start button talks to"
                 >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper">
                   <SelectItem value="devin">Devin</SelectItem>
-                  <SelectItem value="assistant">Assistant model</SelectItem>
                   <SelectItem value="elevenlabs" disabled={!!elevenBlocked}>
                     ElevenLabs
                   </SelectItem>
+                  <SelectItem value="openrouter">OpenRouter</SelectItem>
+                  <SelectItem value="ollama">Ollama</SelectItem>
                 </SelectContent>
               </Select>
               {agent === "devin" && (
@@ -1261,7 +1312,7 @@ export default function SessionVoiceClient() {
                         .then(setProviders)
                         .catch(() => {});
                   }}
-                  disabled={!providers.some((p) => p.available)}
+                  disabled={!providers.some((p) => p.provider === uiProvider && p.available)}
                 >
                   <SelectTrigger
                     className="w-full sm:flex-1"
@@ -1270,13 +1321,46 @@ export default function SessionVoiceClient() {
                     <SelectValue placeholder="Model" />
                   </SelectTrigger>
                   <SelectContent position="popper" className="max-h-80">
-                    {providers.map((p) => (
-                      <SelectItem
-                        key={`${p.provider}|${p.model}`}
-                        value={`${p.provider}|${p.model}`}
-                        disabled={!p.available}
-                      >
-                        {p.available ? p.label : `${p.label} (unavailable)`}
+                    {providers
+                      .filter((p) => p.provider === uiProvider)
+                      .map((p) => (
+                        <SelectItem
+                          key={`${p.provider}|${p.model}`}
+                          value={`${p.provider}|${p.model}`}
+                          disabled={!p.available}
+                        >
+                          {p.available ? p.model : `${p.model} (unavailable)`}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              )}
+              {agent === "elevenlabs" && (
+                <Select
+                  value={elModel}
+                  onValueChange={(v) => v && void onElModelChange(v)}
+                  onOpenChange={(open) => {
+                    if (open)
+                      void api
+                        .elevenLabsModels()
+                        .then((m) => {
+                          setElModels(m.models);
+                          setElModel(m.current);
+                        })
+                        .catch(() => {});
+                  }}
+                  disabled={elModels.length === 0}
+                >
+                  <SelectTrigger
+                    className="w-full sm:flex-1"
+                    title="LLM the ElevenLabs agent runs on - updates the agent config"
+                  >
+                    <SelectValue placeholder="ElevenLabs model" />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className="max-h-80">
+                    {elModels.map((m) => (
+                      <SelectItem key={m} value={m}>
+                        {m}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1332,6 +1416,16 @@ export default function SessionVoiceClient() {
                     </SelectContent>
                   </Select>
                 </div>
+                <Button
+                  variant={serverVoiceOn ? "secondary" : "outline"}
+                  size="sm"
+                  className="h-8"
+                  hidden={agent === "elevenlabs"}
+                  onClick={toggleServerVoice}
+                  title="Use the local Piper neural voice instead of the browser voice"
+                >
+                  Studio voice
+                </Button>
               </div>
             </div>
           </CardContent>

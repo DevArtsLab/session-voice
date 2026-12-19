@@ -3,7 +3,7 @@
 - How the moving parts connect: what talks to what, which traffic flows through the backend versus around it, and who owns which state.
 - Setup, env vars, and page descriptions live in `README.md`.
 - Operational gotchas live in `AGENTS.md`.
-- The route contract is generated from `models.py` and the domain routers; this file does not repeat it.
+- The route contract is generated from `core/models.py` and the domain routers; this file does not repeat it.
 
 Animated SVG versions of each diagram below live in `diagrams/` (dark-mode aware, reduced-motion safe); regenerate with `python3 scripts/gen-arch-diagrams.py`:
 
@@ -126,7 +126,7 @@ mic or shared tab audio -> Scribe realtime   (single-use token route)
 | Instruction queue      | `data/outbox.json`       | instruction routes and the outbox worker |
 | Spoken artifacts       | `transcripts/`, `notes/` | transcript and note routes               |
 | Devin conversation     | Devin's own store        | `devin acp` (outside this repo)          |
-| Prompt templates       | `prompts.json`           | edited by hand, expanded by `prompts.py` |
+| Prompt templates       | `prompts.json`           | edited by hand, expanded by `core/prompts.py` |
 | Brain/provider + voice | browser localStorage     | UI selects                               |
 | Transcript file handle | `convPath` in page JS    | `saveConversation()`                     |
 

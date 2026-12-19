@@ -5,8 +5,8 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from devin_bridge import AcpBridge, AcpConfigError, AcpError
-from store import APP_ROOT, DEVIN_CLI_DB, DEVIN_SESSIONS_FILE, read_json, write_json
+from core.store import APP_ROOT, DEVIN_CLI_DB, DEVIN_SESSIONS_FILE, read_json, write_json
+from devin.bridge import AcpBridge, AcpConfigError, AcpError
 
 _bridges_lock = threading.Lock()
 _devin_bridges: dict[str, AcpBridge] = {}

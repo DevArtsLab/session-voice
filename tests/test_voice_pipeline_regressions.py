@@ -3,9 +3,9 @@ import json
 import pytest
 from fastapi import HTTPException
 
-import devin_api
-import llm
-import outbox
+import devin.api as devin_api
+import llm.api as llm
+import outbox.api as outbox
 
 
 class FakeResponse:

@@ -106,6 +106,7 @@ TanStack Query server state, Zustand shared client state, XState voice machine, 
 
 - Devin stays the only write-capable agent; assistant read-only.
 - Local single-user mode works forever; cloud is additive.
+- Cloud sessions run free-tier models only; no paid model usage for autonomous execution.
 - No AG-UI/CopilotKit/AI-SDK rewrite unless a second agent framework ever joins.
 
 ## Risks
