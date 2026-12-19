@@ -134,7 +134,7 @@ export default function SessionVoiceClient() {
   const [sendingOutbox, setSendingOutbox] = useState<string | null>(null);
   const [micMuted, setMicMuted] = useState(false);
   const [voiceMuted, setVoiceMuted] = useState(false);
-  const [serverVoiceOn, setServerVoiceOn] = useState(false);
+  const [piperVoices, setPiperVoices] = useState<{ id: string; label: string }[]>([]);
   const [devinBusy, setDevinBusy] = useState(false);
   const [devinModelInfo, setDevinModelInfo] = useState<{
     current: string | null;
@@ -165,7 +165,7 @@ export default function SessionVoiceClient() {
 
   const bv = async () => (bvRef.current ??= await import("@/lib/browser-voice.js"));
   const el = async () =>
-    (elRef.current ??= await import("@/lib/vendor/elevenlabs-client.mjs"));
+    (elRef.current ??= await import("@/lib/vendor/elevenlabs-client.js"));
 
   const stickBottomRef = useRef(true);
   useEffect(() => {
@@ -530,11 +530,6 @@ export default function SessionVoiceClient() {
     if (on) bvRef.current?.stopListening?.();
   }
 
-  function toggleServerVoice() {
-    const on = !serverVoiceOn;
-    setServerVoiceOn(on);
-    void bv().then((b) => b.setServerVoice(on));
-  }
 
   function toggleVoiceMute() {
     const on = !voiceMutedRef.current;
@@ -879,7 +874,6 @@ export default function SessionVoiceClient() {
   useEffect(() => {
     voiceMutedRef.current = localStorage.getItem("sessionVoice.voiceMuted") === "1";
     setVoiceMuted(voiceMutedRef.current);
-    setServerVoiceOn(localStorage.getItem("session-voice:server-voice") === "1");
     let mounted = true;
     let offVoices: (() => void) | null = null;
     void (async () => {
@@ -892,6 +886,22 @@ export default function SessionVoiceClient() {
         setVoiceList(b.listVoices());
         setAutoVoiceName(b.voiceInfo()?.picked?.name || "");
       });
+      api
+        .ttsVoices()
+        .then((t) => {
+          if (!mounted) return;
+          setPiperVoices(t.voices);
+          const legacy = localStorage.getItem("session-voice:server-voice") === "1";
+          if (legacy) {
+            localStorage.removeItem("session-voice:server-voice");
+            if (!b.getVoiceName() && t.voices.length > 0) {
+              const uri = `piper:${t.voices[0].id}`;
+              b.setVoiceName(uri);
+              setVoiceName(uri);
+            }
+          }
+        })
+        .catch(() => {});
       let elevenUsable = true;
       try {
         const q = await api.quota();
@@ -1396,36 +1406,42 @@ export default function SessionVoiceClient() {
                       if (v == null) return;
                       setVoiceName(v);
                       void bv().then((b) => b.setVoiceName(v === "auto" ? "" : v));
+                      if (v.startsWith("piper:")) {
+                        void api.setTtsVoice(v.slice(6)).catch(() => {});
+                      }
                     }}
                   >
                     <SelectTrigger
                       className="w-full"
-                      title="Browser voice used for spoken replies"
+                      title="Voice used for spoken replies"
                     >
                       <SelectValue placeholder="Voice" />
                     </SelectTrigger>
                     <SelectContent position="popper" className="max-h-80">
-                      <SelectItem value="auto">
-                        Auto{autoVoiceName ? ` (${autoVoiceName})` : ""}
-                      </SelectItem>
-                      {voiceList.map((v) => (
-                        <SelectItem key={v.uri} value={v.uri}>
-                          {v.name} ({v.lang})
+                      {piperVoices.length > 0 && (
+                        <SelectGroup>
+                          <SelectLabel>Studio voices</SelectLabel>
+                          {piperVoices.map((v) => (
+                            <SelectItem key={`piper:${v.id}`} value={`piper:${v.id}`}>
+                              {v.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      )}
+                      <SelectGroup>
+                        <SelectLabel>Browser voices</SelectLabel>
+                        <SelectItem value="auto">
+                          Auto{autoVoiceName ? ` (${autoVoiceName})` : ""}
                         </SelectItem>
-                      ))}
+                        {voiceList.map((v) => (
+                          <SelectItem key={v.uri} value={v.uri}>
+                            {v.name} ({v.lang})
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
                     </SelectContent>
                   </Select>
                 </div>
-                <Button
-                  variant={serverVoiceOn ? "secondary" : "outline"}
-                  size="sm"
-                  className="h-8"
-                  hidden={agent === "elevenlabs"}
-                  onClick={toggleServerVoice}
-                  title="Use the local Piper neural voice instead of the browser voice"
-                >
-                  Studio voice
-                </Button>
               </div>
             </div>
           </CardContent>

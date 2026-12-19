@@ -11,6 +11,7 @@ export const OutboxItemSchema = schemas.OutboxItem;
 export const QuotaSchema = schemas.QuotaOut;
 export const DevinStatusSchema = schemas.DevinStatusOut;
 export const ElevenLabsModelsSchema = schemas.ElevenLabsModelsOut;
+export const TtsVoicesSchema = schemas.TtsVoicesOut;
 
 export type Session = z.infer<typeof SessionSchema>;
 export type Provider = z.infer<typeof ProviderSchema>;
@@ -19,6 +20,7 @@ export type OutboxItem = z.infer<typeof OutboxItemSchema>;
 export type Quota = z.infer<typeof QuotaSchema>;
 export type DevinStatus = z.infer<typeof DevinStatusSchema>;
 export type ElevenLabsModels = z.infer<typeof ElevenLabsModelsSchema>;
+export type TtsVoices = z.infer<typeof TtsVoicesSchema>;
 
 async function bv() {
   return import("@/lib/browser-voice.js");
@@ -60,6 +62,13 @@ export const api = {
   quota: () => apiJson(QuotaSchema, "/api/quota"),
   providers: () => apiJson(z.array(ProviderSchema), "/api/llm/providers"),
   elevenLabsModels: () => apiJson(ElevenLabsModelsSchema, "/api/elevenlabs/models"),
+  ttsVoices: () => apiJson(TtsVoicesSchema, "/api/tts/voices"),
+  setTtsVoice: (voice: string) =>
+    apiFetch("/api/tts/voice", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ voice }),
+    }),
   setElevenLabsModel: (llm: string) =>
     apiFetch("/api/elevenlabs/model", {
       method: "POST",

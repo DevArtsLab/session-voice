@@ -134,16 +134,10 @@ function speechParts(text) {
   return parts.length ? parts : [input];
 }
 
-const SERVER_VOICE_KEY = "session-voice:server-voice";
 let activeAudio = null;
 
-export function serverVoice() {
-  return localStorage.getItem(SERVER_VOICE_KEY) === "1";
-}
-
-export function setServerVoice(on) {
-  if (on) localStorage.setItem(SERVER_VOICE_KEY, "1");
-  else localStorage.removeItem(SERVER_VOICE_KEY);
+export function isPiperVoice(uri) {
+  return typeof uri === "string" && uri.startsWith("piper:");
 }
 
 async function speakServer(text) {
@@ -173,7 +167,7 @@ async function speakServer(text) {
 }
 
 export function speak(text) {
-  if (!serverVoice()) return speakBrowser(text);
+  if (!isPiperVoice(chosenVoiceURI)) return speakBrowser(text);
   return speakServer(text).then((r) => (r === "ok" ? null : speakBrowser(text)));
 }
 

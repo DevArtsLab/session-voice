@@ -16,7 +16,7 @@ declare module "*/browser-voice.js" {
   export function initBrainSelect(el: any): Promise<void>;
 }
 
-declare module "*/elevenlabs-client.mjs" {
+declare module "*/elevenlabs-client.js" {
   export const Conversation: any;
   export const Scribe: any;
   export const RealtimeEvents: any;

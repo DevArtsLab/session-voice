@@ -219,6 +219,15 @@ const telegram_set_webhook_api_telegram_set_webhook_post_Body = z.union([
   TelegramWebhookIn,
   z.null(),
 ]);
+const TtsIn = z.object({ text: z.string().min(1).max(4000) }).passthrough();
+const TtsVoiceOptionOut = z
+  .object({ id: z.string(), label: z.string() })
+  .passthrough();
+const TtsVoicesOut = z
+  .object({ voices: z.array(TtsVoiceOptionOut), current: z.string() })
+  .passthrough();
+const TtsVoiceIn = z.object({ voice: z.string() }).passthrough();
+const TtsVoiceOut = z.object({ current: z.string() }).passthrough();
 
 export const schemas = {
   NoteIn,
@@ -261,6 +270,11 @@ export const schemas = {
   TranscribeOut,
   TelegramWebhookIn,
   telegram_set_webhook_api_telegram_set_webhook_post_Body,
+  TtsIn,
+  TtsVoiceOptionOut,
+  TtsVoicesOut,
+  TtsVoiceIn,
+  TtsVoiceOut,
 };
 
 const endpoints = makeApi([
@@ -795,6 +809,69 @@ const endpoints = makeApi([
         schema: HTTPValidationError,
       },
     ],
+  },
+  {
+    method: "post",
+    path: "/api/tts",
+    alias: "tts_api_tts_post",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: z.object({ text: z.string().min(1).max(4000) }).passthrough(),
+      },
+    ],
+    response: z.unknown(),
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/api/tts/providers",
+    alias: "tts_providers_api_tts_providers_get",
+    requestFormat: "json",
+    response: z.unknown(),
+  },
+  {
+    method: "get",
+    path: "/api/tts/status",
+    alias: "tts_status_api_tts_status_get",
+    requestFormat: "json",
+    response: z.object({ status: z.string() }).passthrough(),
+  },
+  {
+    method: "post",
+    path: "/api/tts/voice",
+    alias: "set_tts_voice_api_tts_voice_post",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: z.object({ voice: z.string() }).passthrough(),
+      },
+    ],
+    response: z.object({ current: z.string() }).passthrough(),
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/api/tts/voices",
+    alias: "tts_voices_api_tts_voices_get",
+    requestFormat: "json",
+    response: TtsVoicesOut,
   },
 ]);
 

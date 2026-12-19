@@ -179,6 +179,24 @@ class ElevenLabsModelOut(BaseModel):
     applied: bool
 
 
+class TtsVoiceOptionOut(BaseModel):
+    id: str
+    label: str
+
+
+class TtsVoicesOut(BaseModel):
+    voices: list[TtsVoiceOptionOut]
+    current: str
+
+
+class TtsVoiceIn(BaseModel):
+    voice: str
+
+
+class TtsVoiceOut(BaseModel):
+    current: str
+
+
 class StatusOut(BaseModel):
     status: str
 
