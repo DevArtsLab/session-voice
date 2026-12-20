@@ -33,6 +33,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 import {
   api,
+  type DevinConversation,
   type OutboxItem,
   type Provider,
   type Session,
@@ -103,6 +104,9 @@ const pathTail = (path: string | null | undefined) =>
 
 const NEW_DISCUSSION_ID = "__new__";
 
+const devinSessionLabel = (session: DevinConversation) =>
+  session.title ? `${session.sessionId} - ${session.title}` : session.sessionId;
+
 export default function SessionVoiceClient() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [statusText, setStatusText] = useState("");
@@ -115,6 +119,8 @@ export default function SessionVoiceClient() {
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [workdirs, setWorkdirs] = useState<Workdir[]>([]);
   const [devinCwd, setDevinCwd] = useState("");
+  const [devinSessions, setDevinSessions] = useState<DevinConversation[]>([]);
+  const [devinSessionId, setDevinSessionId] = useState("");
   const [devinText, setDevinText] = useState("");
   const [providers, setProviders] = useState<Provider[]>([]);
   const [engine, setEngine] = useState("");
@@ -561,6 +567,57 @@ export default function SessionVoiceClient() {
     } catch {}
   }
 
+  async function loadDevinSessions(cwd = devinCwdRef.current) {
+    if (!cwd) {
+      setDevinSessions([]);
+      return;
+    }
+    try {
+      const items = await api.devinSessions(cwd);
+      if (cwd === devinCwdRef.current) setDevinSessions(items);
+    } catch {
+      if (cwd === devinCwdRef.current) setDevinSessions([]);
+    }
+  }
+
+  function selectDevinRepo(path: string) {
+    devinCwdRef.current = path;
+    setDevinCwd(path);
+    setDevinSessions([]);
+    setDevinSessionId(workdirs.find((d) => d.path === path)?.sessionId || "");
+    localStorage.setItem(DEVIN_CWD_KEY, path);
+    void loadDevinModel(path);
+    void loadDevinSessions(path);
+  }
+
+  async function onDevinSessionChange(sessionId: string) {
+    if (!sessionId || sessionId === devinSessionId) return;
+    const cwd = devinCwdRef.current;
+    const previous = devinSessionId;
+    setDevinSessionId(sessionId);
+    setStatus("Connecting Devin session...");
+    try {
+      const res = await api.devinSessionLoad(sessionId, cwd || null);
+      const data: any = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      setDevinSessionId(data.sessionId);
+      setWorkdirs((current) =>
+        current.map((d) =>
+          d.path === (data.cwd || cwd) ? { ...d, sessionId: data.sessionId } : d,
+        ),
+      );
+      setStatus("Devin session ready.");
+      void loadDevinModel(data.cwd || cwd);
+      void api
+        .workdirs()
+        .then(setWorkdirs)
+        .catch(() => {});
+    } catch (e: any) {
+      setDevinSessionId(previous);
+      setStatus(`Session load failed: ${e?.message || e}`);
+    }
+  }
+
   async function applyStoredDevinModel(cwd = devinCwdRef.current) {
     const want = localStorage.getItem(devinModelKey(cwd));
     if (!want) return;
@@ -589,8 +646,20 @@ export default function SessionVoiceClient() {
         setStatus(`New session failed: ${d.detail || res.status}`);
         return;
       }
+      const data: any = await res.json().catch(() => ({}));
+      if (data.sessionId) {
+        setDevinSessionId(data.sessionId);
+        setWorkdirs((current) =>
+          current.map((d) =>
+            d.path === (data.cwd || devinCwdRef.current)
+              ? { ...d, sessionId: data.sessionId }
+              : d,
+          ),
+        );
+      }
       setStatus("Fresh session ready.");
       void loadDevinModel();
+      void loadDevinSessions();
       void api
         .workdirs()
         .then(setWorkdirs)
@@ -622,9 +691,22 @@ export default function SessionVoiceClient() {
     const ms = Math.round(performance.now() - started);
     const d: any = await res.json();
     if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
+    if (d.sessionId) {
+      setDevinSessionId(d.sessionId);
+      setWorkdirs((current) =>
+        current.map((item) =>
+          item.path === (d.cwd || cwd) ? { ...item, sessionId: d.sessionId } : item,
+        ),
+      );
+    }
     recordDevinTimings([{ label: "ensure Devin session", ms }]);
     await applyStoredDevinModel(cwd);
     void loadDevinModel(cwd);
+    void loadDevinSessions(d.cwd || cwd);
+    void api
+      .workdirs()
+      .then(setWorkdirs)
+      .catch(() => {});
     return d.cwd;
   };
 
@@ -953,7 +1035,12 @@ export default function SessionVoiceClient() {
         const fallback = dirs.find((d) => d.current) ?? dirs[0];
         initialCwd = fallback?.path || "";
       }
-      if (initialCwd) setDevinCwd(initialCwd);
+      if (initialCwd) {
+        devinCwdRef.current = initialCwd;
+        setDevinCwd(initialCwd);
+        setDevinSessionId(dirs.find((d) => d.path === initialCwd)?.sessionId || "");
+        void loadDevinSessions(initialCwd);
+      }
       void loadSessions();
       void loadOutbox();
       void loadDevinModel(initialCwd);
@@ -1107,6 +1194,20 @@ export default function SessionVoiceClient() {
   };
 
   const selectedWorkdir = workdirs.find((d) => d.path === devinCwd);
+  const visibleDevinSessions = devinSessions.some(
+    (session) => session.sessionId === devinSessionId,
+  )
+    ? devinSessions
+    : devinSessionId
+      ? [
+          {
+            sessionId: devinSessionId,
+            cwd: devinCwd,
+            updatedAt: "",
+          } satisfies DevinConversation,
+          ...devinSessions,
+        ]
+      : devinSessions;
   const voiceCodeBlocked = !selectedWorkdir?.voiceCode;
 
   return (
@@ -1195,9 +1296,7 @@ export default function SessionVoiceClient() {
                       } else if (v.startsWith("repo:")) {
                         const path = v.slice("repo:".length);
                         setReaderSessionId("");
-                        setDevinCwd(path);
-                        localStorage.setItem(DEVIN_CWD_KEY, path);
-                        void loadDevinModel(path);
+                        selectDevinRepo(path);
                       }
                     }}
                   >
@@ -1233,44 +1332,79 @@ export default function SessionVoiceClient() {
                   </Select>
                 </>
               ) : (
-                <>
-                  <div className="flex items-center justify-between gap-2">
-                    <Label id="repo-label">Repo to work in</Label>
-                    {agent === "devin" &&
-                      workdirs.find((d) => d.path === devinCwd)?.sessionId && (
-                        <button
-                          type="button"
-                          className="text-xs text-muted-foreground underline-offset-2 hover:underline"
-                          title="Forget the linked session and start the next conversation fresh"
-                          onClick={() => void onNewDevinSession()}
-                        >
-                          New session
-                        </button>
-                      )}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label id="repo-label">Repo to work in</Label>
+                      {agent === "devin" &&
+                        workdirs.find((d) => d.path === devinCwd)?.sessionId && (
+                          <button
+                            type="button"
+                            className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                            title="Forget the linked session and start the next conversation fresh"
+                            onClick={() => void onNewDevinSession()}
+                          >
+                            New session
+                          </button>
+                        )}
+                    </div>
+                    <Select
+                      value={devinCwd}
+                      onValueChange={(v) => {
+                        if (!v) return;
+                        selectDevinRepo(v);
+                      }}
+                    >
+                      <SelectTrigger className="w-full" aria-labelledby="repo-label">
+                        <SelectValue placeholder="Pick a repo" />
+                      </SelectTrigger>
+                      <SelectContent position="popper" className="max-h-80">
+                        {workdirs.map((d) => (
+                          <SelectItem key={d.path} value={d.path}>
+                            {d.name}
+                            {d.current ? " (this project)" : ""}
+                            {d.sessionId ? ` - resumes ${d.sessionId}` : ""}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
-                  <Select
-                    value={devinCwd}
-                    onValueChange={(v) => {
-                      if (!v) return;
-                      setDevinCwd(v);
-                      localStorage.setItem(DEVIN_CWD_KEY, v);
-                      void loadDevinModel(v);
-                    }}
-                  >
-                    <SelectTrigger className="w-full" aria-labelledby="repo-label">
-                      <SelectValue placeholder="Pick a repo" />
-                    </SelectTrigger>
-                    <SelectContent position="popper" className="max-h-80">
-                      {workdirs.map((d) => (
-                        <SelectItem key={d.path} value={d.path}>
-                          {d.name}
-                          {d.current ? " (this project)" : ""}
-                          {d.sessionId ? ` - resumes ${d.sessionId}` : ""}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </>
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <Label id="devin-session-label">Devin session</Label>
+                    <Select
+                      value={devinSessionId}
+                      onValueChange={(v) => {
+                        if (!v) return;
+                        void onDevinSessionChange(v);
+                      }}
+                      onOpenChange={(open) => {
+                        if (open) void loadDevinSessions();
+                      }}
+                      disabled={visibleDevinSessions.length === 0 || devinBusy}
+                    >
+                      <SelectTrigger
+                        className="w-full"
+                        aria-labelledby="devin-session-label"
+                        title="Pick which Devin session this repo resumes"
+                      >
+                        <SelectValue
+                          placeholder={
+                            visibleDevinSessions.length === 0
+                              ? "No Devin sessions"
+                              : "Pick a session"
+                          }
+                        />
+                      </SelectTrigger>
+                      <SelectContent position="popper" className="max-h-80">
+                        {visibleDevinSessions.map((session) => (
+                          <SelectItem key={session.sessionId} value={session.sessionId}>
+                            {devinSessionLabel(session)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
               )}
             </div>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">

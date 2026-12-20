@@ -7,6 +7,7 @@ import { schemas } from "@/lib/api.gen";
 export const SessionSchema = schemas.SessionOut;
 export const ProviderSchema = schemas.ProviderOut;
 export const WorkdirSchema = schemas.WorkdirOut;
+export const DevinConversationSchema = schemas.DevinConversationOut;
 export const OutboxItemSchema = schemas.OutboxItem;
 export const QuotaSchema = schemas.QuotaOut;
 export const DevinStatusSchema = schemas.DevinStatusOut;
@@ -16,6 +17,7 @@ export const TtsVoicesSchema = schemas.TtsVoicesOut;
 export type Session = z.infer<typeof SessionSchema>;
 export type Provider = z.infer<typeof ProviderSchema>;
 export type Workdir = z.infer<typeof WorkdirSchema>;
+export type DevinConversation = z.infer<typeof DevinConversationSchema>;
 export type OutboxItem = z.infer<typeof OutboxItemSchema>;
 export type Quota = z.infer<typeof QuotaSchema>;
 export type DevinStatus = z.infer<typeof DevinStatusSchema>;
@@ -76,6 +78,17 @@ export const api = {
       body: JSON.stringify({ llm }),
     }),
   workdirs: () => apiJson(z.array(WorkdirSchema), "/api/devin/workdirs"),
+  devinSessions: (cwd: string | null) =>
+    apiJson(
+      z.array(DevinConversationSchema),
+      `/api/devin/sessions?limit=200${cwd ? `&cwd=${encodeURIComponent(cwd)}` : ""}`,
+    ),
+  devinSessionLoad: (sessionId: string, cwd: string | null) =>
+    apiFetch("/api/devin/session/load", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId, cwd }),
+    }),
   devinStatus: () => apiJson(z.array(DevinStatusSchema), "/api/devin/status"),
   devinSession: (cwd: string | null) =>
     apiFetch("/api/devin/session", {
