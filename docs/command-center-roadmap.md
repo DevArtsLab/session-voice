@@ -11,6 +11,7 @@ Session-voice becomes the **agentic command center** for the whole lab: voice-fi
 - **D1 data layer: SQLite per lab doctrine** - devartslab-durable-state conventions, sqlite-vec for embeddings, Litestream replication when cloud-deployed. Postgres only if concurrency ever proves it needed.
 - **D2 UI home: merge into devartslab-admin** - the command center becomes a surface inside the admin shell. Good news from inspection: admin uses radix-ui like session-voice, so components port without a primitive swap. Consequence for Phase 0: the voice runtime gets refactored as a **self-contained, embeddable feature module** - no vinext-specific assumptions inside feature slices - so the port is a move, not a rewrite.
 - **D3 factory relationship** - command center orchestrates and voice-approves factory runs in Phases 3-4; factory's ACP permission enforcement and worktree isolation are adopted into the runner, not reinvented. Factory keeps running standalone throughout.
+- **D4 chrome contract** - devartslab-admin owns chrome: nav, theme, role gating (`Role = 'viewer' | 'director' | 'owner'` in `src/lib/auth.tsx`, `canSee` rank check, Clerk-planned auth), and shared context (toast, auth token). Feature modules consume host context read-only, never ship their own chrome. Shared `dal-theme-mode` localStorage key + `@devartslab` registry components keep modules identical inside the shell; a module rendered standalone defaults to `system` theme with no toggle.
 
 ## The lab ecosystem map
 
