@@ -104,6 +104,9 @@ const pathTail = (path: string | null | undefined) =>
 
 const NEW_DISCUSSION_ID = "__new__";
 
+const devinBriefedKey = (sessionId: string) =>
+  `session-voice:devin-briefed:${sessionId}`;
+
 const devinSessionLabel = (session: DevinConversation) =>
   session.title ? `${session.sessionId} - ${session.title}` : session.sessionId;
 
@@ -707,7 +710,7 @@ export default function SessionVoiceClient() {
       .workdirs()
       .then(setWorkdirs)
       .catch(() => {});
-    return d.cwd;
+    return { cwd: d.cwd, sessionId: d.sessionId || "" };
   };
 
   const devinCwdRef = useRef(devinCwd);
@@ -740,17 +743,29 @@ export default function SessionVoiceClient() {
       return;
     }
     setStatus("Starting Devin session (takes a few seconds)...");
-    let cwd;
+    let ensured: { cwd: string; sessionId: string };
     try {
-      cwd = await ensureDevin();
+      ensured = await ensureDevin();
     } catch (e: any) {
       setStatus(`Devin session failed: ${e.message}`);
       return;
     }
+    const cwd = ensured.cwd;
+    let voicePreamble: string;
+    try {
+      voicePreamble = (await getPrompts()).voice_preamble;
+    } catch (e: any) {
+      setStatus(`Error: ${e?.message || e}`);
+      return;
+    }
+    const alreadyBriefed =
+      !!ensured.sessionId &&
+      localStorage.getItem(devinBriefedKey(ensured.sessionId)) === voicePreamble;
+    const resumeExisting = resume || alreadyBriefed;
     browserRunningRef.current = true;
     setDevinTalkActive(true);
     setEndVisible(true);
-    if (!resume) {
+    if (!resumeExisting) {
       convTitleRef.current = `devin ${cwd.split("/").filter(Boolean).pop()}`;
       convPathRef.current = null;
       convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
@@ -758,11 +773,13 @@ export default function SessionVoiceClient() {
     setResumeOffer(false);
     try {
       let kickoff;
-      if (resume) {
+      if (resumeExisting) {
         kickoff = { reply: "Welcome back. What next?" };
       } else {
         setStatus("Briefing Devin...");
-        await devinChat((await getPrompts()).voice_preamble, cwd);
+        await devinChat(voicePreamble, cwd);
+        if (ensured.sessionId)
+          localStorage.setItem(devinBriefedKey(ensured.sessionId), voicePreamble);
         kickoff = await devinChat(
           "Say hi and ask what I want to work on. Keep it to one or two spoken sentences.",
           cwd,
@@ -821,7 +838,7 @@ export default function SessionVoiceClient() {
     log("You", text);
     try {
       setStatus("Devin is working...");
-      const out = await devinChat(text, await ensureDevin());
+      const out = await devinChat(text, (await ensureDevin()).cwd);
       log("Agent", out.reply || "(done, no reply text)");
       if (out.activity?.length) log("Tools", out.activity.join(" | "));
       if (out.reply && window.speechSynthesis && !voiceMutedRef.current) {
