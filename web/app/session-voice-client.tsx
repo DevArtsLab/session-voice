@@ -118,7 +118,11 @@ export default function SessionVoiceClient() {
   >(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [readerSessionId, setReaderSessionId] = useState("");
-  const [agent, setAgent] = useState<"devin" | "assistant" | "elevenlabs">("devin");
+  const [agent, setAgent] = useState<"devin" | "assistant" | "elevenlabs">(() => {
+    if (typeof localStorage === "undefined") return "devin";
+    const saved = localStorage.getItem("session-voice:agent");
+    return saved === "assistant" || saved === "elevenlabs" ? saved : "devin";
+  });
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [workdirs, setWorkdirs] = useState<Workdir[]>([]);
   const [devinCwd, setDevinCwd] = useState("");
@@ -1010,6 +1014,10 @@ export default function SessionVoiceClient() {
             ? `Resets ${new Date(q.resetsAt * 1000).toLocaleDateString()}.`
             : "";
           setElevenBlocked(`(${q.used}/${q.limit} credits, ${q.tier} tier). ${when}`);
+          if (agent === "elevenlabs") {
+            setAgent("devin");
+            localStorage.setItem("session-voice:agent", "devin");
+          }
         }
       } catch {}
       const ps = await api.providers();
@@ -1086,6 +1094,7 @@ export default function SessionVoiceClient() {
   const onAgentChange = (v: string) => {
     if (v !== "devin" && v !== "assistant" && v !== "elevenlabs") return;
     setAgent(v);
+    localStorage.setItem("session-voice:agent", v);
     const eng =
       v === "elevenlabs"
         ? "elevenlabs"
@@ -1106,6 +1115,7 @@ export default function SessionVoiceClient() {
     }
     if (v !== "openrouter" && v !== "ollama") return;
     setAgent("assistant");
+    localStorage.setItem("session-voice:agent", "assistant");
     if (brain.split("|")[0] !== v) {
       const first =
         providers.find((p) => p.provider === v && p.available) ??
