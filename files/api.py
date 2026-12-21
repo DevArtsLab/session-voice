@@ -20,6 +20,11 @@ def save_note(body: NoteIn):
     return {"path": str(path)}
 
 
+def transcript_body(body: TranscriptIn) -> str:
+    marker = f"<!-- session:{body.session} -->\n" if body.session else ""
+    return f"# {body.title}\n{marker}\n{body.text}\n"
+
+
 @router.post("/api/transcripts", status_code=201, response_model=PathOut)
 def save_transcript(body: TranscriptIn):
     TRANSCRIPTS_DIR.mkdir(exist_ok=True)
@@ -27,11 +32,11 @@ def save_transcript(body: TranscriptIn):
     if body.path:
         existing = transcripts_dir / Path(body.path).name
         if existing.suffix == ".md" and existing.exists():
-            existing.write_text(f"# {body.title}\n\n{body.text}\n")
+            existing.write_text(transcript_body(body))
             return {"path": str(existing)}
     ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     path = transcripts_dir / f"{ts}-{slugify(body.title)}.md"
-    path.write_text(f"# {body.title}\n\n{body.text}\n")
+    path.write_text(transcript_body(body))
     return {"path": str(path)}
 
 
@@ -48,6 +53,7 @@ def create_session(body: SessionIn):
         "title": body.title[:200],
         "text": body.text,
         "createdAt": datetime.now(timezone.utc).isoformat(),
+        "repo": body.repo,
     }
     sessions.insert(0, session)
     write_json(SESSIONS_FILE, sessions)
@@ -61,3 +67,11 @@ def delete_session(session_id: str):
     if len(remaining) == len(sessions):
         raise HTTPException(status_code=404, detail="not found")
     write_json(SESSIONS_FILE, remaining)
+    marker = f"<!-- session:{session_id} -->"
+    if TRANSCRIPTS_DIR.is_dir():
+        for f in TRANSCRIPTS_DIR.glob("*.md"):
+            try:
+                if marker in f.read_text()[:500]:
+                    f.unlink()
+            except OSError:
+                pass

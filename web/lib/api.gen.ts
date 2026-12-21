@@ -21,6 +21,7 @@ const TranscriptIn = z
     title: z.string(),
     text: z.string(),
     path: z.union([z.string(), z.null()]).optional(),
+    session: z.union([z.string(), z.null()]).optional(),
   })
   .passthrough();
 const SessionOut = z
@@ -29,10 +30,15 @@ const SessionOut = z
     title: z.string(),
     text: z.string(),
     createdAt: z.string(),
+    repo: z.union([z.string(), z.null()]).optional(),
   })
   .passthrough();
 const SessionIn = z
-  .object({ title: z.string(), text: z.string() })
+  .object({
+    title: z.string(),
+    text: z.string(),
+    repo: z.union([z.string(), z.null()]).optional(),
+  })
   .passthrough();
 const TokenOut = z
   .object({
@@ -128,9 +134,7 @@ const DevinChatOut = z
   .object({
     reply: z.string(),
     model: z.union([z.string(), z.null()]).optional(),
-    timing: z
-      .union([z.object({}).partial().passthrough(), z.null()])
-      .optional(),
+    timing: z.union([z.object({}).partial().passthrough(), z.null()]).optional(),
   })
   .passthrough();
 const DevinCancelIn = z
@@ -220,9 +224,7 @@ const telegram_set_webhook_api_telegram_set_webhook_post_Body = z.union([
   z.null(),
 ]);
 const TtsIn = z.object({ text: z.string().min(1).max(4000) }).passthrough();
-const TtsVoiceOptionOut = z
-  .object({ id: z.string(), label: z.string() })
-  .passthrough();
+const TtsVoiceOptionOut = z.object({ id: z.string(), label: z.string() }).passthrough();
 const TtsVoicesOut = z
   .object({ voices: z.array(TtsVoiceOptionOut), current: z.string() })
   .passthrough();
@@ -322,9 +324,7 @@ const endpoints = makeApi([
       .object({
         reply: z.string(),
         model: z.union([z.string(), z.null()]).optional(),
-        timing: z
-          .union([z.object({}).partial().passthrough(), z.null()])
-          .optional(),
+        timing: z.union([z.object({}).partial().passthrough(), z.null()]).optional(),
       })
       .passthrough(),
     errors: [
@@ -702,6 +702,7 @@ const endpoints = makeApi([
         title: z.string(),
         text: z.string(),
         createdAt: z.string(),
+        repo: z.union([z.string(), z.null()]).optional(),
       })
       .passthrough(),
     errors: [

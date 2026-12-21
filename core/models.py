@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict
 class SessionIn(BaseModel):
     title: str
     text: str
+    repo: str | None = None
 
 
 class NoteIn(BaseModel):
@@ -24,6 +25,7 @@ class SessionOut(BaseModel):
     title: str
     text: str
     createdAt: str
+    repo: str | None = None
 
 
 class OutboxItem(BaseModel):
@@ -229,3 +231,4 @@ class TranscriptIn(BaseModel):
     title: str
     text: str
     path: str | None = None
+    session: str | None = None

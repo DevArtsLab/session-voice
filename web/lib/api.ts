@@ -45,11 +45,11 @@ async function apiJson<S extends z.ZodTypeAny>(
 
 export const api = {
   sessions: () => apiJson(z.array(SessionSchema), "/api/sessions"),
-  createSession: (title: string, text: string) =>
+  createSession: (title: string, text: string, repo?: string) =>
     apiFetch("/api/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, text }),
+      body: JSON.stringify({ title, text, repo: repo || null }),
     }),
   deleteSession: (id: string) => apiFetch(`/api/sessions/${id}`, { method: "DELETE" }),
   outbox: () => apiJson(z.array(OutboxItemSchema), "/api/outbox"),
@@ -135,11 +135,11 @@ export const api = {
     return schemas.TranscribeOut.parse(d);
   },
   agent: () => apiFetch("/api/agent"),
-  transcripts: (title: string, text: string, path?: string | null) =>
+  transcripts: (title: string, text: string, path?: string | null, session?: string) =>
     apiFetch("/api/transcripts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, text, path }),
+      body: JSON.stringify({ title, text, path, session: session || null }),
     }),
   notes: (title: string, text: string) =>
     apiFetch("/api/notes", {
