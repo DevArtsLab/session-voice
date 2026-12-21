@@ -539,7 +539,6 @@ export default function SessionVoiceClient() {
     if (on) bvRef.current?.stopListening?.();
   }
 
-
   function toggleVoiceMute() {
     const on = !voiceMutedRef.current;
     voiceMutedRef.current = on;
@@ -903,7 +902,8 @@ export default function SessionVoiceClient() {
           send_instruction: async ({ session, instruction }: any) => {
             const res = await api.instructions(session, instruction);
             const item: any = await res.json();
-            if (!res.ok) return { status: "error", error: item.detail || `HTTP ${res.status}` };
+            if (!res.ok)
+              return { status: "error", error: item.detail || `HTTP ${res.status}` };
             log("Tool", `queued instruction ${item.id}`);
             return { status: item.status, id: item.id };
           },
@@ -1123,7 +1123,9 @@ export default function SessionVoiceClient() {
       if (!res.ok) {
         setStatus(`ElevenLabs model change failed: ${data.detail || res.status}`);
       } else if (data.applied === false) {
-        setStatus("ElevenLabs model saved - applies when the next conversation starts.");
+        setStatus(
+          "ElevenLabs model saved - applies when the next conversation starts.",
+        );
       }
     } catch (e: any) {
       setStatus(`ElevenLabs model change failed: ${e?.message || e}`);
@@ -1422,133 +1424,127 @@ export default function SessionVoiceClient() {
                 </div>
               )}
             </div>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <Select value={uiProvider} onValueChange={onProviderChange}>
-                <SelectTrigger
-                  className="w-full sm:w-44"
-                  title="Provider the Start button talks to"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent position="popper">
-                  <SelectItem value="devin">Devin</SelectItem>
-                  <SelectItem value="elevenlabs" disabled={!!elevenBlocked}>
-                    ElevenLabs
-                  </SelectItem>
-                  <SelectItem value="openrouter">OpenRouter</SelectItem>
-                  <SelectItem value="ollama">Ollama</SelectItem>
-                </SelectContent>
-              </Select>
-              {agent === "devin" && (
-                <Select
-                  value={devinModelInfo.current ?? ""}
-                  onValueChange={(v) => v && void onDevinModelChange(v)}
-                  disabled={devinModelInfo.options.length === 0}
-                >
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <div className="flex min-w-0 flex-col gap-1.5 sm:w-44">
+                <Label id="provider-label">Provider</Label>
+                <Select value={uiProvider} onValueChange={onProviderChange}>
                   <SelectTrigger
-                    className="w-full sm:flex-1"
-                    title="Model Devin runs in this repo - loads once a session exists"
+                    className="w-full"
+                    title="Provider the Start button talks to"
+                    aria-labelledby="provider-label"
                   >
-                    <SelectValue placeholder={devinModelInfo.name || "Devin model"} />
+                    <SelectValue />
                   </SelectTrigger>
-                  <SelectContent position="popper" className="max-h-80">
-                    {devinModelInfo.options.map((o) => (
-                      <SelectItem key={o.value} value={o.value}>
-                        {o.name}
-                      </SelectItem>
-                    ))}
+                  <SelectContent position="popper">
+                    <SelectItem value="devin">Devin</SelectItem>
+                    <SelectItem value="elevenlabs" disabled={!!elevenBlocked}>
+                      ElevenLabs
+                    </SelectItem>
+                    <SelectItem value="openrouter">OpenRouter</SelectItem>
+                    <SelectItem value="ollama">Ollama</SelectItem>
                   </SelectContent>
                 </Select>
-              )}
-              {agent === "assistant" && (
-                <Select
-                  value={brain}
-                  onValueChange={(v) => v && onSharedBrainChange(v)}
-                  onOpenChange={(open) => {
-                    if (open)
-                      void api
-                        .providers()
-                        .then(setProviders)
-                        .catch(() => {});
-                  }}
-                  disabled={!providers.some((p) => p.provider === uiProvider && p.available)}
-                >
-                  <SelectTrigger
-                    className="w-full sm:flex-1"
-                    title="Model answering for the assistant - not Devin"
+              </div>
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <Label id="model-label">Model</Label>
+                {agent === "devin" && (
+                  <Select
+                    value={devinModelInfo.current ?? ""}
+                    onValueChange={(v) => v && void onDevinModelChange(v)}
+                    disabled={devinModelInfo.options.length === 0}
                   >
-                    <SelectValue placeholder="Model" />
-                  </SelectTrigger>
-                  <SelectContent position="popper" className="max-h-80">
-                    {providers
-                      .filter((p) => p.provider === uiProvider)
-                      .map((p) => (
-                        <SelectItem
-                          key={`${p.provider}|${p.model}`}
-                          value={`${p.provider}|${p.model}`}
-                          disabled={!p.available}
-                        >
-                          {p.available ? p.model : `${p.model} (unavailable)`}
+                    <SelectTrigger
+                      className="w-full"
+                      title="Model Devin runs in this repo - loads once a session exists"
+                      aria-labelledby="model-label"
+                    >
+                      <SelectValue placeholder={devinModelInfo.name || "Devin model"} />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-h-80">
+                      {devinModelInfo.options.map((o) => (
+                        <SelectItem key={o.value} value={o.value}>
+                          {o.name}
                         </SelectItem>
                       ))}
-                  </SelectContent>
-                </Select>
-              )}
-              {agent === "elevenlabs" && (
-                <Select
-                  value={elModel}
-                  onValueChange={(v) => v && void onElModelChange(v)}
-                  onOpenChange={(open) => {
-                    if (open)
-                      void api
-                        .elevenLabsModels()
-                        .then((m) => {
-                          setElModels(m.models);
-                          setElModel(m.current);
-                        })
-                        .catch(() => {});
-                  }}
-                  disabled={elModels.length === 0}
-                >
-                  <SelectTrigger
-                    className="w-full sm:flex-1"
-                    title="LLM the ElevenLabs agent runs on - updates the agent config"
+                    </SelectContent>
+                  </Select>
+                )}
+                {agent === "assistant" && (
+                  <Select
+                    value={brain}
+                    onValueChange={(v) => v && onSharedBrainChange(v)}
+                    onOpenChange={(open) => {
+                      if (open)
+                        void api
+                          .providers()
+                          .then(setProviders)
+                          .catch(() => {});
+                    }}
+                    disabled={
+                      !providers.some((p) => p.provider === uiProvider && p.available)
+                    }
                   >
-                    <SelectValue placeholder="ElevenLabs model" />
-                  </SelectTrigger>
-                  <SelectContent position="popper" className="max-h-80">
-                    {elModels.map((m) => (
-                      <SelectItem key={m} value={m}>
-                        {m}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-              <div className="flex flex-wrap gap-2 sm:ml-auto">
-                <Button
-                  variant={voiceMuted ? "secondary" : "outline"}
-                  size="sm"
-                  className="h-8"
-                  hidden={voiceList.length === 0}
-                  onClick={toggleVoiceMute}
-                  title={
-                    voiceMuted
-                      ? "Hear spoken replies again"
-                      : "Stop hearing spoken replies - they still appear as text"
-                  }
-                >
-                  {voiceMuted ? (
-                    <VolumeX className="size-4" />
-                  ) : (
-                    <Volume2 className="size-4" />
-                  )}
-                  Hear
-                </Button>
+                    <SelectTrigger
+                      className="w-full"
+                      title="Model answering for the assistant - not Devin"
+                      aria-labelledby="model-label"
+                    >
+                      <SelectValue placeholder="Model" />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-h-80">
+                      {providers
+                        .filter((p) => p.provider === uiProvider)
+                        .map((p) => (
+                          <SelectItem
+                            key={`${p.provider}|${p.model}`}
+                            value={`${p.provider}|${p.model}`}
+                            disabled={!p.available}
+                          >
+                            {p.available ? p.model : `${p.model} (unavailable)`}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                {agent === "elevenlabs" && (
+                  <Select
+                    value={elModel}
+                    onValueChange={(v) => v && void onElModelChange(v)}
+                    onOpenChange={(open) => {
+                      if (open)
+                        void api
+                          .elevenLabsModels()
+                          .then((m) => {
+                            setElModels(m.models);
+                            setElModel(m.current);
+                          })
+                          .catch(() => {});
+                    }}
+                    disabled={elModels.length === 0}
+                  >
+                    <SelectTrigger
+                      className="w-full"
+                      title="LLM the ElevenLabs agent runs on - updates the agent config"
+                      aria-labelledby="model-label"
+                    >
+                      <SelectValue placeholder="ElevenLabs model" />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-h-80">
+                      {elModels.map((m) => (
+                        <SelectItem key={m} value={m}>
+                          {m}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+              <div className="flex flex-wrap items-end gap-2 sm:ml-auto">
                 <div
-                  className="min-w-0 flex-1 sm:max-w-64"
+                  className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-64"
                   hidden={voiceList.length === 0 || agent === "elevenlabs"}
                 >
+                  <Label id="voice-label">Voice</Label>
                   <Select
                     value={voiceName}
                     onValueChange={(v) => {
@@ -1563,6 +1559,7 @@ export default function SessionVoiceClient() {
                     <SelectTrigger
                       className="w-full"
                       title="Voice used for spoken replies"
+                      aria-labelledby="voice-label"
                     >
                       <SelectValue placeholder="Voice" />
                     </SelectTrigger>
@@ -1591,6 +1588,25 @@ export default function SessionVoiceClient() {
                     </SelectContent>
                   </Select>
                 </div>
+                <Button
+                  variant={voiceMuted ? "secondary" : "outline"}
+                  size="sm"
+                  className="h-8"
+                  hidden={voiceList.length === 0}
+                  onClick={toggleVoiceMute}
+                  title={
+                    voiceMuted
+                      ? "Hear spoken replies again"
+                      : "Stop hearing spoken replies - they still appear as text"
+                  }
+                >
+                  {voiceMuted ? (
+                    <VolumeX className="size-4" />
+                  ) : (
+                    <Volume2 className="size-4" />
+                  )}
+                  Hear
+                </Button>
               </div>
             </div>
           </CardContent>
