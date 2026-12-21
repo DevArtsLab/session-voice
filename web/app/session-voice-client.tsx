@@ -131,7 +131,10 @@ export default function SessionVoiceClient() {
   const [devinText, setDevinText] = useState("");
   const [providers, setProviders] = useState<Provider[]>([]);
   const [engine, setEngine] = useState("");
-  const [brain, setBrain] = useState("");
+  const [brain, setBrain] = useState(() => {
+    if (typeof localStorage === "undefined") return "";
+    return localStorage.getItem("session-voice:brain") || "";
+  });
   const [elevenBlocked, setElevenBlocked] = useState<string | null>(null);
   const [elModels, setElModels] = useState<string[]>([]);
   const [elModel, setElModel] = useState("");
