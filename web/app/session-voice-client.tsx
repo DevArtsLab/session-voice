@@ -33,18 +33,61 @@ import { Textarea } from "@/components/ui/textarea";
 
 import {
   api,
-  type DevinConversation,
   type OutboxItem,
   type Provider,
   type Session,
   type Workdir,
 } from "@/lib/api";
+import { forSpeech, pathTail } from "@/lib/speech-text";
+import {
+  autoTitle,
+  createVoiceSession,
+  startAssistantConversation,
+  startVoiceSeededDiscussion,
+} from "@/lib/providers/assistant";
+import {
+  cancelDevin,
+  changeDevinModel,
+  changeDevinSession,
+  devinSessionLabel,
+  loadDevinModel,
+  loadDevinSessions,
+  newDevinSession,
+  sendDevinText,
+  startDevinConversation,
+  useDevinStore,
+  visibleDevinSessions,
+} from "@/lib/providers/devin";
+import {
+  changeElevenModel,
+  contextualUpdate,
+  endElevenConversation,
+  liveConversation,
+  loadElevenModels,
+  sendElevenText,
+  setElevenMicMuted,
+  startElevenConversation,
+  useElevenStore,
+} from "@/lib/providers/elevenlabs";
+import {
+  brainKey,
+  engineFor,
+  getProvider,
+  groupVoiceSessions,
+  isProviderId,
+  NEW_SESSION_ID,
+  NONE_REPO,
+  REGISTRY,
+  sessionMismatch,
+  splitBrain,
+  type Brain,
+  type ProviderId,
+} from "@/lib/providers/registry";
+import type { ShellServices } from "@/lib/providers/shell";
 
 type Msg = { id: number; who: string; msg: string; live?: boolean };
-type TimingRow = { id: number; label: string; ms: number | null };
 
 let msgId = 0;
-let timingRowId = 0;
 
 let promptsPromise: Promise<Record<string, string>> | null = null;
 const getPrompts = (): Promise<Record<string, string>> => {
@@ -61,55 +104,24 @@ const getPrompts = (): Promise<Record<string, string>> => {
       });
   return promptsPromise;
 };
-const fillPrompt = (t: string, vars: Record<string, string>) =>
-  t.replace(/(?<!\{)\{(\w+)\}(?!\})/g, (m, k) => vars[k] ?? m);
 
-const speechPathTokens = (text: string) =>
-  text
-    .split(/(\s+)/)
-    .map((part) => {
-      if (!part.includes("/")) return part;
-      let end = part.length;
-      while (end > 0 && ".,!?;:".includes(part.charAt(end - 1))) end--;
-      const trailing = part.slice(end);
-      const core = part.slice(0, end);
-      const pieces = core.split("/");
-      const tail = pieces[pieces.length - 1];
-      const valid = pieces.every(
-        (piece, index) => /^[\w.-]+$/.test(piece) || (index === 0 && piece === ""),
-      );
-      const plainEnglishSlash =
-        pieces.length === 2 && !core.startsWith("/") && !tail.includes(".");
-      if (!valid || !tail || plainEnglishSlash) return part;
-      return `${tail}${trailing}`;
-    })
-    .join("");
+const PROVIDER_KEY = "session-voice:provider";
+const BRAIN_KEY = "session-voice:brain";
+const REPO_KEY = "session-voice:devin-cwd";
 
-const forSpeech = (t: string) =>
-  speechPathTokens(
-    (t || "")
-      .replace(/```[\s\S]*?```/g, " code block omitted. ")
-      .replace(/`([^`]*)`/g, "$1")
-      .replace(/\[([^\[\]()]*)\]\(([^()]*)\)/g, "$1")
-      .replace(/https?:\/\/\S+/g, "link"),
-  )
-    .replace(/^[ \t]*(?:[-*+]|\d+\.)[ \t]+/gm, "")
-    .replace(/[#*_>|]/g, " ")
-    .replace(/;/g, ", ")
-    .replace(/:\s/g, ", ")
-    .replace(/\s{2,}/g, " ");
-
-const pathTail = (path: string | null | undefined) =>
-  (path || "").split(/[\\/]/).filter(Boolean).pop() || path || "?";
-
-const NEW_DISCUSSION_ID = "__new__";
-const NONE_REPO = "__none__";
-
-const devinBriefedKey = (sessionId: string) =>
-  `session-voice:devin-briefed:${sessionId}`;
-
-const devinSessionLabel = (session: DevinConversation) =>
-  session.title ? `${session.sessionId} - ${session.title}` : session.sessionId;
+/** Reads the persisted provider, migrating the legacy agent+brain encoding. */
+function initialProvider(): ProviderId {
+  if (typeof localStorage === "undefined") return "devin";
+  const saved = localStorage.getItem(PROVIDER_KEY);
+  if (isProviderId(saved)) return saved;
+  const legacyAgent = localStorage.getItem("session-voice:agent");
+  if (legacyAgent === "assistant") {
+    const brainProvider = splitBrain(localStorage.getItem(BRAIN_KEY) || "").provider;
+    return brainProvider === "ollama" ? "ollama" : "openrouter";
+  }
+  if (legacyAgent === "elevenlabs") return "elevenlabs";
+  return "devin";
+}
 
 export default function SessionVoiceClient() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -119,30 +131,18 @@ export default function SessionVoiceClient() {
   >(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [readerSessionId, setReaderSessionId] = useState("");
-  const [agent, setAgent] = useState<"devin" | "assistant" | "elevenlabs">(() => {
-    if (typeof localStorage === "undefined") return "devin";
-    const saved = localStorage.getItem("session-voice:agent");
-    return saved === "assistant" || saved === "elevenlabs" ? saved : "devin";
-  });
+  const [provider, setProvider] = useState<ProviderId>(initialProvider);
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [workdirs, setWorkdirs] = useState<Workdir[]>([]);
-  const [devinCwd, setDevinCwd] = useState("");
-  const [devinSessions, setDevinSessions] = useState<DevinConversation[]>([]);
-  const [devinSessionId, setDevinSessionId] = useState("");
-  const [devinText, setDevinText] = useState("");
+  const [repoCwd, setRepoCwd] = useState("");
+  const [composerText, setComposerText] = useState("");
   const [providers, setProviders] = useState<Provider[]>([]);
-  const [engine, setEngine] = useState("");
   const [brain, setBrain] = useState(() => {
     if (typeof localStorage === "undefined") return "";
-    return localStorage.getItem("session-voice:brain") || "";
+    return localStorage.getItem(BRAIN_KEY) || "";
   });
-  const [elevenBlocked, setElevenBlocked] = useState<string | null>(null);
-  const [elModels, setElModels] = useState<string[]>([]);
-  const [elModel, setElModel] = useState("");
   const [endVisible, setEndVisible] = useState(false);
   const [saveDisabled, setSaveDisabled] = useState(true);
-  const [devinVoiceActive, setDevinVoiceActive] = useState(false);
-  const [resumeOffer, setResumeOffer] = useState(false);
   const [voiceName, setVoiceName] = useState("auto");
   const [autoVoiceName, setAutoVoiceName] = useState("");
   const [voiceList, setVoiceList] = useState<
@@ -152,21 +152,14 @@ export default function SessionVoiceClient() {
   const [micMuted, setMicMuted] = useState(false);
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [piperVoices, setPiperVoices] = useState<{ id: string; label: string }[]>([]);
-  const [devinBusy, setDevinBusy] = useState(false);
-  const [devinModelInfo, setDevinModelInfo] = useState<{
-    current: string | null;
-    name: string | null;
-    options: { value: string; name: string }[];
-  }>({ current: null, name: null, options: [] });
-  const [devinTimings, setDevinTimings] = useState<TimingRow[]>([]);
+
+  const devin = useDevinStore();
+  const eleven = useElevenStore();
 
   const bvRef = useRef<any>(null);
-  const elRef = useRef<any>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const msgsRef = useRef<Msg[]>([]);
-  const conversationRef = useRef<any>(null);
   const browserRunningRef = useRef(false);
-  const devinVoiceActiveRef = useRef(false);
   const convSavedRef = useRef(true);
   const convPathRef = useRef<string | null>(null);
   const convTitleRef = useRef<string | null>(null);
@@ -176,14 +169,12 @@ export default function SessionVoiceClient() {
   const typedQueueRef = useRef<string[]>([]);
   const outboxSeenRef = useRef<Record<string, string>>({});
   const voiceMutedRef = useRef(voiceMuted);
-  const activeDevinCwdRef = useRef<string | null>(null);
-  const devinBusyRef = useRef(false);
+  const repoCwdRef = useRef(repoCwd);
+  repoCwdRef.current = repoCwd;
 
   msgsRef.current = msgs;
 
   const bv = async () => (bvRef.current ??= await import("@/lib/browser-voice.js"));
-  const el = async () =>
-    (elRef.current ??= await import("@/lib/vendor/elevenlabs-client.js"));
 
   const stickBottomRef = useRef(true);
   useEffect(() => {
@@ -264,9 +255,7 @@ export default function SessionVoiceClient() {
           ? `The instruction you queued for ${item.session || "the repo"} is done. Devin replied: ${item.reply || "(no reply text)"}`
           : `The instruction you queued for ${item.session || "the repo"} failed: ${item.error || "unknown error"}`;
       if (!browserRunningRef.current) log("Tools", outcome);
-      try {
-        conversationRef.current?.sendContextualUpdate?.(outcome);
-      } catch {}
+      contextualUpdate(outcome);
       if (browserRunningRef.current) {
         typedQueueRef.current.push(
           `[system notification, not a user request - report it in one short sentence and never re-send instructions] ${outcome}`,
@@ -285,28 +274,10 @@ export default function SessionVoiceClient() {
     bvRef.current?.stopAll();
   }
 
-  const currentBrain = () => {
-    const [provider, model] = brain.split("|");
-    return { provider, model };
-  };
+  const currentBrain = (): Brain => splitBrain(brain);
 
-  const autoTitle = async (text: string) => {
-    const b = await bv();
-    const date = new Date().toISOString().slice(0, 10);
-    try {
-      const t = await b.ask(
-        "Return only a 3-6 word lowercase title for the text below. No punctuation, no quotes.",
-        [{ role: "user", content: text.slice(0, 4000) }],
-        currentBrain(),
-      );
-      const clean = t
-        .trim()
-        .replace(/[^\w\s-]/g, "")
-        .slice(0, 60);
-      if (clean) return `${date} ${clean}`;
-    } catch {}
-    return `${date} ${text.trim().split(/\s+/).slice(0, 5).join(" ").toLowerCase()}`;
-  };
+  const brainLabel = () =>
+    providers.find((p) => brainKey(p.provider, p.model) === brain)?.label || "?";
 
   async function voiceLoop(opening: string, send: (heard: string) => Promise<any>) {
     const b = await bv();
@@ -355,138 +326,51 @@ export default function SessionVoiceClient() {
     setStatus("Ended");
   }
 
-  async function startBrowserConversation(session: Session, seed?: string) {
-    const b = await bv();
-    if (conversationRef.current) await conversationRef.current.endSession();
-    stopBrowserVoice();
-    if (!b.SpeechRecognition || !window.speechSynthesis) {
-      setStatus(
-        "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).",
-      );
-      return;
-    }
-    let system: string;
-    try {
-      system = fillPrompt((await getPrompts()).companion_system, {
-        session_title: session.title,
-        session_text: session.text,
-      });
-    } catch (e: any) {
-      setStatus(`Error: ${e?.message || e}`);
-      return;
-    }
-    browserRunningRef.current = true;
-    setEndVisible(true);
-    setReaderSessionId(session.id);
-    convSessionIdRef.current = session.id;
-    convTitleRef.current = session.title;
-    convPathRef.current = null;
-    convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
-    const messages: { role: string; content: string }[] = [];
-    if (seed) {
-      messages.push({ role: "user", content: seed });
-      log("You", seed);
-    }
-    const brainLabel =
-      providers.find((p) => `${p.provider}|${p.model}` === brain)?.label || "?";
-    setStatus(`Thinking... (${brainLabel})`);
-    try {
-      const opening = await b.ask(
-        system,
-        [
-          {
-            role: "user",
-            content:
-              "In one sentence, say what this session is about, then wait for my request.",
-          },
-        ],
-        currentBrain(),
-      );
-      messages.push({ role: "assistant", content: opening });
-      const sessionCwd =
-        session.repo && session.repo !== NONE_REPO ? session.repo : undefined;
-      await voiceLoop(opening, async (heard) => {
-        messages.push({ role: "user", content: heard });
-        const options = currentBrain();
-        const r = await b.ask(system, messages, {
-          ...options,
-          tools: true,
-          cwd: sessionCwd,
-        });
-        messages.push({ role: "assistant", content: r });
-        return r;
-      });
-    } catch (e: any) {
-      setStatus(`Error: ${e?.message || e}`);
-    }
-    browserRunningRef.current = false;
-    setEndVisible(false);
-  }
-
-  const recordDevinTimings = (rows: Omit<TimingRow, "id">[]) => {
-    if (!rows.length) return;
-    setDevinTimings((current) =>
-      [...current, ...rows.map((row) => ({ ...row, id: ++timingRowId }))].slice(-30),
-    );
-  };
-
-  async function devinChat(text: string, cwd: string | null) {
-    if (devinBusyRef.current) throw new Error("Devin is already working on a turn");
-    devinBusyRef.current = true;
-    activeDevinCwdRef.current = cwd;
-    setDevinBusy(true);
-    const clientStarted = performance.now();
-    try {
-      const out = voiceMutedRef.current
-        ? `${text}\n\n(Voice output is muted: do the work, then reply with at most one short confirmation line. No report, no summary, no bullets.)`
-        : text;
-      const res = await api.devinChat(out, cwd);
-      const clientMs = Math.round(performance.now() - clientStarted);
-      const d: any = await res.json();
-      if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
-      const rows: Omit<TimingRow, "id">[] = [
-        { label: "browser round trip", ms: clientMs },
-      ];
-      const t = d.timing;
-      if (t) {
-        rows.push(
-          {
-            label: "network/http overhead",
-            ms: Math.max(0, clientMs - (t.totalMs || 0) - (t.lockWaitMs || 0)),
-          },
-          { label: "server prompt total", ms: t.totalMs ?? null },
-          { label: "prompt lock wait", ms: t.lockWaitMs ?? null },
-          { label: "event preflight", ms: t.preflightMs ?? null },
-          { label: "ACP response wait", ms: t.responseMs ?? null },
-          { label: "first protocol update", ms: t.firstUpdateMs ?? null },
-        );
-        for (const tool of t.tools || [])
-          rows.push({ label: `tool: ${tool.title}`, ms: tool.ms ?? null });
+  /** Services handed to every provider runtime; the only coupling surface. */
+  const shell: ShellServices = {
+    log,
+    logLive,
+    clearLive,
+    setStatus,
+    speakReply: async (text) => {
+      if (!window.speechSynthesis || voiceMutedRef.current) return;
+      const b = await bv();
+      const err = await b.speak(forSpeech(text));
+      if (err && err !== "no-tts") {
+        setStatus(`Speech blocked (${err}) - tap the reply to hear it.`);
       }
-      recordDevinTimings(rows);
-      return d;
-    } finally {
-      activeDevinCwdRef.current = null;
-      devinBusyRef.current = false;
-      setDevinBusy(false);
-    }
-  }
-
-  async function cancelDevin() {
-    try {
-      const res = await api.devinCancel(activeDevinCwdRef.current || null);
-      const d: any = await res.json();
-      setStatus(res.ok ? "Cancel sent" : `Cancel failed: ${d.detail}`);
-    } catch (e: any) {
-      setStatus(`Cancel failed: ${e?.message || e}`);
-    }
-  }
+    },
+    voiceLoop,
+    stopBrowserVoice,
+    isBrowserRunning: () => browserRunningRef.current,
+    setBrowserRunning: (on) => {
+      browserRunningRef.current = on;
+    },
+    setEndVisible,
+    beginTranscript: (title, sessionId) => {
+      convTitleRef.current = title;
+      convSessionIdRef.current = sessionId || "";
+      convPathRef.current = null;
+      convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
+    },
+    saveConversationIfDirty: async () => {
+      if (!convSavedRef.current) await saveConversation();
+    },
+    endElevenConversation,
+    browserVoiceSupported: async () => {
+      const b = await bv();
+      return !!(b.SpeechRecognition && window.speechSynthesis);
+    },
+    getPrompts,
+    voiceMutedRef,
+    micMutedRef,
+  };
 
   async function toggleMicMute() {
     const on = !micMutedRef.current;
     micMutedRef.current = on;
     setMicMuted(on);
-    conversationRef.current?.setMicMuted?.(on);
+    setElevenMicMuted(on);
     if (on) bvRef.current?.stopListening?.();
   }
 
@@ -498,445 +382,40 @@ export default function SessionVoiceClient() {
     if (on) window.speechSynthesis?.cancel();
   }
 
-  const setDevinTalkActive = (on: boolean) => {
-    devinVoiceActiveRef.current = on;
-    setDevinVoiceActive(on);
-  };
-
-  const DEVIN_MODEL_KEY = "session-voice:devin-model";
-  const devinModelKey = (cwd: string | null) => `${DEVIN_MODEL_KEY}:${cwd || ""}`;
-
-  async function loadDevinModel(cwd = devinCwdRef.current) {
-    try {
-      const res = await api.devinModel(cwd);
-      if (!res.ok) return;
-      const info: any = await res.json();
-      if (!info.current) {
-        const want = localStorage.getItem(devinModelKey(cwd));
-        if (want && info.options?.some((o: { value: string }) => o.value === want))
-          info.current = want;
-      }
-      setDevinModelInfo(info);
-    } catch {}
-  }
-
-  async function loadDevinSessions(cwd = devinCwdRef.current) {
-    if (!cwd) {
-      setDevinSessions([]);
-      return;
-    }
-    try {
-      const items = await api.devinSessions(cwd);
-      if (cwd === devinCwdRef.current) setDevinSessions(items);
-    } catch {
-      if (cwd === devinCwdRef.current) setDevinSessions([]);
-    }
-  }
-
-  function selectDevinRepo(path: string) {
-    devinCwdRef.current = path;
-    setDevinCwd(path);
-    setDevinSessions([]);
-    setDevinSessionId(workdirs.find((d) => d.path === path)?.sessionId || "");
-    localStorage.setItem(DEVIN_CWD_KEY, path);
-    if (path !== NONE_REPO) {
-      void loadDevinModel(path);
-      void loadDevinSessions(path);
-    }
-  }
-
-  async function onDevinSessionChange(sessionId: string) {
-    if (!sessionId || sessionId === devinSessionId) return;
-    const cwd = devinCwdRef.current;
-    const previous = devinSessionId;
-    setDevinSessionId(sessionId);
-    setStatus("Connecting Devin session...");
-    try {
-      const res = await api.devinSessionLoad(sessionId, cwd || null);
-      const data: any = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-      setDevinSessionId(data.sessionId);
-      setWorkdirs((current) =>
-        current.map((d) =>
-          d.path === (data.cwd || cwd) ? { ...d, sessionId: data.sessionId } : d,
-        ),
-      );
-      setStatus("Devin session ready.");
-      void loadDevinModel(data.cwd || cwd);
-      void api
-        .workdirs()
-        .then(setWorkdirs)
-        .catch(() => {});
-    } catch (e: any) {
-      setDevinSessionId(previous);
-      setStatus(`Session load failed: ${e?.message || e}`);
-    }
-  }
-
-  async function applyStoredDevinModel(cwd = devinCwdRef.current) {
-    const want = localStorage.getItem(devinModelKey(cwd));
-    if (!want) return;
-    try {
-      const res = await api.devinModel(cwd);
-      if (!res.ok) return;
-      const info: any = await res.json();
-      if (info.current === want) return;
-      if (!info.options?.some((o: { value: string }) => o.value === want)) return;
-      await api.setDevinModel(cwd, want);
-    } catch {}
-  }
-
-  async function onNewDevinSession() {
-    if (
-      !confirm(
-        "Start a fresh Devin session in this repo? The current one stays in Devin's history but this repo unlinks from it.",
-      )
-    )
-      return;
-    try {
-      setStatus("Starting fresh session...");
-      const res = await api.devinSessionNew(devinCwdRef.current);
-      if (!res.ok) {
-        const d: any = await res.json().catch(() => ({}));
-        setStatus(`New session failed: ${d.detail || res.status}`);
-        return;
-      }
-      const data: any = await res.json().catch(() => ({}));
-      if (data.sessionId) {
-        setDevinSessionId(data.sessionId);
-        setWorkdirs((current) =>
-          current.map((d) =>
-            d.path === (data.cwd || devinCwdRef.current)
-              ? { ...d, sessionId: data.sessionId }
-              : d,
-          ),
-        );
-      }
-      setStatus("Fresh session ready.");
-      void loadDevinModel();
-      void loadDevinSessions();
-      void api
-        .workdirs()
-        .then(setWorkdirs)
-        .catch(() => {});
-    } catch (e: any) {
-      setStatus(`New session failed: ${e?.message || e}`);
-    }
-  }
-
-  async function onDevinModelChange(value: string) {
-    localStorage.setItem(devinModelKey(devinCwdRef.current), value);
-    setDevinModelInfo((i) => ({ ...i, current: value }));
-    try {
-      const res = await api.setDevinModel(devinCwdRef.current, value);
-      if (!res.ok && res.status !== 409) {
-        const d: any = await res.json().catch(() => ({}));
-        setStatus(`Model change failed: ${d.detail || res.status}`);
-      }
-    } catch (e: any) {
-      setStatus(`Model change failed: ${e?.message || e}`);
-    }
-    void loadDevinModel();
-  }
-
-  const ensureDevin = async () => {
-    const cwd = devinCwdRef.current;
-    const started = performance.now();
-    const res = await api.devinSession(cwd || null);
-    const ms = Math.round(performance.now() - started);
-    const d: any = await res.json();
-    if (!res.ok) throw new Error(d.detail || `HTTP ${res.status}`);
-    if (d.sessionId) {
-      setDevinSessionId(d.sessionId);
-      setWorkdirs((current) =>
-        current.map((item) =>
-          item.path === (d.cwd || cwd) ? { ...item, sessionId: d.sessionId } : item,
-        ),
-      );
-    }
-    recordDevinTimings([{ label: "ensure Devin session", ms }]);
-    await applyStoredDevinModel(cwd);
-    void loadDevinModel(cwd);
-    void loadDevinSessions(d.cwd || cwd);
+  function refreshWorkdirs() {
     void api
       .workdirs()
       .then(setWorkdirs)
       .catch(() => {});
-    return { cwd: d.cwd, sessionId: d.sessionId || "" };
-  };
-
-  const devinCwdRef = useRef(devinCwd);
-  devinCwdRef.current = devinCwd;
+  }
 
   useEffect(() => {
     const onVis = () => {
-      if (!document.hidden && devinVoiceActiveRef.current) {
-        setResumeOffer(true);
+      if (!document.hidden && useDevinStore.getState().voiceActive) {
+        useDevinStore.getState().set({ resumeOffer: true });
         setStatus("Welcome back - tap Resume if voice stopped.");
       }
     };
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function startDevinConversation(resume = false) {
-    const b = await bv();
-    if (devinVoiceActiveRef.current && !resume) {
-      stopBrowserVoice();
-      setResumeOffer(false);
-      return;
-    }
-    if (conversationRef.current) await conversationRef.current.endSession();
-    stopBrowserVoice();
-    if (!b.SpeechRecognition || !window.speechSynthesis) {
-      setStatus(
-        "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).",
-      );
-      return;
-    }
-    setStatus("Starting Devin session (takes a few seconds)...");
-    let ensured: { cwd: string; sessionId: string };
-    try {
-      ensured = await ensureDevin();
-    } catch (e: any) {
-      setStatus(`Devin session failed: ${e.message}`);
-      return;
-    }
-    const cwd = ensured.cwd;
-    let voicePreamble: string;
-    try {
-      voicePreamble = (await getPrompts()).voice_preamble;
-    } catch (e: any) {
-      setStatus(`Error: ${e?.message || e}`);
-      return;
-    }
-    const alreadyBriefed =
-      !!ensured.sessionId &&
-      localStorage.getItem(devinBriefedKey(ensured.sessionId)) === voicePreamble;
-    const resumeExisting = resume || alreadyBriefed;
-    browserRunningRef.current = true;
-    setDevinTalkActive(true);
-    setEndVisible(true);
-    if (!resumeExisting) {
-      convTitleRef.current = `devin ${cwd.split("/").filter(Boolean).pop()}`;
-      convPathRef.current = null;
-      convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
-    }
-    setResumeOffer(false);
-    try {
-      let kickoff;
-      if (resumeExisting) {
-        kickoff = { reply: "Welcome back. What next?" };
-      } else {
-        setStatus("Briefing Devin...");
-        await devinChat(voicePreamble, cwd);
-        if (ensured.sessionId)
-          localStorage.setItem(devinBriefedKey(ensured.sessionId), voicePreamble);
-        kickoff = await devinChat(
-          "Say hi and ask what I want to work on. Keep it to one or two spoken sentences.",
-          cwd,
-        );
-      }
-      await voiceLoop(kickoff.reply, async (heard) => {
-        setDevinTimings([]);
-        const out = await devinChat(heard, cwd);
-        if (out.activity?.length) log("Tools", out.activity.join(" | "));
-        return out;
+  function selectRepo(path: string) {
+    repoCwdRef.current = path;
+    setRepoCwd(path);
+    localStorage.setItem(REPO_KEY, path);
+    const sel = sessions.find((x) => x.id === readerSessionId);
+    if (sessionMismatch(sel, path)) setReaderSessionId("");
+    if (engineFor(provider) === "devin") {
+      useDevinStore.getState().set({
+        sessions: [],
+        sessionId: workdirs.find((d) => d.path === path)?.sessionId || "",
       });
-    } catch (e: any) {
-      setStatus(`Error: ${e?.message || e}`);
-    }
-    browserRunningRef.current = false;
-    setDevinTalkActive(false);
-    setEndVisible(false);
-  }
-
-  async function onSend() {
-    const text = devinText.trim();
-    if (!text) return;
-    if (agent === "devin") return sendDevinText();
-    if (agent === "elevenlabs" && conversationRef.current) {
-      setDevinText("");
-      log("You", text);
-      conversationRef.current.sendUserMessage?.(text);
-      return;
-    }
-    if (browserRunningRef.current) {
-      setDevinText("");
-      typedQueueRef.current.push(text);
-      bvRef.current?.stopListening?.();
-      return;
-    }
-    setDevinText("");
-    try {
-      setStatus("Generating title...");
-      const title = await autoTitle(text);
-      if (!readerSessionId || readerSessionId === NEW_DISCUSSION_ID) {
-        const res = await api.createSession(
-          title,
-          text,
-          devinCwdRef.current && devinCwdRef.current !== NONE_REPO
-            ? devinCwdRef.current
-            : undefined,
-        );
-        const session: Session = await res.json();
-        void loadSessions();
-        setStatus("");
-        if (agent === "elevenlabs") return startConversation(session);
-        return startBrowserConversation(session);
-      }
-      const existing = sessions.find((x) => x.id === readerSessionId);
-      setStatus("");
-      if (existing) {
-        if (agent === "elevenlabs") return startConversation(existing);
-        return startBrowserConversation(existing, text);
-      }
-    } catch (e: any) {
-      setStatus(`Error: ${e?.message || e}`);
+      void loadDevinModel(path);
+      void loadDevinSessions(path);
     }
   }
-
-  async function sendDevinText() {
-    const text = devinText.trim();
-    if (!text) return;
-    setDevinText("");
-    setDevinTimings([]);
-    log("You", text);
-    try {
-      setStatus("Devin is working...");
-      const out = await devinChat(text, (await ensureDevin()).cwd);
-      log("Agent", out.reply || "(done, no reply text)");
-      if (out.activity?.length) log("Tools", out.activity.join(" | "));
-      if (out.reply && window.speechSynthesis && !voiceMutedRef.current) {
-        const b = await bv();
-        const err = await b.speak(forSpeech(out.reply));
-        if (err && err !== "no-tts") {
-          setStatus(`Speech blocked (${err}) - tap the reply to hear it.`);
-        }
-      }
-    } catch (err: any) {
-      setStatus(`Error: ${err.message}`);
-      return;
-    }
-    setStatus("");
-  }
-
-  async function startConversation(session: Session) {
-    const b = await bv();
-    const mod = await el();
-    if (conversationRef.current) await conversationRef.current.endSession();
-    stopBrowserVoice();
-    setEndVisible(false);
-    micMutedRef.current = false;
-    setMicMuted(false);
-    setStatus("Connecting...");
-    try {
-      await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      setStatus(
-        "Microphone blocked. Open this page in Chrome or Safari and allow mic access.",
-      );
-      return;
-    }
-    const quota = await api.quota();
-    if (quota.remaining <= 0) {
-      const when = quota.resetsAt
-        ? new Date(quota.resetsAt * 1000).toLocaleDateString()
-        : "unknown";
-      setStatus(
-        `ElevenLabs quota exhausted (${quota.used}/${quota.limit} credits, ${quota.tier} tier). Resets ${when}.`,
-      );
-      return;
-    }
-    const { agentId }: any = await (await api.agent()).json();
-    convTitleRef.current = session.title;
-    convSessionIdRef.current = session.id;
-    convPathRef.current = null;
-    convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
-    try {
-      conversationRef.current = await mod.Conversation.startSession({
-        agentId,
-        dynamicVariables: {
-          session_title: session.title,
-          session_content: session.text,
-        },
-        clientTools: {
-          save_note: async ({ title, text }: any) => {
-            const res = await api.notes(title, text);
-            const { path }: any = await res.json();
-            log("Tool", `saved note -> ${path}`);
-            return { path };
-          },
-          send_instruction: async ({ session, instruction }: any) => {
-            const res = await api.instructions(session, instruction);
-            const item: any = await res.json();
-            if (!res.ok)
-              return { status: "error", error: item.detail || `HTTP ${res.status}` };
-            log("Tool", `queued instruction ${item.id}`);
-            return { status: item.status, id: item.id };
-          },
-        },
-        onConversationCreated: (c: any) => {
-          if (micMutedRef.current) c.setMicMuted?.(true);
-        },
-        onMessage: (m: any) => log("Agent", m.message),
-        onUserTranscript: (t: any) => log("You", t.message),
-        onStatusChange: (s: any) => {
-          setStatus(`Status: ${s.status}`);
-        },
-        onDisconnect: (d: any) => {
-          if (!convSavedRef.current) void saveConversation();
-          if (d.reason === "error") {
-            setStatus(
-              `Disconnected: ${d.closeReason || d.message || "server closed the connection"}`,
-            );
-          }
-        },
-        onError: (e: any) => {
-          setStatus(`Error: ${e}`);
-        },
-      });
-      conversationRef.current?.setMicMuted?.(micMutedRef.current);
-      setEndVisible(true);
-    } catch (e: any) {
-      setStatus(`Error: ${e?.message || e}`);
-    }
-  }
-
-  async function onEnd() {
-    stopBrowserVoice();
-    setDevinTalkActive(false);
-    if (conversationRef.current) await conversationRef.current.endSession();
-    conversationRef.current = null;
-    micMutedRef.current = false;
-    setMicMuted(false);
-    setEndVisible(false);
-    if (!convSavedRef.current) await saveConversation();
-    else setStatus("Ended");
-  }
-
-  async function deleteSession(s: Session) {
-    if (!confirm(`Delete "${s.title}"?`)) return;
-    await api.deleteSession(s.id);
-    if (readerSessionId === s.id) setReaderSessionId("");
-    void loadSessions();
-  }
-
-  async function sendOutboxItem(i: OutboxItem) {
-    setSendingOutbox(i.id);
-    try {
-      await api.approveOutbox(i.id);
-      setStatus("Approved - Devin will pick it up shortly.");
-    } catch (e: any) {
-      setStatus(`Approve failed: ${e?.message || e}`);
-    }
-    setSendingOutbox(null);
-    void loadOutbox();
-  }
-
-  const ENGINE_KEY = "session-voice:engine";
-  const BRAIN_KEY = "session-voice:brain";
-  const DEVIN_CWD_KEY = "session-voice:devin-cwd";
 
   useEffect(() => {
     voiceMutedRef.current = localStorage.getItem("sessionVoice.voiceMuted") === "1";
@@ -969,54 +448,43 @@ export default function SessionVoiceClient() {
           }
         })
         .catch(() => {});
-      let elevenUsable = true;
       try {
         const q = await api.quota();
         if (q.remaining <= 0) {
-          elevenUsable = false;
           const when = q.resetsAt
             ? `Resets ${new Date(q.resetsAt * 1000).toLocaleDateString()}.`
             : "";
-          setElevenBlocked(`(${q.used}/${q.limit} credits, ${q.tier} tier). ${when}`);
-          if (agent === "elevenlabs") {
-            setAgent("devin");
-            localStorage.setItem("session-voice:agent", "devin");
-          }
+          useElevenStore
+            .getState()
+            .set({
+              blocked: `(${q.used}/${q.limit} credits, ${q.tier} tier). ${when}`,
+            });
+          setProvider((current: ProviderId) => {
+            if (current !== "elevenlabs") return current;
+            localStorage.setItem(PROVIDER_KEY, "devin");
+            return "devin";
+          });
         }
       } catch {}
       const ps = await api.providers();
       if (!mounted) return;
       setProviders(ps);
-      const usable = (v: string | null) =>
-        ps.some((x: Provider) => x.provider === v && x.available);
       const savedBrain = localStorage.getItem(BRAIN_KEY);
       const brainOk = ps.some(
-        (p: Provider) => p.available && `${p.provider}|${p.model}` === savedBrain,
+        (p: Provider) => p.available && brainKey(p.provider, p.model) === savedBrain,
       );
       const firstBrain = ps.find((p: Provider) => p.available);
-      const initialBrain = brainOk
-        ? savedBrain!
-        : firstBrain
-          ? `${firstBrain.provider}|${firstBrain.model}`
-          : "";
-      setBrain(initialBrain);
-      const brainProvider = initialBrain.split("|")[0];
-      const savedEngine = localStorage.getItem(ENGINE_KEY);
-      const engineOptions = [
-        "elevenlabs",
-        ...new Set(ps.map((x: Provider) => x.provider)),
-      ];
-      const engineUsable = (v: string | null) =>
-        v === "elevenlabs" ? elevenUsable : usable(v);
-      const firstUsable = engineOptions.find(engineUsable);
-      const eng =
-        brainProvider ||
-        (engineUsable(savedEngine) ? savedEngine! : (firstUsable ?? "elevenlabs"));
-      setEngine(eng);
+      setBrain(
+        brainOk
+          ? savedBrain!
+          : firstBrain
+            ? brainKey(firstBrain.provider, firstBrain.model)
+            : "",
+      );
       const dirs = await api.workdirs();
       if (!mounted) return;
       setWorkdirs(dirs);
-      const savedCwd = localStorage.getItem(DEVIN_CWD_KEY);
+      const savedCwd = localStorage.getItem(REPO_KEY);
       let initialCwd = "";
       if (savedCwd === NONE_REPO) {
         initialCwd = NONE_REPO;
@@ -1027,22 +495,17 @@ export default function SessionVoiceClient() {
         initialCwd = fallback?.path || "";
       }
       if (initialCwd) {
-        devinCwdRef.current = initialCwd;
-        setDevinCwd(initialCwd);
-        setDevinSessionId(dirs.find((d) => d.path === initialCwd)?.sessionId || "");
-        void loadDevinSessions(initialCwd);
+        repoCwdRef.current = initialCwd;
+        setRepoCwd(initialCwd);
+        useDevinStore.getState().set({
+          sessionId: dirs.find((d) => d.path === initialCwd)?.sessionId || "",
+        });
+        if (initialCwd !== NONE_REPO) void loadDevinSessions(initialCwd);
       }
       void loadSessions();
       void loadOutbox();
-      void loadDevinModel(initialCwd);
-      api
-        .elevenLabsModels()
-        .then((m) => {
-          if (!mounted) return;
-          setElModels(m.models);
-          setElModel(m.current);
-        })
-        .catch(() => {});
+      if (initialCwd !== NONE_REPO) void loadDevinModel(initialCwd);
+      void loadElevenModels();
     })();
     const t = setInterval(() => void loadOutbox(), 5000);
     return () => {
@@ -1057,161 +520,159 @@ export default function SessionVoiceClient() {
     setBrain(v);
     localStorage.setItem(BRAIN_KEY, v);
   };
-  const onAgentChange = (v: string) => {
-    if (v !== "devin" && v !== "assistant" && v !== "elevenlabs") return;
-    setAgent(v);
-    localStorage.setItem("session-voice:agent", v);
-    const eng =
-      v === "elevenlabs"
-        ? "elevenlabs"
-        : v === "assistant"
-          ? brain.split("|")[0]
-          : engine;
-    if (v !== "devin" && eng && eng !== engine) {
-      setEngine(eng);
-      localStorage.setItem(ENGINE_KEY, eng);
-    }
-  };
-  const uiProvider =
-    agent === "assistant" ? brain.split("|")[0] || "openrouter" : agent;
+
   const onProviderChange = (v: string) => {
-    if (v === "devin" || v === "elevenlabs") {
-      onAgentChange(v);
-      return;
+    if (!isProviderId(v)) return;
+    setProvider(v);
+    localStorage.setItem(PROVIDER_KEY, v);
+    const caps = getProvider(v).capabilities;
+    if (caps.needsRepo && !caps.repoOptional && repoCwdRef.current === NONE_REPO) {
+      const fallback = workdirs.find((d) => d.current) ?? workdirs[0];
+      if (fallback) selectRepo(fallback.path);
     }
-    if (v !== "openrouter" && v !== "ollama") return;
-    setAgent("assistant");
-    localStorage.setItem("session-voice:agent", "assistant");
-    if (brain.split("|")[0] !== v) {
+    if (engineFor(v) === "assistant" && splitBrain(brain).provider !== v) {
       const first =
         providers.find((p) => p.provider === v && p.available) ??
         providers.find((p) => p.provider === v);
-      if (first) onBrainChange(`${first.provider}|${first.model}`);
+      if (first) onBrainChange(brainKey(first.provider, first.model));
     }
-    setEngine(v);
-    localStorage.setItem(ENGINE_KEY, v);
-  };
-  async function onElModelChange(v: string) {
-    setElModel(v);
-    try {
-      const res = await api.setElevenLabsModel(v);
-      const data: any = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setStatus(`ElevenLabs model change failed: ${data.detail || res.status}`);
-      } else if (data.applied === false) {
-        setStatus(
-          "ElevenLabs model saved - applies when the next conversation starts.",
-        );
-      }
-    } catch (e: any) {
-      setStatus(`ElevenLabs model change failed: ${e?.message || e}`);
-    }
-  }
-  async function startVoiceSeededDiscussion() {
-    const b = await bv();
-    if (!b.SpeechRecognition || !window.speechSynthesis) {
-      setStatus(
-        "Browser voice needs Chrome or Edge (SpeechRecognition + SpeechSynthesis).",
-      );
-      return;
-    }
-    const brain = currentBrain();
-    const brainAvailable = providers.some(
-      (p) => p.available && p.provider === brain.provider && p.model === brain.model,
-    );
-    if (!brainAvailable) {
-      setStatus("Pick an available assistant model first.");
-      return;
-    }
-    browserRunningRef.current = true;
-    setEndVisible(true);
-    setStatus("Listening for your first message...");
-    let heard: string;
-    try {
-      heard = await b.listen({
-        onInterim: (t: string) => {
-          setStatus("Listening...");
-          logLive("You", t);
-        },
+    if (engineFor(v) === "devin" && repoCwdRef.current !== NONE_REPO) {
+      useDevinStore.getState().set({
+        sessionId: workdirs.find((d) => d.path === repoCwdRef.current)?.sessionId || "",
       });
-    } catch (e) {
-      clearLive();
-      if (!browserRunningRef.current) return;
-      browserRunningRef.current = false;
-      setEndVisible(false);
-      setStatus(e === "no-speech" ? "No speech heard, try again." : `Mic error: ${e}`);
-      return;
+      void loadDevinModel(repoCwdRef.current);
+      void loadDevinSessions(repoCwdRef.current);
     }
-    clearLive();
-    if (!browserRunningRef.current) return;
-    if (!heard.trim()) {
-      browserRunningRef.current = false;
-      setEndVisible(false);
-      setStatus("No speech heard, try again.");
-      return;
-    }
+  };
+
+  async function deleteSession(s: Session) {
+    if (!confirm(`Delete "${s.title}"?`)) return;
+    await api.deleteSession(s.id);
+    if (readerSessionId === s.id) setReaderSessionId("");
+    void loadSessions();
+  }
+
+  async function sendOutboxItem(i: OutboxItem) {
+    setSendingOutbox(i.id);
     try {
-      setStatus("Generating title...");
-      const title = await autoTitle(heard);
-      const res = await api.createSession(
-        title,
-        heard,
-        devinCwdRef.current && devinCwdRef.current !== NONE_REPO
-          ? devinCwdRef.current
-          : undefined,
-      );
-      const data: any = await res.json();
-      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-      void loadSessions();
-      setStatus("");
-      return startBrowserConversation(data, heard);
+      await api.approveOutbox(i.id);
+      setStatus("Approved - Devin will pick it up shortly.");
     } catch (e: any) {
-      browserRunningRef.current = false;
-      setEndVisible(false);
+      setStatus(`Approve failed: ${e?.message || e}`);
+    }
+    setSendingOutbox(null);
+    void loadOutbox();
+  }
+
+  /** Continue or create the voice session a typed message belongs to. */
+  async function sessionForTypedText(
+    text: string,
+  ): Promise<{ session: Session; fresh: boolean } | null> {
+    const existing = sessions.find((x) => x.id === readerSessionId);
+    if (existing && readerSessionId !== NEW_SESSION_ID)
+      return { session: existing, fresh: false };
+    setStatus("Generating title...");
+    const title = await autoTitle(text, currentBrain());
+    const session = await createVoiceSession(title, text, repoCwdRef.current);
+    void loadSessions();
+    setReaderSessionId(session.id);
+    setStatus("");
+    return { session, fresh: true };
+  }
+
+  async function onSend() {
+    const text = composerText.trim();
+    if (!text) return;
+    const engine = engineFor(provider);
+    if (engine === "devin") {
+      setComposerText("");
+      await sendDevinText(repoCwdRef.current, text, shell);
+      refreshWorkdirs();
+      return;
+    }
+    if (engine === "elevenlabs" && liveConversation()) {
+      setComposerText("");
+      log("You", text);
+      sendElevenText(text);
+      return;
+    }
+    if (engine === "assistant" && browserRunningRef.current) {
+      setComposerText("");
+      typedQueueRef.current.push(text);
+      bvRef.current?.stopListening?.();
+      return;
+    }
+    setComposerText("");
+    try {
+      const found = await sessionForTypedText(text);
+      if (!found) return;
+      if (engine === "elevenlabs") return startElevenConversation(found.session, shell);
+      return startAssistantConversation(
+        found.session,
+        currentBrain(),
+        brainLabel(),
+        shell,
+        found.fresh ? undefined : text,
+      );
+    } catch (e: any) {
       setStatus(`Error: ${e?.message || e}`);
     }
   }
 
   const onStart = () => {
-    if (agent === "devin") return startDevinConversation(resumeOffer);
-    if (
-      agent === "assistant" &&
-      (!readerSessionId || readerSessionId === NEW_DISCUSSION_ID)
-    )
-      return startVoiceSeededDiscussion();
+    const engine = engineFor(provider);
+    if (engine === "devin") {
+      void startDevinConversation(repoCwdRef.current, devin.resumeOffer, shell).then(
+        refreshWorkdirs,
+      );
+      return;
+    }
     const sel = sessions.find((x) => x.id === readerSessionId);
-    if (agent === "elevenlabs") {
+    if (engine === "elevenlabs") {
       if (!sel) return setStatus("Pick a saved session first.");
-      return startConversation(sel);
+      return void startElevenConversation(sel, shell);
     }
-    if (sel) return startBrowserConversation(sel);
+    if (!sel || readerSessionId === NEW_SESSION_ID) {
+      const brainNow = currentBrain();
+      const available = providers.some(
+        (p) =>
+          p.available && p.provider === brainNow.provider && p.model === brainNow.model,
+      );
+      return void startVoiceSeededDiscussion(
+        repoCwdRef.current,
+        brainNow,
+        available,
+        brainLabel(),
+        shell,
+        (session) => {
+          setReaderSessionId(session.id);
+          void loadSessions();
+        },
+      );
+    }
+    return void startAssistantConversation(sel, currentBrain(), brainLabel(), shell);
   };
 
-  const onSharedBrainChange = (v: string) => {
-    onBrainChange(v);
-    const prov = v.split("|")[0];
-    if (engine !== "elevenlabs" && prov !== engine) {
-      setEngine(prov);
-      localStorage.setItem(ENGINE_KEY, prov);
-    }
-  };
+  async function onEnd() {
+    stopBrowserVoice();
+    useDevinStore.getState().set({ voiceActive: false });
+    await endElevenConversation();
+    micMutedRef.current = false;
+    setMicMuted(false);
+    setEndVisible(false);
+    if (!convSavedRef.current) await saveConversation();
+    else setStatus("Ended");
+  }
 
-  const selectedWorkdir = workdirs.find((d) => d.path === devinCwd);
-  const visibleDevinSessions = devinSessions.some(
-    (session) => session.sessionId === devinSessionId,
-  )
-    ? devinSessions
-    : devinSessionId
-      ? [
-          {
-            sessionId: devinSessionId,
-            cwd: devinCwd,
-            updatedAt: "",
-          } satisfies DevinConversation,
-          ...devinSessions,
-        ]
-      : devinSessions;
+  const caps = getProvider(provider).capabilities;
+  const engine = engineFor(provider);
+  const selectedWorkdir = workdirs.find((d) => d.path === repoCwd);
   const voiceCodeBlocked = !selectedWorkdir?.voiceCode;
+  const devinList = visibleDevinSessions(devin.sessions, devin.sessionId, repoCwd);
+  const groups = groupVoiceSessions(sessions, repoCwd);
+  const selectedVoiceSession = sessions.find((x) => x.id === readerSessionId);
+  const contextCols =
+    caps.needsRepo && caps.sessionKind !== "none" ? "sm:grid-cols-2" : "";
 
   return (
     <>
@@ -1232,146 +693,21 @@ export default function SessionVoiceClient() {
       <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6">
         <Card>
           <CardContent className="flex flex-col gap-4">
-            <div className="flex flex-col gap-1.5">
-              {agent === "elevenlabs" ? (
-                <>
-                  <div className="flex items-center justify-between gap-2">
-                    <Label id="ctx-label">Saved session to discuss</Label>
-                    {sessions.find((x) => x.id === readerSessionId) && (
-                      <button
-                        type="button"
-                        className="text-xs text-muted-foreground underline-offset-2 hover:underline"
-                        title="Delete the selected session"
-                        onClick={() => {
-                          const sel = sessions.find((x) => x.id === readerSessionId);
-                          if (sel) void deleteSession(sel);
-                        }}
-                      >
-                        Delete
-                      </button>
-                    )}
-                  </div>
-                  <Select
-                    value={readerSessionId}
-                    onValueChange={(v) => v != null && setReaderSessionId(v)}
-                    disabled={sessions.length === 0}
-                  >
-                    <SelectTrigger className="w-full" aria-labelledby="ctx-label">
-                      <SelectValue placeholder="No saved sessions" />
-                    </SelectTrigger>
-                    <SelectContent position="popper" className="max-h-80">
-                      {sessions.map((x) => (
-                        <SelectItem key={x.id} value={x.id}>
-                          {x.title}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </>
-              ) : agent === "assistant" ? (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="flex min-w-0 flex-col gap-1.5">
-                    <Label id="repo2-label">Repo to work in</Label>
-                    <Select
-                      value={devinCwd}
-                      onValueChange={(v) => {
-                        if (!v) return;
-                        selectDevinRepo(v);
-                        const sel = sessions.find((x) => x.id === readerSessionId);
-                        if (sel?.repo && sel.repo !== v) setReaderSessionId("");
-                      }}
-                    >
-                      <SelectTrigger className="w-full" aria-labelledby="repo2-label">
-                        <SelectValue placeholder="Pick a repo" />
-                      </SelectTrigger>
-                      <SelectContent position="popper" className="max-h-80">
-                        <SelectItem value={NONE_REPO}>
-                          No repo (general chat)
-                        </SelectItem>
-                        {workdirs.map((d) => (
-                          <SelectItem key={d.path} value={d.path}>
-                            {d.name}
-                            {d.current ? " (this project)" : ""}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="flex min-w-0 flex-col gap-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label id="session2-label">Session</Label>
-                      {sessions.find((x) => x.id === readerSessionId) && (
-                        <button
-                          type="button"
-                          className="text-xs text-muted-foreground underline-offset-2 hover:underline"
-                          title="Delete the selected session"
-                          onClick={() => {
-                            const sel = sessions.find((x) => x.id === readerSessionId);
-                            if (sel) void deleteSession(sel);
-                          }}
-                        >
-                          Delete
-                        </button>
-                      )}
-                    </div>
-                    <Select
-                      value={readerSessionId || NEW_DISCUSSION_ID}
-                      onValueChange={(v) => {
-                        if (!v) return;
-                        setReaderSessionId(v);
-                      }}
-                    >
-                      <SelectTrigger
-                        className="w-full"
-                        aria-labelledby="session2-label"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent position="popper" className="max-h-80">
-                        <SelectItem value={NEW_DISCUSSION_ID}>New session</SelectItem>
-                        {sessions.some((x) => x.repo === devinCwd) && (
-                          <SelectGroup>
-                            <SelectLabel>This repo</SelectLabel>
-                            {sessions
-                              .filter((x) => x.repo === devinCwd)
-                              .map((x) => (
-                                <SelectItem key={x.id} value={x.id}>
-                                  {x.title}
-                                </SelectItem>
-                              ))}
-                          </SelectGroup>
-                        )}
-                        {sessions.some((x) => !x.repo) && (
-                          <SelectGroup>
-                            <SelectLabel>No repo linked</SelectLabel>
-                            {sessions
-                              .filter((x) => !x.repo)
-                              .map((x) => (
-                                <SelectItem key={x.id} value={x.id}>
-                                  {x.title}
-                                </SelectItem>
-                              ))}
-                          </SelectGroup>
-                        )}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
+            {(caps.needsRepo || caps.sessionKind !== "none") && (
+              <div className={`grid gap-3 ${contextCols}`}>
+                {caps.needsRepo && (
                   <div className="flex min-w-0 flex-col gap-1.5">
                     <Label id="repo-label">Repo to work in</Label>
-                    <Select
-                      value={devinCwd}
-                      onValueChange={(v) => {
-                        if (!v) return;
-                        selectDevinRepo(v);
-                      }}
-                    >
+                    <Select value={repoCwd} onValueChange={(v) => v && selectRepo(v)}>
                       <SelectTrigger className="w-full" aria-labelledby="repo-label">
                         <SelectValue placeholder="Pick a repo" />
                       </SelectTrigger>
                       <SelectContent position="popper" className="max-h-80">
+                        {caps.repoOptional && (
+                          <SelectItem value={NONE_REPO}>
+                            No repo (general chat)
+                          </SelectItem>
+                        )}
                         {workdirs.map((d) => (
                           <SelectItem key={d.path} value={d.path}>
                             {d.name}
@@ -1381,46 +717,56 @@ export default function SessionVoiceClient() {
                       </SelectContent>
                     </Select>
                   </div>
+                )}
+                {caps.sessionKind === "devin" && (
                   <div className="flex min-w-0 flex-col gap-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <Label id="devin-session-label">Session</Label>
-                      {workdirs.find((d) => d.path === devinCwd)?.sessionId && (
+                      <Label id="session-label">Session</Label>
+                      {workdirs.find((d) => d.path === repoCwd)?.sessionId && (
                         <button
                           type="button"
                           className="text-xs text-muted-foreground underline-offset-2 hover:underline"
                           title="Forget the linked session and start the next conversation fresh"
-                          onClick={() => void onNewDevinSession()}
+                          onClick={() =>
+                            void newDevinSession(repoCwdRef.current, shell).then(
+                              refreshWorkdirs,
+                            )
+                          }
                         >
                           New
                         </button>
                       )}
                     </div>
                     <Select
-                      value={devinSessionId}
+                      value={devin.sessionId}
                       onValueChange={(v) => {
                         if (!v) return;
-                        void onDevinSessionChange(v);
+                        void changeDevinSession(v, repoCwdRef.current, shell).then(
+                          (ok) => {
+                            if (ok) refreshWorkdirs();
+                          },
+                        );
                       }}
                       onOpenChange={(open) => {
-                        if (open) void loadDevinSessions();
+                        if (open) void loadDevinSessions(repoCwdRef.current);
                       }}
-                      disabled={visibleDevinSessions.length === 0 || devinBusy}
+                      disabled={devinList.length === 0 || devin.busy}
                     >
                       <SelectTrigger
                         className="w-full"
-                        aria-labelledby="devin-session-label"
+                        aria-labelledby="session-label"
                         title="Pick which Devin session this repo resumes"
                       >
                         <SelectValue
                           placeholder={
-                            visibleDevinSessions.length === 0
+                            devinList.length === 0
                               ? "No Devin sessions"
                               : "Pick a session"
                           }
                         />
                       </SelectTrigger>
                       <SelectContent position="popper" className="max-h-80">
-                        {visibleDevinSessions.map((session) => (
+                        {devinList.map((session) => (
                           <SelectItem key={session.sessionId} value={session.sessionId}>
                             {devinSessionLabel(session)}
                           </SelectItem>
@@ -1428,47 +774,121 @@ export default function SessionVoiceClient() {
                       </SelectContent>
                     </Select>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
+                {caps.sessionKind === "voice" && (
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label id="session-label">
+                        {caps.allowNewSession ? "Session" : "Saved session to discuss"}
+                      </Label>
+                      {selectedVoiceSession && (
+                        <button
+                          type="button"
+                          className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                          title="Delete the selected session"
+                          onClick={() => void deleteSession(selectedVoiceSession)}
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                    <Select
+                      value={
+                        caps.allowNewSession
+                          ? readerSessionId || NEW_SESSION_ID
+                          : readerSessionId
+                      }
+                      onValueChange={(v) => v && setReaderSessionId(v)}
+                      disabled={!caps.allowNewSession && sessions.length === 0}
+                    >
+                      <SelectTrigger className="w-full" aria-labelledby="session-label">
+                        <SelectValue placeholder="No saved sessions" />
+                      </SelectTrigger>
+                      <SelectContent position="popper" className="max-h-80">
+                        {caps.allowNewSession && (
+                          <SelectItem value={NEW_SESSION_ID}>New session</SelectItem>
+                        )}
+                        {caps.needsRepo ? (
+                          <>
+                            {groups.linked.length > 0 && (
+                              <SelectGroup>
+                                <SelectLabel>This repo</SelectLabel>
+                                {groups.linked.map((x) => (
+                                  <SelectItem key={x.id} value={x.id}>
+                                    {x.title}
+                                  </SelectItem>
+                                ))}
+                              </SelectGroup>
+                            )}
+                            {groups.unlinked.length > 0 && (
+                              <SelectGroup>
+                                <SelectLabel>No repo linked</SelectLabel>
+                                {groups.unlinked.map((x) => (
+                                  <SelectItem key={x.id} value={x.id}>
+                                    {x.title}
+                                  </SelectItem>
+                                ))}
+                              </SelectGroup>
+                            )}
+                          </>
+                        ) : (
+                          sessions.map((x) => (
+                            <SelectItem key={x.id} value={x.id}>
+                              {x.title}
+                            </SelectItem>
+                          ))
+                        )}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
               <div className="flex min-w-0 flex-col gap-1.5 sm:w-44">
                 <Label id="provider-label">Provider</Label>
-                <Select value={uiProvider} onValueChange={onProviderChange}>
+                <Select value={provider} onValueChange={onProviderChange}>
                   <SelectTrigger
                     className="w-full"
-                    title="Provider the Start button talks to"
+                    title="Provider the Talk button talks to"
                     aria-labelledby="provider-label"
                   >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent position="popper">
-                    <SelectItem value="devin">Devin</SelectItem>
-                    <SelectItem value="elevenlabs" disabled={!!elevenBlocked}>
-                      ElevenLabs
-                    </SelectItem>
-                    <SelectItem value="openrouter">OpenRouter</SelectItem>
-                    <SelectItem value="ollama">Ollama</SelectItem>
+                    {REGISTRY.map((p) => (
+                      <SelectItem
+                        key={p.id}
+                        value={p.id}
+                        disabled={p.id === "elevenlabs" && !!eleven.blocked}
+                      >
+                        {p.label}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
               <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                 <Label id="model-label">Model</Label>
-                {agent === "devin" && (
+                {engine === "devin" && (
                   <Select
-                    value={devinModelInfo.current ?? ""}
-                    onValueChange={(v) => v && void onDevinModelChange(v)}
-                    disabled={devinModelInfo.options.length === 0}
+                    value={devin.modelInfo.current ?? ""}
+                    onValueChange={(v) =>
+                      v && void changeDevinModel(repoCwdRef.current, v, shell)
+                    }
+                    disabled={devin.modelInfo.options.length === 0}
                   >
                     <SelectTrigger
                       className="w-full"
                       title="Model Devin runs in this repo - loads once a session exists"
                       aria-labelledby="model-label"
                     >
-                      <SelectValue placeholder={devinModelInfo.name || "Devin model"} />
+                      <SelectValue
+                        placeholder={devin.modelInfo.name || "Devin model"}
+                      />
                     </SelectTrigger>
                     <SelectContent position="popper" className="max-h-80">
-                      {devinModelInfo.options.map((o) => (
+                      {devin.modelInfo.options.map((o) => (
                         <SelectItem key={o.value} value={o.value}>
                           {o.name}
                         </SelectItem>
@@ -1476,10 +896,10 @@ export default function SessionVoiceClient() {
                     </SelectContent>
                   </Select>
                 )}
-                {agent === "assistant" && (
+                {engine === "assistant" && (
                   <Select
                     value={brain}
-                    onValueChange={(v) => v && onSharedBrainChange(v)}
+                    onValueChange={(v) => v && onBrainChange(v)}
                     onOpenChange={(open) => {
                       if (open)
                         void api
@@ -1488,7 +908,7 @@ export default function SessionVoiceClient() {
                           .catch(() => {});
                     }}
                     disabled={
-                      !providers.some((p) => p.provider === uiProvider && p.available)
+                      !providers.some((p) => p.provider === provider && p.available)
                     }
                   >
                     <SelectTrigger
@@ -1500,11 +920,11 @@ export default function SessionVoiceClient() {
                     </SelectTrigger>
                     <SelectContent position="popper" className="max-h-80">
                       {providers
-                        .filter((p) => p.provider === uiProvider)
+                        .filter((p) => p.provider === provider)
                         .map((p) => (
                           <SelectItem
-                            key={`${p.provider}|${p.model}`}
-                            value={`${p.provider}|${p.model}`}
+                            key={brainKey(p.provider, p.model)}
+                            value={brainKey(p.provider, p.model)}
                             disabled={!p.available}
                           >
                             {p.available ? p.model : `${p.model} (unavailable)`}
@@ -1513,21 +933,14 @@ export default function SessionVoiceClient() {
                     </SelectContent>
                   </Select>
                 )}
-                {agent === "elevenlabs" && (
+                {engine === "elevenlabs" && (
                   <Select
-                    value={elModel}
-                    onValueChange={(v) => v && void onElModelChange(v)}
+                    value={eleven.model}
+                    onValueChange={(v) => v && void changeElevenModel(v, shell)}
                     onOpenChange={(open) => {
-                      if (open)
-                        void api
-                          .elevenLabsModels()
-                          .then((m) => {
-                            setElModels(m.models);
-                            setElModel(m.current);
-                          })
-                          .catch(() => {});
+                      if (open) void loadElevenModels();
                     }}
-                    disabled={elModels.length === 0}
+                    disabled={eleven.models.length === 0}
                   >
                     <SelectTrigger
                       className="w-full"
@@ -1537,7 +950,7 @@ export default function SessionVoiceClient() {
                       <SelectValue placeholder="ElevenLabs model" />
                     </SelectTrigger>
                     <SelectContent position="popper" className="max-h-80">
-                      {elModels.map((m) => (
+                      {eleven.models.map((m) => (
                         <SelectItem key={m} value={m}>
                           {m}
                         </SelectItem>
@@ -1549,7 +962,7 @@ export default function SessionVoiceClient() {
               <div className="flex flex-wrap items-end gap-2 sm:ml-auto">
                 <div
                   className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-64"
-                  hidden={voiceList.length === 0 || agent === "elevenlabs"}
+                  hidden={voiceList.length === 0 || !caps.hasVoicePicker}
                 >
                   <Label id="voice-label">Voice</Label>
                   <Select
@@ -1642,21 +1055,19 @@ export default function SessionVoiceClient() {
                   {statusText}
                 </span>
                 {endVisible && (
-                  <>
-                    <Button
-                      variant={micMuted ? "secondary" : "outline"}
-                      size="sm"
-                      onClick={toggleMicMute}
-                      title={micMuted ? "Unmute microphone" : "Mute microphone"}
-                    >
-                      {micMuted ? (
-                        <MicOff className="size-4" />
-                      ) : (
-                        <Mic className="size-4" />
-                      )}
-                      {micMuted ? "Unmute" : "Mute"}
-                    </Button>
-                  </>
+                  <Button
+                    variant={micMuted ? "secondary" : "outline"}
+                    size="sm"
+                    onClick={toggleMicMute}
+                    title={micMuted ? "Unmute microphone" : "Mute microphone"}
+                  >
+                    {micMuted ? (
+                      <MicOff className="size-4" />
+                    ) : (
+                      <Mic className="size-4" />
+                    )}
+                    {micMuted ? "Unmute" : "Mute"}
+                  </Button>
                 )}
               </div>
             </CardAction>
@@ -1707,35 +1118,35 @@ export default function SessionVoiceClient() {
               <Button
                 className="shrink-0"
                 title={
-                  agent === "devin"
+                  engine === "devin"
                     ? "Talk hands-free with the Devin agent in the repo selected above"
-                    : agent === "elevenlabs"
+                    : engine === "elevenlabs"
                       ? "Discuss the picked saved session with ElevenLabs"
                       : "Ask the assistant model about this repo, or discuss a saved session if one is picked"
                 }
                 disabled={
-                  (agent === "assistant" &&
+                  (engine === "assistant" &&
                     voiceCodeBlocked &&
                     !readerSessionId &&
-                    devinCwd !== NONE_REPO) ||
-                  (agent === "elevenlabs" && (!!elevenBlocked || !readerSessionId))
+                    repoCwd !== NONE_REPO) ||
+                  (engine === "elevenlabs" && (!!eleven.blocked || !readerSessionId))
                 }
                 onClick={endVisible ? () => void onEnd() : onStart}
                 variant={endVisible ? "secondary" : "default"}
               >
                 {endVisible
                   ? "End"
-                  : agent === "devin" && resumeOffer
+                  : engine === "devin" && devin.resumeOffer
                     ? "Resume voice chat"
                     : "Talk"}
               </Button>
               <Textarea
                 className="max-h-40 min-h-8 min-w-0 flex-1 py-1"
                 placeholder="type or dictate, then Enter or Send"
-                value={devinText}
-                disabled={devinBusy}
+                value={composerText}
+                disabled={devin.busy}
                 rows={1}
-                onChange={(e) => setDevinText(e.target.value)}
+                onChange={(e) => setComposerText(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
@@ -1743,11 +1154,11 @@ export default function SessionVoiceClient() {
                   }
                 }}
               />
-              {devinBusy ? (
+              {devin.busy ? (
                 <Button
                   variant="destructive"
                   title="Cancel the in-flight Devin turn"
-                  onClick={cancelDevin}
+                  onClick={() => void cancelDevin(shell)}
                 >
                   Cancel turn
                 </Button>
@@ -1755,7 +1166,7 @@ export default function SessionVoiceClient() {
                 <Button
                   variant="outline"
                   title="Send the typed or dictated text to the picked agent"
-                  onClick={onSend}
+                  onClick={() => void onSend()}
                 >
                   Send
                 </Button>
@@ -1764,28 +1175,23 @@ export default function SessionVoiceClient() {
           </CardContent>
         </Card>
 
-        {devinTimings.length > 0 && (
+        {devin.timings.length > 0 && (
           <div className="flex flex-col items-start gap-2 px-1 text-xs text-muted-foreground">
-            {devinTimings.length > 0 && (
-              <Accordion type="single" collapsible className="w-full">
-                <AccordionItem value="timing" className="border-b-0">
-                  <AccordionTrigger className="py-1 text-xs hover:no-underline">
-                    Recent turn timing
-                  </AccordionTrigger>
-                  <AccordionContent className="grid w-full gap-1 pb-1">
-                    {devinTimings.map((row) => (
-                      <div
-                        key={row.id}
-                        className="flex justify-between gap-4 font-mono"
-                      >
-                        <span className="min-w-0 truncate">{row.label}</span>
-                        <span>{row.ms == null ? "-" : `${row.ms} ms`}</span>
-                      </div>
-                    ))}
-                  </AccordionContent>
-                </AccordionItem>
-              </Accordion>
-            )}
+            <Accordion type="single" collapsible className="w-full">
+              <AccordionItem value="timing" className="border-b-0">
+                <AccordionTrigger className="py-1 text-xs hover:no-underline">
+                  Recent turn timing
+                </AccordionTrigger>
+                <AccordionContent className="grid w-full gap-1 pb-1">
+                  {devin.timings.map((row) => (
+                    <div key={row.id} className="flex justify-between gap-4 font-mono">
+                      <span className="min-w-0 truncate">{row.label}</span>
+                      <span>{row.ms == null ? "-" : `${row.ms} ms`}</span>
+                    </div>
+                  ))}
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
           </div>
         )}
 
@@ -1851,12 +1257,21 @@ export default function SessionVoiceClient() {
           </Card>
         )}
 
-        {elevenBlocked && (
-          <p className="text-xs text-muted-foreground">
-            ElevenLabs is unavailable {elevenBlocked} The first available fallback is
-            selected.
+        {eleven.blocked && (
+          <p className="px-1 text-xs text-muted-foreground">
+            ElevenLabs quota exhausted {eleven.blocked} Voice chat still works with
+            browser speech below.
           </p>
         )}
+        <Button
+          variant="outline"
+          size="sm"
+          className="self-start"
+          disabled={saveDisabled}
+          onClick={() => void saveConversation()}
+        >
+          Save transcript
+        </Button>
       </div>
     </>
   );
