@@ -290,9 +290,6 @@ export async function startDevinConversation(
   useDevinStore.getState().set({ voiceActive: true, resumeOffer: false });
   shell.setBrowserRunning(true);
   shell.setEndVisible(true);
-  if (!resumeExisting) {
-    shell.beginTranscript(`devin ${liveCwd.split("/").filter(Boolean).pop()}`);
-  }
   const muted = () => shell.voiceMutedRef.current;
   try {
     let kickoff;

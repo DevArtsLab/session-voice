@@ -142,7 +142,7 @@ export default function SessionVoiceClient() {
     return localStorage.getItem(BRAIN_KEY) || "";
   });
   const [endVisible, setEndVisible] = useState(false);
-  const [saveDisabled, setSaveDisabled] = useState(true);
+  const [saveVisible, setSaveVisible] = useState(false);
   const [voiceName, setVoiceName] = useState("auto");
   const [autoVoiceName, setAutoVoiceName] = useState("");
   const [voiceList, setVoiceList] = useState<
@@ -161,6 +161,7 @@ export default function SessionVoiceClient() {
   const msgsRef = useRef<Msg[]>([]);
   const browserRunningRef = useRef(false);
   const convSavedRef = useRef(true);
+  const convTrackRef = useRef(false);
   const convPathRef = useRef<string | null>(null);
   const convTitleRef = useRef<string | null>(null);
   const convStartRef = useRef(0);
@@ -197,8 +198,10 @@ export default function SessionVoiceClient() {
 
   const log = (who: string, msg: string) => {
     setMsgs((m) => [...m, { id: ++msgId, who, msg }]);
-    convSavedRef.current = false;
-    setSaveDisabled(false);
+    if (convTrackRef.current) {
+      convSavedRef.current = false;
+      setSaveVisible(true);
+    }
   };
   const logLive = (who: string, msg: string) => {
     setMsgs((m) => {
@@ -210,6 +213,7 @@ export default function SessionVoiceClient() {
   const clearLive = () => setMsgs((m) => m.filter((x) => !x.live));
 
   async function saveConversation() {
+    if (!convTrackRef.current) return;
     const text = msgsRef.current
       .filter((c) => !c.live)
       .slice(convStartRef.current)
@@ -233,6 +237,7 @@ export default function SessionVoiceClient() {
     const { path }: any = await res.json();
     convPathRef.current = path;
     convSavedRef.current = true;
+    setSaveVisible(false);
     setStatus(`Saved transcript to ${path}`);
   }
 
@@ -348,6 +353,7 @@ export default function SessionVoiceClient() {
     },
     setEndVisible,
     beginTranscript: (title, sessionId) => {
+      convTrackRef.current = true;
       convTitleRef.current = title;
       convSessionIdRef.current = sessionId || "";
       convPathRef.current = null;
@@ -454,11 +460,9 @@ export default function SessionVoiceClient() {
           const when = q.resetsAt
             ? `Resets ${new Date(q.resetsAt * 1000).toLocaleDateString()}.`
             : "";
-          useElevenStore
-            .getState()
-            .set({
-              blocked: `(${q.used}/${q.limit} credits, ${q.tier} tier). ${when}`,
-            });
+          useElevenStore.getState().set({
+            blocked: `(${q.used}/${q.limit} credits, ${q.tier} tier). ${when}`,
+          });
           setProvider((current: ProviderId) => {
             if (current !== "elevenlabs") return current;
             localStorage.setItem(PROVIDER_KEY, "devin");
@@ -662,6 +666,8 @@ export default function SessionVoiceClient() {
     setEndVisible(false);
     if (!convSavedRef.current) await saveConversation();
     else setStatus("Ended");
+    convTrackRef.current = false;
+    setSaveVisible(false);
   }
 
   const caps = getProvider(provider).capabilities;
@@ -1263,15 +1269,16 @@ export default function SessionVoiceClient() {
             browser speech below.
           </p>
         )}
-        <Button
-          variant="outline"
-          size="sm"
-          className="self-start"
-          disabled={saveDisabled}
-          onClick={() => void saveConversation()}
-        >
-          Save transcript
-        </Button>
+        {saveVisible && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="self-start"
+            onClick={() => void saveConversation()}
+          >
+            Save transcript
+          </Button>
+        )}
       </div>
     </>
   );
