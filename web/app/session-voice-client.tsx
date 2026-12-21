@@ -1334,20 +1334,7 @@ export default function SessionVoiceClient() {
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="flex min-w-0 flex-col gap-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label id="repo-label">Repo to work in</Label>
-                      {agent === "devin" &&
-                        workdirs.find((d) => d.path === devinCwd)?.sessionId && (
-                          <button
-                            type="button"
-                            className="text-xs text-muted-foreground underline-offset-2 hover:underline"
-                            title="Forget the linked session and start the next conversation fresh"
-                            onClick={() => void onNewDevinSession()}
-                          >
-                            New session
-                          </button>
-                        )}
-                    </div>
+                    <Label id="repo-label">Repo to work in</Label>
                     <Select
                       value={devinCwd}
                       onValueChange={(v) => {
@@ -1363,14 +1350,25 @@ export default function SessionVoiceClient() {
                           <SelectItem key={d.path} value={d.path}>
                             {d.name}
                             {d.current ? " (this project)" : ""}
-                            {d.sessionId ? ` - resumes ${d.sessionId}` : ""}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                   </div>
                   <div className="flex min-w-0 flex-col gap-1.5">
-                    <Label id="devin-session-label">Devin session</Label>
+                    <div className="flex items-center justify-between gap-2">
+                      <Label id="devin-session-label">Session</Label>
+                      {workdirs.find((d) => d.path === devinCwd)?.sessionId && (
+                        <button
+                          type="button"
+                          className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                          title="Forget the linked session and start the next conversation fresh"
+                          onClick={() => void onNewDevinSession()}
+                        >
+                          New
+                        </button>
+                      )}
+                    </div>
                     <Select
                       value={devinSessionId}
                       onValueChange={(v) => {
