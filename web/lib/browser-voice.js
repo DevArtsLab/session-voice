@@ -134,41 +134,68 @@ function speechParts(text) {
   return parts.length ? parts : [input];
 }
 
-let activeAudio = null;
+let activeServerSpeech = null;
 
 export function isPiperVoice(uri) {
   return typeof uri === "string" && uri.startsWith("piper:");
 }
 
 async function speakServer(text) {
+  const controller = new AbortController();
+  const playback = { controller, audio: null, finish: null };
+  activeServerSpeech = playback;
   try {
     const res = await apiFetch("/api/tts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text }),
+      signal: controller.signal,
     });
+    if (controller.signal.aborted) return "interrupted";
     if (!res.ok) return "error";
     const url = URL.createObjectURL(await res.blob());
     return await new Promise((resolve) => {
-      const a = new Audio(url);
-      activeAudio = a;
+      let settled = false;
       const done = (v) => {
-        activeAudio = null;
+        if (settled) return;
+        settled = true;
         URL.revokeObjectURL(url);
         resolve(v);
       };
+      playback.finish = done;
+      if (controller.signal.aborted) return done("interrupted");
+      const a = new Audio(url);
+      playback.audio = a;
       a.onended = () => done("ok");
       a.onerror = () => done("error");
       a.play().catch(() => done("error"));
     });
   } catch {
-    return "error";
+    return controller.signal.aborted ? "interrupted" : "error";
+  } finally {
+    if (activeServerSpeech === playback) activeServerSpeech = null;
   }
+}
+
+export function stopSpeaking() {
+  const playback = activeServerSpeech;
+  if (playback) {
+    try {
+      playback.controller.abort();
+    } catch { }
+    try {
+      playback.audio?.pause();
+    } catch { }
+    playback.finish?.("interrupted");
+  }
+  try {
+    speechSynthesis.cancel();
+  } catch { }
 }
 
 export function speak(text) {
   if (!isPiperVoice(chosenVoiceURI)) return speakBrowser(text);
-  return speakServer(text).then((r) => (r === "ok" ? null : speakBrowser(text)));
+  return speakServer(text).then((r) => (r === "error" ? speakBrowser(text) : null));
 }
 
 function speakBrowser(text) {
@@ -241,7 +268,7 @@ function speakBrowser(text) {
           remoteFailure();
           try {
             speechSynthesis.cancel();
-          } catch {}
+          } catch { }
           if (!retried && u.voice && u.voice !== pickedVoice) {
             retried = true;
             i--;
@@ -285,13 +312,14 @@ export function listen({
       if (activeRecognition === r) activeRecognition = null;
       try {
         r.stop();
-      } catch {}
+      } catch { }
       fn(v);
     };
     const transcript = () => (final + interim).trim();
     const arm = () => {
       clearTimeout(silenceTimer);
-      const unfinished = interim.trim().length > 0 || INCOMPLETE_TAIL.test(transcript());
+      const unfinished =
+        interim.trim().length > 0 || INCOMPLETE_TAIL.test(transcript());
       silenceTimer = setTimeout(
         () => settle(resolve, transcript()),
         unfinished ? thinkingMs : doneMs,
@@ -343,7 +371,7 @@ export function stopListening() {
   if (activeRecognition) {
     try {
       activeRecognition.abort();
-    } catch {}
+    } catch { }
     activeRecognition = null;
   }
 }
@@ -352,13 +380,10 @@ export function stopAll() {
   if (activeRecognition) {
     try {
       activeRecognition.abort();
-    } catch {}
+    } catch { }
     activeRecognition = null;
   }
-  try {
-    activeAudio?.pause();
-  } catch {}
-  speechSynthesis.cancel();
+  stopSpeaking();
 }
 
 const validToken = (t) => /^[ -~]+$/.test(t);

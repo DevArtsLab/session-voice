@@ -52,6 +52,29 @@ def test_openrouter_free_models_require_text_tool_support(monkeypatch):
     assert llm._openrouter_free_models() == ["openrouter/free", "example/text-tools:free"]
 
 
+@pytest.mark.parametrize("cwd", [None, ""])
+def test_llm_chat_rejects_tool_loop_without_explicit_cwd(monkeypatch, cwd):
+    monkeypatch.setattr(
+        llm,
+        "llm_providers_list",
+        lambda: {"openrouter": {"base": "http://openrouter.test", "key": "key"}},
+    )
+    body = llm.ChatIn(
+        system="system",
+        messages=[{"role": "user", "content": "hi"}],
+        provider="openrouter",
+        model="model",
+        tools=True,
+        cwd=cwd,
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        llm.llm_chat(body)
+
+    assert exc.value.status_code == 400
+    assert "explicit repo cwd" in exc.value.detail
+
+
 def test_outbox_rejects_duplicate_without_appending(monkeypatch, tmp_path):
     path = tmp_path / "outbox.json"
     monkeypatch.setattr(outbox, "OUTBOX_FILE", path)

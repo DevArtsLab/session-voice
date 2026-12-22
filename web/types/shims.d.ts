@@ -4,6 +4,8 @@ declare module "*/browser-voice.js" {
   export function speak(text: string): Promise<any>;
   export function listen(opts?: { onInterim?: (t: string) => void }): Promise<string>;
   export function stopAll(): void;
+  export function stopSpeaking(): void;
+  export function setVoiceName(uri: string): void;
   export function apiFetch(input: string, init?: RequestInit): Promise<Response>;
   export function ask(
     system: string,

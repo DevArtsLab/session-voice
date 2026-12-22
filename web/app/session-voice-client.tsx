@@ -385,7 +385,10 @@ export default function SessionVoiceClient() {
     voiceMutedRef.current = on;
     setVoiceMuted(on);
     localStorage.setItem("sessionVoice.voiceMuted", on ? "1" : "0");
-    if (on) window.speechSynthesis?.cancel();
+    if (on) {
+      if (bvRef.current?.stopSpeaking) bvRef.current.stopSpeaking();
+      else window.speechSynthesis?.cancel();
+    }
   }
 
   function refreshWorkdirs() {
@@ -571,17 +574,16 @@ export default function SessionVoiceClient() {
   /** Continue or create the voice session a typed message belongs to. */
   async function sessionForTypedText(
     text: string,
-  ): Promise<{ session: Session; fresh: boolean } | null> {
+  ): Promise<{ session: Session } | null> {
     const existing = sessions.find((x) => x.id === readerSessionId);
-    if (existing && readerSessionId !== NEW_SESSION_ID)
-      return { session: existing, fresh: false };
+    if (existing && readerSessionId !== NEW_SESSION_ID) return { session: existing };
     setStatus("Generating title...");
     const title = await autoTitle(text, currentBrain());
     const session = await createVoiceSession(title, text, repoCwdRef.current);
     void loadSessions();
     setReaderSessionId(session.id);
     setStatus("");
-    return { session, fresh: true };
+    return { session };
   }
 
   async function onSend() {
@@ -616,7 +618,8 @@ export default function SessionVoiceClient() {
         currentBrain(),
         brainLabel(),
         shell,
-        found.fresh ? undefined : text,
+        text,
+        { cwd: repoCwdRef.current },
       );
     } catch (e: any) {
       setStatus(`Error: ${e?.message || e}`);
@@ -654,7 +657,16 @@ export default function SessionVoiceClient() {
         },
       );
     }
-    return void startAssistantConversation(sel, currentBrain(), brainLabel(), shell);
+    return void startAssistantConversation(
+      sel,
+      currentBrain(),
+      brainLabel(),
+      shell,
+      undefined,
+      {
+        cwd: repoCwdRef.current,
+      },
+    );
   };
 
   async function onEnd() {

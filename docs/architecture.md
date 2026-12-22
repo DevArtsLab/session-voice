@@ -93,13 +93,14 @@ agent tool call -> clientTools.save_note        -> note route
 
 ```
 mic -> browser SpeechRecognition
-    -> backend reader chat route {system: companion prompt + session text}
+    -> backend reader chat route {system: repo companion or no-repo chat prompt + session text}
     -> OpenRouter or Ollama, server picks from the brain select
     <- {reply} -> SpeechSynthesis
 ```
 
-- Credit-free substitute for the ElevenLabs path: same companion prompt shape, turns proxied through the backend.
-- The voice loop passes `tools:true`, so the talk model gets a read-only tool set (list_files, read_file, search_files, outbox_status).
+- Substitute for the ElevenLabs path: same session-discussion shape, turns proxied through the backend.
+- With a repo selected, the voice loop passes `tools:true`, so the talk model gets a read-only tool set (list_files, read_file, search_files, outbox_status).
+- In no-repo mode the model gets the general chat prompt and no file tools.
 - Any write or command goes to Devin via send_instruction.
 
 ### Transcribe (/transcribe)
@@ -119,16 +120,16 @@ mic or shared tab audio -> Scribe realtime   (single-use token route)
 
 ## State ownership
 
-| State                  | Home                     | Written by                               |
-| ---------------------- | ------------------------ | ---------------------------------------- |
-| Session library        | `data/sessions.json`     | session library routes                   |
-| Provisioned agent id   | `data/agent.json`        | `ensure_agent()` (versioned config)      |
-| Instruction queue      | `data/outbox.json`       | instruction routes and the outbox worker |
-| Spoken artifacts       | `transcripts/`, `notes/` | transcript and note routes               |
-| Devin conversation     | Devin's own store        | `devin acp` (outside this repo)          |
+| State                  | Home                     | Written by                                    |
+| ---------------------- | ------------------------ | --------------------------------------------- |
+| Session library        | `data/sessions.json`     | session library routes                        |
+| Provisioned agent id   | `data/agent.json`        | `ensure_agent()` (versioned config)           |
+| Instruction queue      | `data/outbox.json`       | instruction routes and the outbox worker      |
+| Spoken artifacts       | `transcripts/`, `notes/` | transcript and note routes                    |
+| Devin conversation     | Devin's own store        | `devin acp` (outside this repo)               |
 | Prompt templates       | `prompts.json`           | edited by hand, expanded by `core/prompts.py` |
-| Brain/provider + voice | browser localStorage     | UI selects                               |
-| Transcript file handle | `convPath` in page JS    | `saveConversation()`                     |
+| Brain/provider + voice | browser localStorage     | UI selects                                    |
+| Transcript file handle | `convPath` in page JS    | `saveConversation()`                          |
 
 ## Transcript file lifecycle
 

@@ -2,7 +2,7 @@
 
 - Voice companion for long sessions: FastAPI backend, vinext frontend in `web/`, ElevenLabs Conversational AI + Scribe realtime STT.
 - Setup and run: README.md.
-- `app.py` is the composition root (bootstrap + lifespan + middleware); domain code lives in packages: `voice` (ElevenLabs agent), `devin` (`bridge`/`runtime`/`api`, the ACP bridges), `outbox` (instruction queue), `llm` (providers + tool loop), `transcribe`, `telegram`, `files` (notes/transcripts/sessions), `core` (`models`, `auth`, `store` paths + JSON helpers, `prompts`); `secretstore.py` stays at root as a CLI utility.
+- `app.py` is the composition root (bootstrap + lifespan + middleware); domain code lives in packages: `voice` (ElevenLabs agent), `devin` (`bridge`/`runtime`/`api`, the ACP bridges), `outbox` (instruction queue), `llm` (providers + tool loop), `transcribe`, `telegram`, `files` (notes/transcripts/sessions), `tts` (Piper synthesis), `core` (`models`, `auth`, `store` paths + JSON helpers, `prompts`); `secretstore.py` stays at root as a CLI utility.
 
 ## Response style
 
@@ -34,7 +34,7 @@
 - `/api/llm/chat` with `tools:true` runs a read-only tool loop (max 6 rounds):
   - `list_files` browses dirs; `read_file` is paged (`start_line`/`max_lines`); `search_files` is regex (skips .git/node_modules/dist/venvs, 100-match cap) under `SESSION_VOICE_REPOS_ROOT` only.
   - All writes and commands go through `send_instruction` to the outbox (still needs approval).
-  - The browser voice loop passes `tools:true` so the talk model can browse and hand any change to Devin.
+  - `tools:true` requires an explicit repo `cwd`; with a repo selected, the browser voice loop passes both so the talk model can browse and hand any change to Devin. No-repo chat passes no file tools.
 - `devin/bridge.py`: one `devin acp` subprocess per repo cwd, newline-delimited JSON-RPC on stdio.
   - Replies = concatenated `agent_message_chunk` session/updates; `agent_thought_chunk` is reasoning, never spoken.
   - Non-JSON log lines on stdout are skipped.

@@ -27,7 +27,7 @@ export async function autoTitle(text: string, brain: Brain): Promise<string> {
       .replace(/[^\w\s-]/g, "")
       .slice(0, 60);
     if (clean) return `${date} ${clean}`;
-  } catch {}
+  } catch { }
   return `${date} ${text.trim().split(/\s+/).slice(0, 5).join(" ").toLowerCase()}`;
 }
 
@@ -50,6 +50,7 @@ export async function startAssistantConversation(
   brainLabel: string,
   shell: ShellServices,
   seed?: string,
+  options: { cwd?: string } = {},
 ) {
   const b = await bv();
   await shell.endElevenConversation();
@@ -60,9 +61,13 @@ export async function startAssistantConversation(
     );
     return;
   }
+  const requestedCwd = options.cwd ?? session.repo;
+  const repoCwd = requestedCwd && requestedCwd !== NONE_REPO ? requestedCwd : undefined;
   let system: string;
   try {
-    system = fillPrompt((await shell.getPrompts()).companion_system, {
+    const prompts = await shell.getPrompts();
+    const template = repoCwd ? prompts.companion_system : prompts.voice_chat_system;
+    system = fillPrompt(template, {
       session_title: session.title,
       session_text: session.text,
     });
@@ -78,26 +83,26 @@ export async function startAssistantConversation(
     messages.push({ role: "user", content: seed });
     shell.log("You", seed);
   }
+  const toolOptions = { ...brain, tools: !!repoCwd, cwd: repoCwd };
   shell.setStatus(`Thinking... (${brainLabel})`);
   try {
-    const opening = await b.ask(
-      system,
-      [
-        {
-          role: "user",
-          content:
-            "In one sentence, say what this session is about, then wait for my request.",
-        },
-      ],
-      brain,
-    );
+    const opening = seed
+      ? await b.ask(system, messages, toolOptions)
+      : await b.ask(
+        system,
+        [
+          {
+            role: "user",
+            content:
+              "In one sentence, say what this session is about, then wait for my request.",
+          },
+        ],
+        brain,
+      );
     messages.push({ role: "assistant", content: opening });
-    const sessionCwd =
-      session.repo && session.repo !== NONE_REPO ? session.repo : undefined;
     await shell.voiceLoop(opening, async (heard) => {
       messages.push({ role: "user", content: heard });
-      const options = { ...brain, tools: true, cwd: sessionCwd };
-      const r = await b.ask(system, messages, options);
+      const r = await b.ask(system, messages, toolOptions);
       messages.push({ role: "assistant", content: r });
       return r;
     });
@@ -166,7 +171,9 @@ export async function startVoiceSeededDiscussion(
     const session = await createVoiceSession(title, heard, cwd);
     onCreated(session);
     shell.setStatus("");
-    return startAssistantConversation(session, brain, brainLabel, shell, heard);
+    return startAssistantConversation(session, brain, brainLabel, shell, heard, {
+      cwd,
+    });
   } catch (e: any) {
     shell.setBrowserRunning(false);
     shell.setEndVisible(false);
