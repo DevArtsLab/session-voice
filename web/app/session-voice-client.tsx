@@ -359,6 +359,7 @@ export default function SessionVoiceClient() {
       convPathRef.current = null;
       convStartRef.current = msgsRef.current.filter((x) => !x.live).length;
     },
+    isTranscriptActive: () => convTrackRef.current,
     saveConversationIfDirty: async () => {
       if (!convSavedRef.current) await saveConversation();
     },

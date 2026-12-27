@@ -29,6 +29,8 @@ export interface ShellServices {
   setEndVisible(on: boolean): void;
   /** Start a fresh transcript file for a new conversation. */
   beginTranscript(title: string | null, sessionId?: string): void;
+  /** Whether the log is currently being tracked for transcript save. */
+  isTranscriptActive(): boolean;
   /** Persist the current conversation transcript if it has unsaved lines. */
   saveConversationIfDirty(): Promise<void>;
   /** End the live ElevenLabs conversation, if any. */

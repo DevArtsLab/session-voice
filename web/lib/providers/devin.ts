@@ -52,6 +52,9 @@ const briefedKey = (sessionId: string) => `session-voice:devin-briefed:${session
 export const devinSessionLabel = (session: DevinConversation) =>
   session.title ? `${session.sessionId} - ${session.title}` : session.sessionId;
 
+const devinTranscriptTitle = (cwd: string) =>
+  `devin ${cwd.split("/").filter(Boolean).pop() || "session"}`;
+
 function recordTimings(rows: Omit<DevinTimingRow, "id">[]) {
   if (!rows.length) return;
   const current = useDevinStore.getState().timings;
@@ -290,6 +293,7 @@ export async function startDevinConversation(
   useDevinStore.getState().set({ voiceActive: true, resumeOffer: false });
   shell.setBrowserRunning(true);
   shell.setEndVisible(true);
+  shell.beginTranscript(devinTranscriptTitle(liveCwd));
   const muted = () => shell.voiceMutedRef.current;
   try {
     let kickoff;
@@ -323,6 +327,8 @@ export async function startDevinConversation(
 /** Typed-message path: one Devin turn with the reply spoken aloud. */
 export async function sendDevinText(cwd: string, text: string, shell: ShellServices) {
   useDevinStore.getState().set({ timings: [] });
+  if (!shell.isTranscriptActive())
+    shell.beginTranscript(devinTranscriptTitle(cwd));
   shell.log("You", text);
   try {
     shell.setStatus("Devin is working...");
