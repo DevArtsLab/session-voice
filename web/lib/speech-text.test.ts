@@ -12,7 +12,7 @@ describe("fillPrompt", () => {
 
 describe("speechPathTokens", () => {
   it("collapses absolute paths to basename", () => {
-    expect(speechPathTokens("open /home/user/projects/app.py now")).toBe(
+    expect(speechPathTokens("open /srv/data/projects/app.py now")).toBe(
       "open app.py now",
     );
   });
