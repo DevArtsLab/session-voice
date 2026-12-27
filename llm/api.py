@@ -8,9 +8,9 @@ from pathlib import Path
 import httpx
 from fastapi import APIRouter, HTTPException
 
-from models import ChatIn, LlmChatOut, ProviderOut
-from outbox import _outbox_enqueue
-from store import OUTBOX_FILE, _repos_root, read_json
+from core.models import ChatIn, LlmChatOut, ProviderOut
+from core.store import OUTBOX_FILE, _repos_root, read_json
+from outbox.api import _outbox_enqueue
 
 router = APIRouter()
 
@@ -1002,8 +1002,10 @@ def llm_chat(body: ChatIn):
         )
     msgs = [{"role": "system", "content": body.system}] + body.messages
     if body.tools:
+        if not body.cwd:
+            raise HTTPException(status_code=400, detail="tools require an explicit repo cwd")
         try:
-            base = _llm_tool_path(body.cwd or ".", _repos_root())
+            base = _llm_tool_path(body.cwd, _repos_root())
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         if pid == "ollama":

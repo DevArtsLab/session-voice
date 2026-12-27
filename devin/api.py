@@ -6,17 +6,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
-from devin_bridge import AcpBridge, AcpError
-from devin_runtime import (
-    _bridges_lock,
-    _devin_bridge_for,
-    _devin_bridges,
-    _devin_db_query,
-    _devin_remember,
-    _devin_session_row,
-    _same_dir,
-)
-from models import (
+from core.models import (
     DevinCancelIn,
     DevinChatIn,
     DevinChatOut,
@@ -30,7 +20,17 @@ from models import (
     StatusOut,
     WorkdirOut,
 )
-from store import APP_ROOT, DEVIN_SESSIONS_FILE, _repos_root, read_json, write_json
+from core.store import APP_ROOT, DEVIN_SESSIONS_FILE, _repos_root, read_json, write_json
+from devin.bridge import AcpBridge, AcpError
+from devin.runtime import (
+    _bridges_lock,
+    _devin_bridge_for,
+    _devin_bridges,
+    _devin_db_query,
+    _devin_remember,
+    _devin_session_row,
+    _same_dir,
+)
 
 router = APIRouter()
 
@@ -68,7 +68,7 @@ def _cli_free_uids() -> frozenset:
     if time.time() - cached_at < ttl:
         return cached
     try:
-        from devin_bridge import _devin_bin
+        from devin.bridge import _devin_bin
 
         out = subprocess.run(
             [_devin_bin(), "models", "list", "--format", "json"],

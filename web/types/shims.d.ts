@@ -4,6 +4,8 @@ declare module "*/browser-voice.js" {
   export function speak(text: string): Promise<any>;
   export function listen(opts?: { onInterim?: (t: string) => void }): Promise<string>;
   export function stopAll(): void;
+  export function stopSpeaking(): void;
+  export function setVoiceName(uri: string): void;
   export function apiFetch(input: string, init?: RequestInit): Promise<Response>;
   export function ask(
     system: string,
@@ -16,7 +18,7 @@ declare module "*/browser-voice.js" {
   export function initBrainSelect(el: any): Promise<void>;
 }
 
-declare module "*/elevenlabs-client.mjs" {
+declare module "*/elevenlabs-client.js" {
   export const Conversation: any;
   export const Scribe: any;
   export const RealtimeEvents: any;
