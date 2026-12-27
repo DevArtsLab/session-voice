@@ -146,7 +146,7 @@ export default function TranscribeClient() {
   };
 
   const bv = async () => await import("@/lib/browser-voice.js");
-  const el = async () => await import("@/lib/vendor/elevenlabs-client.mjs");
+  const el = async () => await import("@/lib/vendor/elevenlabs-client.js");
 
   const appendTranscript = (text: string) => {
     transcriptRef.current += text;

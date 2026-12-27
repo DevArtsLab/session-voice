@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 
-from models import TranscribeOut, TranscribeProviderOut
+from core.models import TranscribeOut, TranscribeProviderOut
 
 router = APIRouter()
 

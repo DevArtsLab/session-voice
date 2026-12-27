@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import devin_bridge
+import devin.bridge as devin_bridge
 
 
 def test_model_policy_path_expands_home(monkeypatch):

@@ -7,10 +7,10 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
-from devin_bridge import AcpError
-from devin_runtime import _bridges_lock, _devin_bridge_for, _devin_bridges
-from models import InstructionIn, OutboxItem, OutboxSendIn, OutboxSendOut
-from store import OUTBOX_FILE, _repos_root, read_json, write_json
+from core.models import InstructionIn, OutboxItem, OutboxSendIn, OutboxSendOut
+from core.store import OUTBOX_FILE, _repos_root, read_json, write_json
+from devin.bridge import AcpError
+from devin.runtime import _bridges_lock, _devin_bridge_for, _devin_bridges
 
 router = APIRouter()
 

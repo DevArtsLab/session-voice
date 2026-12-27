@@ -1,6 +1,6 @@
 import json
 
-from llm import _llm_tool_run, _redact_secret_text
+from llm.api import _llm_tool_run, _redact_secret_text
 
 
 def test_redaction_preserves_python_expressions():

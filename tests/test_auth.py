@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
-import auth
+from core import auth
 
 
 def _request(method="POST", host="127.0.0.1:8000", headers=None, client=("127.0.0.1", 50000)):
