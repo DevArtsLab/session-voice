@@ -23,13 +23,17 @@ DEFAULT_AGENT_LLM = "gemini-3.5-flash"
 def supported_llms() -> list[str]:
     env = os.getenv("ELEVENLABS_AGENT_LLMS")
     if env:
-        return [m.strip() for m in env.split(",") if m.strip()]
-    values: list[str] = []
-    for arg in typing.get_args(Llm):
-        for lit in typing.get_args(arg):
-            if isinstance(lit, str) and lit != "custom-llm":
-                values.append(lit)
-    return values or [DEFAULT_AGENT_LLM]
+        values = [m.strip() for m in env.split(",") if m.strip()]
+    else:
+        values = []
+        for arg in typing.get_args(Llm):
+            for lit in typing.get_args(arg):
+                if isinstance(lit, str) and lit != "custom-llm":
+                    values.append(lit)
+    current = current_llm()
+    if current not in values:
+        values.insert(0, current)
+    return values
 
 
 def current_llm() -> str:
