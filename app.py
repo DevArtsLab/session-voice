@@ -16,6 +16,8 @@ _from_keychain = resolve_into_environ(
         "OPENROUTER_API_KEY",
         "SESSION_VOICE_TOKEN",
         "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_CHAT_IDS",
+        "TELEGRAM_CWD",
         "TELEGRAM_WEBHOOK_SECRET",
     ]
 )
