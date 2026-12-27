@@ -6,9 +6,6 @@ from dotenv import load_dotenv
 truststore.inject_into_ssl()
 
 from core.store import APP_ROOT  # noqa: E402
-
-load_dotenv(APP_ROOT / ".env.local")
-
 from secretstore import resolve_into_environ  # noqa: E402
 
 _from_keychain = resolve_into_environ(
@@ -24,6 +21,8 @@ _from_keychain = resolve_into_environ(
 )
 if _from_keychain:
     print(f"secrets resolved from keychain: {', '.join(_from_keychain)}")
+
+load_dotenv(APP_ROOT / ".env.local")
 
 from fastapi import FastAPI  # noqa: E402
 
