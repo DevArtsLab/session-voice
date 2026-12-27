@@ -13,6 +13,7 @@ from secretstore import resolve_into_environ  # noqa: E402
 
 _from_keychain = resolve_into_environ(
     [
+        "CF_ACCESS_AUD",
         "ELEVENLABS_API_KEY",
         "LLM_API_KEY",
         "OPENROUTER_API_KEY",

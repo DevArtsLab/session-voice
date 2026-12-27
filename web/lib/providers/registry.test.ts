@@ -77,7 +77,7 @@ describe("providerForState", () => {
   });
 
   it("derives the assistant provider from the brain string", () => {
-    expect(providerForState("assistant", "ollama|qwen3:8b")).toBe("ollama");
+    expect(providerForState("assistant", "ollama|test-ollama-model:8b")).toBe("ollama");
     expect(providerForState("assistant", "openrouter|free-model")).toBe("openrouter");
   });
 
@@ -89,11 +89,11 @@ describe("providerForState", () => {
 
 describe("brain helpers", () => {
   it("splits and rejoins losslessly", () => {
-    expect(splitBrain("ollama|qwen3:8b")).toEqual({
+    expect(splitBrain("ollama|test-ollama-model:8b")).toEqual({
       provider: "ollama",
-      model: "qwen3:8b",
+      model: "test-ollama-model:8b",
     });
-    expect(brainKey("ollama", "qwen3:8b")).toBe("ollama|qwen3:8b");
+    expect(brainKey("ollama", "test-ollama-model:8b")).toBe("ollama|test-ollama-model:8b");
   });
 
   it("handles empty input", () => {
