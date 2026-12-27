@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict
 class SessionIn(BaseModel):
     title: str
     text: str
+    repo: str | None = None
 
 
 class NoteIn(BaseModel):
@@ -24,6 +25,7 @@ class SessionOut(BaseModel):
     title: str
     text: str
     createdAt: str
+    repo: str | None = None
 
 
 class OutboxItem(BaseModel):
@@ -165,6 +167,38 @@ class AgentOut(BaseModel):
     agentId: str
 
 
+class ElevenLabsModelsOut(BaseModel):
+    models: list[str]
+    current: str
+
+
+class ElevenLabsModelIn(BaseModel):
+    llm: str
+
+
+class ElevenLabsModelOut(BaseModel):
+    current: str
+    applied: bool
+
+
+class TtsVoiceOptionOut(BaseModel):
+    id: str
+    label: str
+
+
+class TtsVoicesOut(BaseModel):
+    voices: list[TtsVoiceOptionOut]
+    current: str
+
+
+class TtsVoiceIn(BaseModel):
+    voice: str
+
+
+class TtsVoiceOut(BaseModel):
+    current: str
+
+
 class StatusOut(BaseModel):
     status: str
 
@@ -197,3 +231,4 @@ class TranscriptIn(BaseModel):
     title: str
     text: str
     path: str | None = None
+    session: str | None = None

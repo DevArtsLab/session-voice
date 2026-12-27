@@ -21,6 +21,7 @@ const TranscriptIn = z
     title: z.string(),
     text: z.string(),
     path: z.union([z.string(), z.null()]).optional(),
+    session: z.union([z.string(), z.null()]).optional(),
   })
   .passthrough();
 const SessionOut = z
@@ -29,10 +30,15 @@ const SessionOut = z
     title: z.string(),
     text: z.string(),
     createdAt: z.string(),
+    repo: z.union([z.string(), z.null()]).optional(),
   })
   .passthrough();
 const SessionIn = z
-  .object({ title: z.string(), text: z.string() })
+  .object({
+    title: z.string(),
+    text: z.string(),
+    repo: z.union([z.string(), z.null()]).optional(),
+  })
   .passthrough();
 const TokenOut = z
   .object({
@@ -50,6 +56,13 @@ const QuotaOut = z
   })
   .passthrough();
 const AgentOut = z.object({ agentId: z.string() }).passthrough();
+const ElevenLabsModelsOut = z
+  .object({ models: z.array(z.string()), current: z.string() })
+  .passthrough();
+const ElevenLabsModelIn = z.object({ llm: z.string() }).passthrough();
+const ElevenLabsModelOut = z
+  .object({ current: z.string(), applied: z.boolean() })
+  .passthrough();
 const DevinStartIn = z
   .object({ cwd: z.union([z.string(), z.null()]) })
   .partial()
@@ -121,9 +134,7 @@ const DevinChatOut = z
   .object({
     reply: z.string(),
     model: z.union([z.string(), z.null()]).optional(),
-    timing: z
-      .union([z.object({}).partial().passthrough(), z.null()])
-      .optional(),
+    timing: z.union([z.object({}).partial().passthrough(), z.null()]).optional(),
   })
   .passthrough();
 const DevinCancelIn = z
@@ -212,6 +223,13 @@ const telegram_set_webhook_api_telegram_set_webhook_post_Body = z.union([
   TelegramWebhookIn,
   z.null(),
 ]);
+const TtsIn = z.object({ text: z.string().min(1).max(4000) }).passthrough();
+const TtsVoiceOptionOut = z.object({ id: z.string(), label: z.string() }).passthrough();
+const TtsVoicesOut = z
+  .object({ voices: z.array(TtsVoiceOptionOut), current: z.string() })
+  .passthrough();
+const TtsVoiceIn = z.object({ voice: z.string() }).passthrough();
+const TtsVoiceOut = z.object({ current: z.string() }).passthrough();
 
 export const schemas = {
   NoteIn,
@@ -224,6 +242,9 @@ export const schemas = {
   TokenOut,
   QuotaOut,
   AgentOut,
+  ElevenLabsModelsOut,
+  ElevenLabsModelIn,
+  ElevenLabsModelOut,
   DevinStartIn,
   DevinSessionOut,
   cwd,
@@ -251,6 +272,11 @@ export const schemas = {
   TranscribeOut,
   TelegramWebhookIn,
   telegram_set_webhook_api_telegram_set_webhook_post_Body,
+  TtsIn,
+  TtsVoiceOptionOut,
+  TtsVoicesOut,
+  TtsVoiceIn,
+  TtsVoiceOut,
 };
 
 const endpoints = makeApi([
@@ -298,9 +324,7 @@ const endpoints = makeApi([
       .object({
         reply: z.string(),
         model: z.union([z.string(), z.null()]).optional(),
-        timing: z
-          .union([z.object({}).partial().passthrough(), z.null()])
-          .optional(),
+        timing: z.union([z.object({}).partial().passthrough(), z.null()]).optional(),
       })
       .passthrough(),
     errors: [
@@ -455,6 +479,34 @@ const endpoints = makeApi([
     alias: "devin_workdirs_api_devin_workdirs_get",
     requestFormat: "json",
     response: z.array(WorkdirOut),
+  },
+  {
+    method: "post",
+    path: "/api/elevenlabs/model",
+    alias: "set_elevenlabs_model_api_elevenlabs_model_post",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: z.object({ llm: z.string() }).passthrough(),
+      },
+    ],
+    response: ElevenLabsModelOut,
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/api/elevenlabs/models",
+    alias: "elevenlabs_models_api_elevenlabs_models_get",
+    requestFormat: "json",
+    response: ElevenLabsModelsOut,
   },
   {
     method: "post",
@@ -650,6 +702,7 @@ const endpoints = makeApi([
         title: z.string(),
         text: z.string(),
         createdAt: z.string(),
+        repo: z.union([z.string(), z.null()]).optional(),
       })
       .passthrough(),
     errors: [
@@ -757,6 +810,69 @@ const endpoints = makeApi([
         schema: HTTPValidationError,
       },
     ],
+  },
+  {
+    method: "post",
+    path: "/api/tts",
+    alias: "tts_api_tts_post",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: z.object({ text: z.string().min(1).max(4000) }).passthrough(),
+      },
+    ],
+    response: z.unknown(),
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/api/tts/providers",
+    alias: "tts_providers_api_tts_providers_get",
+    requestFormat: "json",
+    response: z.unknown(),
+  },
+  {
+    method: "get",
+    path: "/api/tts/status",
+    alias: "tts_status_api_tts_status_get",
+    requestFormat: "json",
+    response: z.object({ status: z.string() }).passthrough(),
+  },
+  {
+    method: "post",
+    path: "/api/tts/voice",
+    alias: "set_tts_voice_api_tts_voice_post",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: z.object({ voice: z.string() }).passthrough(),
+      },
+    ],
+    response: z.object({ current: z.string() }).passthrough(),
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/api/tts/voices",
+    alias: "tts_voices_api_tts_voices_get",
+    requestFormat: "json",
+    response: TtsVoicesOut,
   },
 ]);
 

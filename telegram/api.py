@@ -10,11 +10,11 @@ from pathlib import Path
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 
-from devin_runtime import _devin_bridge_for
-from models import StatusOut, TelegramWebhookIn
-from outbox import VOICE_PREFIX
-from store import DATA_DIR, PERMISSION_MODE_FILE
-from transcribe import _transcribe_bytes, whisper_available
+from core.models import StatusOut, TelegramWebhookIn
+from core.store import DATA_DIR, PERMISSION_MODE_FILE
+from devin.runtime import _devin_bridge_for
+from outbox.api import VOICE_PREFIX
+from transcribe.api import _transcribe_bytes, whisper_available
 
 router = APIRouter()
 
