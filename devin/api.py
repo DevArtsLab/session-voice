@@ -36,6 +36,7 @@ from devin.runtime import (
     _devin_bridge_for,
     _devin_bridges,
     _devin_db_query,
+    _devin_forget,
     _devin_remember,
     _devin_session_row,
     _same_dir,
@@ -348,7 +349,7 @@ def devin_session_new(body: DevinStartIn):
                 _devin_bridges[key] = bridge
             bridge.new_session()
             bridge.resumed = False
-            _devin_remember(bridge)
+            _devin_forget(key)
         except (AcpError, OSError) as e:
             raise HTTPException(status_code=502, detail=f"devin acp failed: {e}")
     return {

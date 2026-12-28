@@ -29,7 +29,7 @@ from devin.api import (
     devin_workdir_add,
     devin_workdirs,
 )
-from devin.runtime import _devin_bridge_for
+from devin.runtime import _devin_bridge_for, _devin_remember
 from outbox.api import VOICE_PREFIX
 from transcribe.api import _transcribe_bytes, whisper_available
 
@@ -263,8 +263,7 @@ def _repo_picker(chat_id: int, page: int):
     start = page * _PAGE
     chunk = dirs[start : start + _PAGE]
     rows = [
-        [(d["name"] + (" · current" if d["path"] == cwd else ""), f"repo:{start + i + 1}")]
-        for i, d in enumerate(chunk)
+        [(d["name"] + (" · current" if d["path"] == cwd else ""), f"repo:{start + i + 1}")] for i, d in enumerate(chunk)
     ]
     nav = []
     if start > 0:
@@ -332,10 +331,7 @@ def _cmd_session(chat_id: int, arg: str) -> None:
         if not items:
             _tg_say(chat_id, f"no Devin sessions found for {_dir_name(cwd)}")
             return
-        rows = [
-            [((s["title"] or s["sessionId"])[:40], f"sess:{s["sessionId"]}")]
-            for s in items
-        ]
+        rows = [[((s["title"] or s["sessionId"])[:40], f"sess:{s['sessionId']}")] for s in items]
         rows.insert(0, [("+ New session", "sessnew")])
         _tg_keyboard(chat_id, f"Sessions in {_dir_name(cwd)}:", rows)
         return
@@ -489,7 +485,12 @@ def _telegram_callback(chat_id: int, message_id: int | None, data: str) -> None:
                 cwd0 = _cwd_for(chat_id)
                 items0 = devin_sessions(cwd0, limit=10) if cwd0 else []
                 if not items0:
-                    _tg_edit(chat_id, message_id, f"No Devin sessions found for {_dir_name(cwd0)}." if cwd0 else "Pick a repo first.", [[("Repos", "menu:repo")]])
+                    _tg_edit(
+                        chat_id,
+                        message_id,
+                        f"No Devin sessions found for {_dir_name(cwd0)}." if cwd0 else "Pick a repo first.",
+                        [[("Repos", "menu:repo")]],
+                    )
                 else:
                     rows = [[((s["title"] or s["sessionId"])[:40], f"sess:{s['sessionId']}")] for s in items0]
                     rows.insert(0, [("+ New session", "sessnew")])
@@ -634,6 +635,7 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
         bridge = _devin_bridge_for(_cwd_for(chat_id))
         _perm_mode_apply(bridge)
         reply = bridge.prompt(VOICE_PREFIX + text).get("reply", "").strip() or "(no reply)"
+        _devin_remember(bridge)
         try:
             _tg_voice(chat_id, reply)
         except Exception as ve:
@@ -666,9 +668,7 @@ async def telegram_webhook(request: Request):
             except Exception:
                 pass
             mid = (cb.get("message") or {}).get("message_id")
-            threading.Thread(
-                target=_telegram_callback, args=(chat_id, mid, cb.get("data") or ""), daemon=True
-            ).start()
+            threading.Thread(target=_telegram_callback, args=(chat_id, mid, cb.get("data") or ""), daemon=True).start()
         return {"status": "ok"}
     msg = update.get("message") or {}
     chat_id = (msg.get("chat") or {}).get("id")

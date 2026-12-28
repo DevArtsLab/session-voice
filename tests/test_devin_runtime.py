@@ -75,4 +75,26 @@ def test_load_error_forgets_saved_session_and_creates_fallback(fake_runtime, tmp
     assert bridge.loaded == ["missing-session"]
     assert bridge.created == 1
     assert not bridge.closed
-    assert json.loads(sessions_file.read_text())[key]["sessionId"] == "new-session"
+    assert key not in json.loads(sessions_file.read_text())
+
+
+def test_fresh_session_is_not_remembered_until_first_turn(fake_runtime, tmp_path):
+    key = str(fake_runtime)
+    sessions_file = tmp_path / "devin-sessions.json"
+
+    bridge = devin_runtime._devin_bridge_for(key)
+
+    assert bridge.created == 1
+    assert not sessions_file.exists() or key not in json.loads(sessions_file.read_text())
+
+
+def test_resumed_session_is_remembered(fake_runtime, tmp_path):
+    key = str(fake_runtime)
+    sessions_file = tmp_path / "devin-sessions.json"
+    sessions_file.write_text(json.dumps({key: {"sessionId": "saved-session"}}))
+
+    bridge = devin_runtime._devin_bridge_for(key)
+
+    assert bridge.loaded == ["saved-session"]
+    assert bridge.created == 0
+    assert json.loads(sessions_file.read_text())[key]["sessionId"] == "saved-session"
