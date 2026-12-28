@@ -1,6 +1,6 @@
 "use client";
 
-import { Info, Mic, MicOff, Volume2, VolumeX } from "lucide-react";
+import { FolderOpen, Info, Mic, MicOff, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import {
@@ -33,6 +33,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 import {
   api,
+  type DirList,
   type OutboxItem,
   type Provider,
   type Session,
@@ -135,6 +136,10 @@ export default function SessionVoiceClient() {
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [workdirs, setWorkdirs] = useState<Workdir[]>([]);
   const [repoCwd, setRepoCwd] = useState("");
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  const [folderBrowser, setFolderBrowser] = useState<DirList | null>(null);
+  const [folderBrowserLoading, setFolderBrowserLoading] = useState(false);
+  const [folderBrowserError, setFolderBrowserError] = useState("");
   const [composerText, setComposerText] = useState("");
   const [providers, setProviders] = useState<Provider[]>([]);
   const [brain, setBrain] = useState(() => {
@@ -411,7 +416,7 @@ export default function SessionVoiceClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function selectRepo(path: string) {
+  function selectRepo(path: string, sessionId?: string) {
     repoCwdRef.current = path;
     setRepoCwd(path);
     localStorage.setItem(REPO_KEY, path);
@@ -420,10 +425,47 @@ export default function SessionVoiceClient() {
     if (engineFor(provider) === "devin") {
       useDevinStore.getState().set({
         sessions: [],
-        sessionId: workdirs.find((d) => d.path === path)?.sessionId || "",
+        sessionId:
+          sessionId !== undefined
+            ? sessionId
+            : workdirs.find((d) => d.path === path)?.sessionId || "",
       });
       void loadDevinModel(path);
       void loadDevinSessions(path);
+    }
+  }
+
+  async function loadFolderBrowser(path?: string) {
+    setFolderBrowserLoading(true);
+    setFolderBrowserError("");
+    try {
+      setFolderBrowser(await api.dirs(path));
+    } catch (e: any) {
+      setFolderBrowserError(e?.message || String(e));
+    } finally {
+      setFolderBrowserLoading(false);
+    }
+  }
+
+  function toggleFolderPicker() {
+    if (folderPickerOpen) {
+      setFolderPickerOpen(false);
+      return;
+    }
+    setFolderPickerOpen(true);
+    void loadFolderBrowser();
+  }
+
+  async function chooseFolder(path: string) {
+    try {
+      const wd = await api.addWorkdir(path);
+      selectRepo(path, wd.sessionId || "");
+      refreshWorkdirs();
+      setFolderPickerOpen(false);
+      setFolderBrowser(null);
+      setFolderBrowserError("");
+    } catch (e: any) {
+      setFolderBrowserError(e?.message || String(e));
     }
   }
 
@@ -692,6 +734,7 @@ export default function SessionVoiceClient() {
   const selectedVoiceSession = sessions.find((x) => x.id === readerSessionId);
   const contextCols =
     caps.needsRepo && caps.sessionKind !== "none" ? "sm:grid-cols-2" : "";
+  const folderParent = folderBrowser?.parent || "";
 
   return (
     <>
@@ -711,30 +754,265 @@ export default function SessionVoiceClient() {
 
       <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6">
         <Card>
+          <CardHeader>
+            <CardTitle>Conversation</CardTitle>
+            <CardAction className="max-sm:col-span-2 max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-2 max-sm:justify-self-start">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="mr-1 flex items-center gap-1.5 text-sm text-muted-foreground"
+                  data-state={statusState ?? undefined}
+                >
+                  {statusState && (
+                    <span
+                      className={`size-2 animate-pulse rounded-full ${
+                        statusState === "listening"
+                          ? "bg-emerald-500"
+                          : statusState === "speaking"
+                            ? "bg-primary"
+                            : "bg-amber-500"
+                      }`}
+                    />
+                  )}
+                  {statusText}
+                </span>
+                {saveVisible && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    title="Write the current conversation to a transcript file"
+                    onClick={() => void saveConversation()}
+                  >
+                    Save transcript
+                  </Button>
+                )}
+                {endVisible && (
+                  <Button
+                    variant={micMuted ? "secondary" : "outline"}
+                    size="sm"
+                    onClick={toggleMicMute}
+                    title={micMuted ? "Unmute microphone" : "Mute microphone"}
+                  >
+                    {micMuted ? (
+                      <MicOff className="size-4" />
+                    ) : (
+                      <Mic className="size-4" />
+                    )}
+                    {micMuted ? "Unmute" : "Mute"}
+                  </Button>
+                )}
+              </div>
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            <div
+              ref={logRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                stickBottomRef.current =
+                  el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+              }}
+              className="flex max-h-96 min-h-32 flex-col gap-2 overflow-y-auto"
+            >
+              {msgs.length === 0 && (
+                <p className="flex flex-1 items-center justify-center py-8 text-center text-sm text-muted-foreground">
+                  Nothing here yet. Start a voice chat above, or discuss a saved session
+                  below.
+                </p>
+              )}
+              {msgs.map((m) => (
+                <div
+                  key={m.id}
+                  className={`max-w-[85%] rounded-xl px-3.5 py-2 text-sm leading-normal wrap-anywhere whitespace-pre-wrap ${
+                    m.who === "You"
+                      ? "self-end bg-primary text-primary-foreground"
+                      : m.who === "Tool" || m.who === "Tools"
+                        ? "self-center px-2 py-0.5 text-center text-xs text-muted-foreground"
+                        : "self-start bg-secondary"
+                  } ${m.live ? "opacity-55" : ""}`}
+                >
+                  <span
+                    className={`mb-0.5 block text-[0.65rem] font-semibold tracking-wide uppercase ${
+                      m.who === "You"
+                        ? "text-primary-foreground/70"
+                        : "text-muted-foreground"
+                    }`}
+                  >
+                    {m.who}
+                  </span>
+                  <div className="[&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.85em] [&_li]:ml-4 [&_li]:list-disc [&_p]:mb-1 [&_pre]:my-1 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-muted [&_pre]:p-2 [&_pre]:font-mono [&_pre]:text-xs [&_ul]:my-1">
+                    <ReactMarkdown>{m.msg}</ReactMarkdown>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="mt-3 flex items-end gap-2">
+              <Button
+                className="shrink-0"
+                title={
+                  engine === "devin"
+                    ? "Talk hands-free with the Devin agent in the repo selected above"
+                    : engine === "elevenlabs"
+                      ? "Discuss the picked saved session with ElevenLabs"
+                      : "Ask the assistant model about this repo, or discuss a saved session if one is picked"
+                }
+                disabled={
+                  (engine === "assistant" &&
+                    voiceCodeBlocked &&
+                    !readerSessionId &&
+                    repoCwd !== NONE_REPO) ||
+                  (engine === "elevenlabs" && (!!eleven.blocked || !readerSessionId))
+                }
+                onClick={endVisible ? () => void onEnd() : onStart}
+                variant={endVisible ? "secondary" : "default"}
+              >
+                {endVisible
+                  ? "End"
+                  : engine === "devin" && devin.resumeOffer
+                    ? "Resume voice chat"
+                    : "Talk"}
+              </Button>
+              <Textarea
+                className="max-h-40 min-h-8 min-w-0 flex-1 py-1"
+                placeholder="type or dictate, then Enter or Send"
+                value={composerText}
+                disabled={devin.busy}
+                rows={1}
+                onChange={(e) => setComposerText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void onSend();
+                  }
+                }}
+              />
+              {devin.busy ? (
+                <Button
+                  variant="destructive"
+                  title="Cancel the in-flight Devin turn"
+                  onClick={() => void cancelDevin(shell)}
+                >
+                  Cancel turn
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  title="Send the typed or dictated text to the picked agent"
+                  onClick={() => void onSend()}
+                >
+                  Send
+                </Button>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
           <CardContent className="flex flex-col gap-4">
             {(caps.needsRepo || caps.sessionKind !== "none") && (
               <div className={`grid gap-3 ${contextCols}`}>
                 {caps.needsRepo && (
                   <div className="flex min-w-0 flex-col gap-1.5">
-                    <Label id="repo-label">Repo to work in</Label>
-                    <Select value={repoCwd} onValueChange={(v) => v && selectRepo(v)}>
-                      <SelectTrigger className="w-full" aria-labelledby="repo-label">
-                        <SelectValue placeholder="Pick a repo" />
-                      </SelectTrigger>
-                      <SelectContent position="popper" className="max-h-80">
-                        {caps.repoOptional && (
-                          <SelectItem value={NONE_REPO}>
-                            No repo (general chat)
-                          </SelectItem>
+                    <Label id="repo-label">Folder to work in</Label>
+                    <div className="flex min-w-0 gap-2">
+                      <div className="min-w-0 flex-1">
+                        <Select value={repoCwd} onValueChange={(v) => v && selectRepo(v)}>
+                          <SelectTrigger className="w-full" aria-labelledby="repo-label">
+                            <SelectValue placeholder="Pick a folder" />
+                          </SelectTrigger>
+                          <SelectContent position="popper" className="max-h-80">
+                            {caps.repoOptional && (
+                              <SelectItem value={NONE_REPO}>
+                                No repo (general chat)
+                              </SelectItem>
+                            )}
+                            {workdirs.map((d) => (
+                              <SelectItem key={d.path} value={d.path}>
+                                {d.name}
+                                {d.current ? " (this project)" : ""}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0"
+                        aria-expanded={folderPickerOpen}
+                        onClick={toggleFolderPicker}
+                      >
+                        <FolderOpen className="size-4" />
+                        {folderPickerOpen ? "Close" : "Browse"}
+                      </Button>
+                    </div>
+                    {folderPickerOpen && (
+                      <div className="mt-2 flex flex-col gap-2 rounded-md border p-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="min-w-0 truncate text-xs text-muted-foreground"
+                            title={folderBrowser?.path}
+                          >
+                            {folderBrowser?.path || "Loading folders..."}
+                          </span>
+                          <div className="flex shrink-0 gap-1">
+                            {folderParent && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={folderBrowserLoading}
+                                onClick={() => void loadFolderBrowser(folderParent)}
+                              >
+                                Up
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              disabled={!folderBrowser || folderBrowserLoading}
+                              onClick={() =>
+                                folderBrowser && void chooseFolder(folderBrowser.path)
+                              }
+                            >
+                              Use this folder
+                            </Button>
+                          </div>
+                        </div>
+                        {folderBrowserError && (
+                          <p className="text-xs text-destructive">{folderBrowserError}</p>
                         )}
-                        {workdirs.map((d) => (
-                          <SelectItem key={d.path} value={d.path}>
-                            {d.name}
-                            {d.current ? " (this project)" : ""}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                        <div className="max-h-48 overflow-y-auto">
+                          {folderBrowserLoading ? (
+                            <p className="px-2 py-1 text-xs text-muted-foreground">
+                              Loading folders...
+                            </p>
+                          ) : !folderBrowser ? null : folderBrowser.dirs.length ===
+                            0 ? (
+                            <p className="px-2 py-1 text-xs text-muted-foreground">
+                              No subfolders here.
+                            </p>
+                          ) : (
+                            folderBrowser.dirs.map((d) => (
+                              <button
+                                key={d.path}
+                                type="button"
+                                title={d.path}
+                                disabled={folderBrowserLoading}
+                                onClick={() => void loadFolderBrowser(d.path)}
+                                className="flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                              >
+                                <span className="min-w-0 truncate">{d.name}</span>
+                                <span className="shrink-0 text-xs text-muted-foreground">
+                                  {d.repo ? "repo" : "folder"}
+                                </span>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
                 {caps.sessionKind === "devin" && (
@@ -1048,171 +1326,30 @@ export default function SessionVoiceClient() {
                 </Button>
               </div>
             </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Conversation</CardTitle>
-            <CardAction className="max-sm:col-span-2 max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-2 max-sm:justify-self-start">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className="mr-1 flex items-center gap-1.5 text-sm text-muted-foreground"
-                  data-state={statusState ?? undefined}
-                >
-                  {statusState && (
-                    <span
-                      className={`size-2 animate-pulse rounded-full ${
-                        statusState === "listening"
-                          ? "bg-emerald-500"
-                          : statusState === "speaking"
-                            ? "bg-primary"
-                            : "bg-amber-500"
-                      }`}
-                    />
-                  )}
-                  {statusText}
-                </span>
-                {endVisible && (
-                  <Button
-                    variant={micMuted ? "secondary" : "outline"}
-                    size="sm"
-                    onClick={toggleMicMute}
-                    title={micMuted ? "Unmute microphone" : "Mute microphone"}
-                  >
-                    {micMuted ? (
-                      <MicOff className="size-4" />
-                    ) : (
-                      <Mic className="size-4" />
-                    )}
-                    {micMuted ? "Unmute" : "Mute"}
-                  </Button>
-                )}
+            {devin.timings.length > 0 && (
+              <div className="flex flex-col items-start gap-2 text-xs text-muted-foreground">
+                <Accordion type="single" collapsible className="w-full">
+                  <AccordionItem value="timing" className="border-b-0">
+                    <AccordionTrigger className="py-1 text-xs hover:no-underline">
+                      Recent turn timing
+                    </AccordionTrigger>
+                    <AccordionContent className="grid w-full gap-1 pb-1">
+                      {devin.timings.map((row) => (
+                        <div
+                          key={row.id}
+                          className="flex justify-between gap-4 font-mono"
+                        >
+                          <span className="min-w-0 truncate">{row.label}</span>
+                          <span>{row.ms == null ? "-" : `${row.ms} ms`}</span>
+                        </div>
+                      ))}
+                    </AccordionContent>
+                  </AccordionItem>
+                </Accordion>
               </div>
-            </CardAction>
-          </CardHeader>
-          <CardContent>
-            <div
-              ref={logRef}
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                stickBottomRef.current =
-                  el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-              }}
-              className="flex max-h-96 min-h-32 flex-col gap-2 overflow-y-auto"
-            >
-              {msgs.length === 0 && (
-                <p className="flex flex-1 items-center justify-center py-8 text-center text-sm text-muted-foreground">
-                  Nothing here yet. Start a voice chat above, or discuss a saved session
-                  below.
-                </p>
-              )}
-              {msgs.map((m) => (
-                <div
-                  key={m.id}
-                  className={`max-w-[85%] rounded-xl px-3.5 py-2 text-sm leading-normal wrap-anywhere whitespace-pre-wrap ${
-                    m.who === "You"
-                      ? "self-end bg-primary text-primary-foreground"
-                      : m.who === "Tool" || m.who === "Tools"
-                        ? "self-center px-2 py-0.5 text-center text-xs text-muted-foreground"
-                        : "self-start bg-secondary"
-                  } ${m.live ? "opacity-55" : ""}`}
-                >
-                  <span
-                    className={`mb-0.5 block text-[0.65rem] font-semibold tracking-wide uppercase ${
-                      m.who === "You"
-                        ? "text-primary-foreground/70"
-                        : "text-muted-foreground"
-                    }`}
-                  >
-                    {m.who}
-                  </span>
-                  <div className="[&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.85em] [&_li]:ml-4 [&_li]:list-disc [&_p]:mb-1 [&_pre]:my-1 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-muted [&_pre]:p-2 [&_pre]:font-mono [&_pre]:text-xs [&_ul]:my-1">
-                    <ReactMarkdown>{m.msg}</ReactMarkdown>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div className="mt-3 flex items-end gap-2">
-              <Button
-                className="shrink-0"
-                title={
-                  engine === "devin"
-                    ? "Talk hands-free with the Devin agent in the repo selected above"
-                    : engine === "elevenlabs"
-                      ? "Discuss the picked saved session with ElevenLabs"
-                      : "Ask the assistant model about this repo, or discuss a saved session if one is picked"
-                }
-                disabled={
-                  (engine === "assistant" &&
-                    voiceCodeBlocked &&
-                    !readerSessionId &&
-                    repoCwd !== NONE_REPO) ||
-                  (engine === "elevenlabs" && (!!eleven.blocked || !readerSessionId))
-                }
-                onClick={endVisible ? () => void onEnd() : onStart}
-                variant={endVisible ? "secondary" : "default"}
-              >
-                {endVisible
-                  ? "End"
-                  : engine === "devin" && devin.resumeOffer
-                    ? "Resume voice chat"
-                    : "Talk"}
-              </Button>
-              <Textarea
-                className="max-h-40 min-h-8 min-w-0 flex-1 py-1"
-                placeholder="type or dictate, then Enter or Send"
-                value={composerText}
-                disabled={devin.busy}
-                rows={1}
-                onChange={(e) => setComposerText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void onSend();
-                  }
-                }}
-              />
-              {devin.busy ? (
-                <Button
-                  variant="destructive"
-                  title="Cancel the in-flight Devin turn"
-                  onClick={() => void cancelDevin(shell)}
-                >
-                  Cancel turn
-                </Button>
-              ) : (
-                <Button
-                  variant="outline"
-                  title="Send the typed or dictated text to the picked agent"
-                  onClick={() => void onSend()}
-                >
-                  Send
-                </Button>
-              )}
-            </div>
+            )}
           </CardContent>
         </Card>
-
-        {devin.timings.length > 0 && (
-          <div className="flex flex-col items-start gap-2 px-1 text-xs text-muted-foreground">
-            <Accordion type="single" collapsible className="w-full">
-              <AccordionItem value="timing" className="border-b-0">
-                <AccordionTrigger className="py-1 text-xs hover:no-underline">
-                  Recent turn timing
-                </AccordionTrigger>
-                <AccordionContent className="grid w-full gap-1 pb-1">
-                  {devin.timings.map((row) => (
-                    <div key={row.id} className="flex justify-between gap-4 font-mono">
-                      <span className="min-w-0 truncate">{row.label}</span>
-                      <span>{row.ms == null ? "-" : `${row.ms} ms`}</span>
-                    </div>
-                  ))}
-                </AccordionContent>
-              </AccordionItem>
-            </Accordion>
-          </div>
-        )}
 
         {outbox.some((i) => i.status !== "sent") && (
           <Card size="sm">
@@ -1281,16 +1418,6 @@ export default function SessionVoiceClient() {
             ElevenLabs quota exhausted {eleven.blocked} Voice chat still works with
             browser speech below.
           </p>
-        )}
-        {saveVisible && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="self-start"
-            onClick={() => void saveConversation()}
-          >
-            Save transcript
-          </Button>
         )}
       </div>
     </>

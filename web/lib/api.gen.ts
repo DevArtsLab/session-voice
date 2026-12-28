@@ -93,6 +93,16 @@ const DevinModelSetIn = z
     value: z.string(),
   })
   .passthrough();
+const DirEntryOut = z
+  .object({ path: z.string(), name: z.string(), repo: z.boolean() })
+  .passthrough();
+const DirListOut = z
+  .object({
+    path: z.string(),
+    parent: z.union([z.string(), z.null()]),
+    dirs: z.array(DirEntryOut),
+  })
+  .passthrough();
 const WorkdirOut = z
   .object({
     path: z.string(),
@@ -103,6 +113,7 @@ const WorkdirOut = z
     sessionId: z.union([z.string(), z.null()]).optional(),
   })
   .passthrough();
+const WorkdirAddIn = z.object({ path: z.string() }).passthrough();
 const DevinConversationOut = z
   .object({
     sessionId: z.string(),
@@ -134,7 +145,9 @@ const DevinChatOut = z
   .object({
     reply: z.string(),
     model: z.union([z.string(), z.null()]).optional(),
-    timing: z.union([z.object({}).partial().passthrough(), z.null()]).optional(),
+    timing: z
+      .union([z.object({}).partial().passthrough(), z.null()])
+      .optional(),
   })
   .passthrough();
 const DevinCancelIn = z
@@ -224,7 +237,9 @@ const telegram_set_webhook_api_telegram_set_webhook_post_Body = z.union([
   z.null(),
 ]);
 const TtsIn = z.object({ text: z.string().min(1).max(4000) }).passthrough();
-const TtsVoiceOptionOut = z.object({ id: z.string(), label: z.string() }).passthrough();
+const TtsVoiceOptionOut = z
+  .object({ id: z.string(), label: z.string() })
+  .passthrough();
 const TtsVoicesOut = z
   .object({ voices: z.array(TtsVoiceOptionOut), current: z.string() })
   .passthrough();
@@ -251,7 +266,10 @@ export const schemas = {
   DevinModelOptionOut,
   DevinModelOut,
   DevinModelSetIn,
+  DirEntryOut,
+  DirListOut,
   WorkdirOut,
+  WorkdirAddIn,
   DevinConversationOut,
   DevinLoadIn,
   DevinStatusOut,
@@ -324,9 +342,32 @@ const endpoints = makeApi([
       .object({
         reply: z.string(),
         model: z.union([z.string(), z.null()]).optional(),
-        timing: z.union([z.object({}).partial().passthrough(), z.null()]).optional(),
+        timing: z
+          .union([z.object({}).partial().passthrough(), z.null()])
+          .optional(),
       })
       .passthrough(),
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/api/devin/dirs",
+    alias: "devin_dirs_api_devin_dirs_get",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "path",
+        type: "Query",
+        schema: cwd,
+      },
+    ],
+    response: DirListOut,
     errors: [
       {
         status: 422,
@@ -479,6 +520,27 @@ const endpoints = makeApi([
     alias: "devin_workdirs_api_devin_workdirs_get",
     requestFormat: "json",
     response: z.array(WorkdirOut),
+  },
+  {
+    method: "post",
+    path: "/api/devin/workdirs",
+    alias: "devin_workdir_add_api_devin_workdirs_post",
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: z.object({ path: z.string() }).passthrough(),
+      },
+    ],
+    response: WorkdirOut,
+    errors: [
+      {
+        status: 422,
+        description: `Validation Error`,
+        schema: HTTPValidationError,
+      },
+    ],
   },
   {
     method: "post",

@@ -11,6 +11,7 @@ SESSIONS_FILE = DATA_DIR / "sessions.json"
 AGENT_FILE = DATA_DIR / "agent.json"
 OUTBOX_FILE = DATA_DIR / "outbox.json"
 DEVIN_SESSIONS_FILE = DATA_DIR / "devin-sessions.json"
+DEVIN_WORKDIRS_FILE = DATA_DIR / "devin-workdirs.json"
 ELEVENLABS_LLM_FILE = DATA_DIR / "elevenlabs-llm.json"
 TTS_VOICE_FILE = DATA_DIR / "tts-voice.json"
 DEVIN_CLI_DB = Path(

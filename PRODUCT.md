@@ -26,7 +26,7 @@ adaptive
 
 - Self-contained public repository; the checkout can live anywhere.
 - Stack: FastAPI backend + vinext/Vite frontend; `web/` proxies browser calls through the backend API. Deploy: Cloudflare Worker for `web/`; the backend origin is configured through `API_ORIGIN`.
-- Repository discovery: git checkouts directly under `SESSION_VOICE_REPOS_ROOT`, defaulting to the checkout's parent directory.
+- Folder discovery: git checkouts directly under `SESSION_VOICE_REPOS_ROOT`, defaulting to the checkout's parent directory; Choose folder can add any backend directory.
 - Design system: public radix-nova corpus, neutral tokens, Geist Variable, vendored components.
 - Devin continuity: `devin acp` subprocess per repo cwd, sessions persisted in `data/devin-sessions.json` for per-repo resume.
 - Secrets: `.env.local` is untracked local configuration; nothing secret-shaped may live in the repo.
