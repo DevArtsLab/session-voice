@@ -72,7 +72,8 @@ mic -> browser SpeechRecognition
 Repository discovery:
 
 - Discovery is anchored at the installation directory (`APP_ROOT`), not the caller's shell cwd.
-- The workdirs route lists git repositories directly under `SESSION_VOICE_REPOS_ROOT` (default: `APP_ROOT.parent`) plus `APP_ROOT` itself.
+- The workdirs route lists this checkout, git checkouts under `SESSION_VOICE_REPOS_ROOT` (default: `APP_ROOT.parent`), saved session folders, and picks stored in `data/devin-workdirs.json`.
+- `GET /api/devin/dirs` lists child directories for the picker; `POST /api/devin/workdirs` registers a chosen folder.
 - Queued instructions resolve `session` as a directory name in the same root, falling back only to `OUTBOX_TARGET_CWD`.
 - Unresolved named targets fail instead of writing to the wrong repository.
 

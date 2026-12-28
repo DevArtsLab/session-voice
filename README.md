@@ -124,9 +124,10 @@ Common environment variables (full inventory: `.env.example`):
 | `OUTBOX_POLL_SECONDS`                 | Approved-instruction polling interval; default `3`.                                                                                  |
 | `WHISPER_MODEL`                       | Local faster-whisper model; default `base`.                                                                                          |
 
-Repository picker behavior:
+Folder picker behavior:
 
-- Lists git repositories directly under `SESSION_VOICE_REPOS_ROOT`, plus this checkout.
+- Lists this checkout, git checkouts under `SESSION_VOICE_REPOS_ROOT`, saved session folders, and folders added with Choose folder.
+- Choose folder browses directories on the backend host and remembers picks in `data/devin-workdirs.json`.
 - Names are sorted alphabetically.
 - Queued instructions resolve their `session` field as a repository directory name under the same root, or as a live bridge with that directory name.
 

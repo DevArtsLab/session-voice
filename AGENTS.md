@@ -44,6 +44,7 @@
 - Per-repo session continuity: `data/devin-sessions.json` maps abs cwd -> sessionId.
   - New bridges try `session/load` (works only after the session has at least one turn; empty sessions return "Session not found") then fall back to `session/new`.
   - `session/load` replays history as session/update notifications, drained harmlessly by `_prompt_turn`.
+- Folder picker: `GET /api/devin/dirs` browses backend directories; `POST /api/devin/workdirs` remembers picks in `data/devin-workdirs.json`, and `GET /api/devin/workdirs` includes them.
 - Outbox item lifecycle: `queued -> approved -> processing -> sent | failed`.
   - `queued` items never auto-deliver: a human must approve (`POST /api/outbox/{id}/approve`, the "Approve & send" button) before `_outbox_worker` dispatches.
   - `POST /api/outbox/{id}/send` is direct manual dispatch.
