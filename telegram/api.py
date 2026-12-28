@@ -11,9 +11,24 @@ from pathlib import Path
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 
-from core.models import DevinLoadIn, DevinModelSetIn, StatusOut, TelegramWebhookIn
+from core.models import (
+    DevinLoadIn,
+    DevinModelSetIn,
+    DevinStartIn,
+    StatusOut,
+    TelegramWebhookIn,
+    WorkdirAddIn,
+)
 from core.store import DATA_DIR, PERMISSION_MODE_FILE
-from devin.api import devin_model, devin_model_set, devin_session_load, devin_sessions, devin_workdirs
+from devin.api import (
+    devin_model,
+    devin_model_set,
+    devin_session_load,
+    devin_session_new,
+    devin_sessions,
+    devin_workdir_add,
+    devin_workdirs,
+)
 from devin.runtime import _devin_bridge_for
 from outbox.api import VOICE_PREFIX
 from transcribe.api import _transcribe_bytes, whisper_available
@@ -258,6 +273,7 @@ def _repo_picker(chat_id: int, page: int):
         nav.append(("next »", f"reppg:{page + 1}"))
     if nav:
         rows.append(nav)
+    rows.append([("+ Add folder", "repoadd")])
     return rows, len(dirs)
 
 
@@ -270,6 +286,16 @@ def _cmd_repo(chat_id: int, arg: str) -> None:
         rows, total = _repo_picker(chat_id, 0)
         _tg_keyboard(chat_id, f"Pick the repo to work in ({total}):", rows)
         return
+    if arg.startswith("add "):
+        try:
+            entry = devin_workdir_add(WorkdirAddIn(path=arg[4:].strip()))
+            _chat_cwd_set(chat_id, entry["path"])
+            _tg_say(chat_id, f"added and working in {entry['name']}")
+        except HTTPException as e:
+            _tg_say(chat_id, f"add failed: {_redact(e.detail)}")
+        except Exception as e:
+            _tg_say(chat_id, f"add failed: {_redact(e)}")
+        return
     pick = _pick([d["path"] for d in dirs], arg) or next(
         (d["path"] for d in dirs if arg.lower() in d["name"].lower() or arg.lower() in d["path"].lower()), None
     )
@@ -278,6 +304,19 @@ def _cmd_repo(chat_id: int, arg: str) -> None:
         return
     _chat_cwd_set(chat_id, pick)
     _tg_say(chat_id, f"working in {_dir_name(pick)}")
+
+
+def _session_new(chat_id: int, cwd: str | None) -> None:
+    if not cwd:
+        _tg_say(chat_id, "pick a repo first")
+        return
+    try:
+        out = devin_session_new(DevinStartIn(cwd=cwd))
+        _tg_say(chat_id, f"new session ready: {out['sessionId'][:8]} in {_dir_name(out['cwd'] or cwd)}")
+    except HTTPException as e:
+        _tg_say(chat_id, f"new session failed: {_redact(e.detail)}")
+    except Exception as e:
+        _tg_say(chat_id, f"new session failed: {_redact(e)}")
 
 
 def _cmd_session(chat_id: int, arg: str) -> None:
@@ -297,7 +336,11 @@ def _cmd_session(chat_id: int, arg: str) -> None:
             [((s["title"] or s["sessionId"])[:40], f"sess:{s["sessionId"]}")]
             for s in items
         ]
+        rows.insert(0, [("+ New session", "sessnew")])
         _tg_keyboard(chat_id, f"Sessions in {_dir_name(cwd)}:", rows)
+        return
+    if arg == "new":
+        _session_new(chat_id, cwd)
         return
     pick = _pick([s["sessionId"] for s in items], arg)
     if not pick:
@@ -449,6 +492,7 @@ def _telegram_callback(chat_id: int, message_id: int | None, data: str) -> None:
                     _tg_edit(chat_id, message_id, f"No Devin sessions found for {_dir_name(cwd0)}." if cwd0 else "Pick a repo first.", [[("Repos", "menu:repo")]])
                 else:
                     rows = [[((s["title"] or s["sessionId"])[:40], f"sess:{s['sessionId']}")] for s in items0]
+                    rows.insert(0, [("+ New session", "sessnew")])
                     _tg_edit(chat_id, message_id, f"Sessions in {_dir_name(cwd0)}:", rows)
             elif val == "model":
                 try:
@@ -477,6 +521,32 @@ def _telegram_callback(chat_id: int, message_id: int | None, data: str) -> None:
             else:
                 rows, total = _repo_picker(chat_id, 0)
                 _tg_edit(chat_id, message_id, f"Pick the repo to work in ({total}):", rows)
+            return
+        if kind == "repoadd":
+            _tg_edit(
+                chat_id,
+                message_id,
+                "Send me the full path of the folder to add, like:\nrepo add /path/to/your-repo",
+                [[("« back", "menu:repo")]],
+            )
+            return
+        if kind == "sessnew":
+            cwd0 = _cwd_for(chat_id)
+            if not cwd0:
+                _tg_edit(chat_id, message_id, "Pick a repo first.", [[("Repos", "menu:repo")]])
+                return
+            try:
+                out = devin_session_new(DevinStartIn(cwd=cwd0))
+                _tg_edit(
+                    chat_id,
+                    message_id,
+                    f"New session ready: {out['sessionId'][:8]} in {_dir_name(out['cwd'] or cwd0)}.",
+                    [[("Status", "menu:status")]],
+                )
+            except HTTPException as e:
+                _tg_edit(chat_id, message_id, f"New session failed: {_redact(e.detail)}")
+            except Exception as e:
+                _tg_edit(chat_id, message_id, f"New session failed: {_redact(e)}")
             return
         if kind == "sess":
             cwd = _cwd_for(chat_id)
