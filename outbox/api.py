@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from core.models import InstructionIn, OutboxItem, OutboxSendIn, OutboxSendOut
 from core.store import OUTBOX_FILE, _repos_root, read_json, write_json
 from devin.bridge import AcpError
-from devin.runtime import _bridges_lock, _devin_bridge_for, _devin_bridges
+from devin.runtime import _bridges_lock, _devin_bridge_for, _devin_bridges, _devin_remember
 
 router = APIRouter()
 
@@ -121,6 +121,7 @@ def _outbox_deliver(item: dict) -> None:
     try:
         bridge = _devin_bridge_for(_outbox_target(item))
         r = bridge.prompt(VOICE_PREFIX + item["instruction"])
+        _devin_remember(bridge)
     except HTTPException as e:
         _outbox_update(item["id"], status="failed", error=str(e.detail)[:300])
         return
@@ -171,6 +172,7 @@ def outbox_send(item_id: str, body: OutboxSendIn):
     try:
         bridge = _devin_bridge_for(body.cwd or _outbox_target(item))
         r = bridge.prompt(VOICE_PREFIX + item["instruction"])
+        _devin_remember(bridge)
     except HTTPException as e:
         _outbox_update(item_id, status="failed", error=str(e.detail)[:300])
         raise
