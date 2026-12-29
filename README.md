@@ -168,6 +168,20 @@ launchctl disable gui/$(id -u)/local.session-voice-tunnel
 - Local UI: http://localhost:4180.
 - `:8000`: API-only.
 
+Reset to a fresh checkout:
+
+```sh
+scripts/launchd.sh stop
+git clean -fdx -e data/ -e notes/ -e transcripts/ -e .env.local -e .impeccable/
+scripts/bootstrap.sh
+scripts/launchd.sh install
+```
+
+- Stop first: running services hold files open inside `.venv/` and `web/node_modules/`, so a clean under live processes leaves invalid directory husks that break `uv sync`.
+- `stop` unloads services, so bring-up is `install`; `restart` only works on loaded services.
+- `-e` flags preserve runtime state and local config; drop `-e .impeccable/` only when the design screenshots are disposable.
+- `bootstrap.sh` clears `VIRTUAL_ENV`/`UV_PYTHON` before `uv sync`, so a stale shell activation cannot steer interpreter selection; `requires-python` bounds the result to 3.12 or 3.13.
+
 ## LAN access
 
 - `scripts/serve-lan.sh`: binds `0.0.0.0`.
