@@ -5,7 +5,7 @@ import { cloudflare } from "@cloudflare/vite-plugin";
 
 export default defineConfig({
   resolve: {
-    alias: { "@": path.resolve(__dirname, "./") },
+    alias: { "@": path.resolve(import.meta.dirname, "./") },
   },
   plugins: [
     vinext(),
@@ -16,6 +16,9 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    chunkSizeWarningLimit: 800,
+  },
   server: {
     proxy: {
       "/api": process.env.SESSION_VOICE_API_ORIGIN ?? "http://localhost:8000",
