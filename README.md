@@ -182,6 +182,21 @@ scripts/launchd.sh install
 - `-e` flags preserve runtime state and local config; drop `-e .impeccable/` only when the design screenshots are disposable.
 - `bootstrap.sh` clears `VIRTUAL_ENV`/`UV_PYTHON` before `uv sync`, so a stale shell activation cannot steer interpreter selection; `requires-python` bounds the result to 3.12 or 3.13.
 
+Detailed refresh procedure:
+
+```bash
+scripts/launchd.sh stop
+mise deactivate
+git clean -fdx -e data/ -e notes/ -e transcripts/ -e .env.local -e .impeccable/
+rm -rf .venv web/node_modules
+uv sync
+eval "$(mise activate zsh)"
+(cd web && corepack pnpm install)
+scripts/launchd.sh install
+curl -s --retry 5 --retry-connrefused --retry-delay 1 localhost:8000/api/sessions
+make check
+```
+
 ## LAN access
 
 - `scripts/serve-lan.sh`: binds `0.0.0.0`.
