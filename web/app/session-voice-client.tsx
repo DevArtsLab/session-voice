@@ -719,7 +719,8 @@ export default function SessionVoiceClient() {
     micMutedRef.current = false;
     setMicMuted(false);
     setEndVisible(false);
-    if (!convSavedRef.current) await saveConversation();
+    if (!convSavedRef.current && engineFor(provider) !== "devin")
+      await saveConversation();
     else setStatus("Ended");
     convTrackRef.current = false;
     setSaveVisible(false);
