@@ -19,6 +19,7 @@ else
 fi
 
 if command -v uv >/dev/null 2>&1; then
+  # NOSONAR shell:S8541: uv.lock pins hashes; --no-build fails on macOS x86 cryptography.
   (cd "$REPO" && env -u VIRTUAL_ENV -u UV_PYTHON uv sync)
   echo "venv ready -> $REPO/.venv"
 else

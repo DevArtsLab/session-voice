@@ -3,7 +3,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -33,6 +32,7 @@ from devin.api import (
 from devin.runtime import _devin_bridge_for, _devin_bridge_release, _devin_remember
 from outbox.api import VOICE_PREFIX
 from transcribe.api import _transcribe_bytes, whisper_available
+from tts.piper import piper_command
 
 router = APIRouter()
 
@@ -136,14 +136,15 @@ PIPER_MODEL = os.path.expanduser(os.getenv("PIPER_MODEL", "~/.local/share/piper/
 def _tg_voice(chat_id: int, text: str) -> None:
     if not TELEGRAM_VOICE or not TELEGRAM_TOKEN:
         return
-    if not (os.path.exists(PIPER_MODEL) and shutil.which("ffmpeg")):
+    command = piper_command()
+    if not command or not (os.path.exists(PIPER_MODEL) and shutil.which("ffmpeg")):
         return
     snippet = text[:_VOICE_MAX_CHARS]
     with tempfile.TemporaryDirectory() as d:
         wav = Path(d) / "reply.wav"
         ogg = Path(d) / "reply.ogg"
         subprocess.run(
-            [sys.executable, "-m", "piper", "--model", PIPER_MODEL, "--output_file", str(wav)],
+            [*command, "--model", PIPER_MODEL, "--output_file", str(wav)],
             input=snippet.encode(),
             check=True,
             timeout=120,
