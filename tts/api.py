@@ -1,7 +1,5 @@
-import importlib.util
 import os
 import subprocess
-import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -12,13 +10,12 @@ from pydantic import BaseModel, Field
 
 from core.models import StatusOut, TtsVoiceIn, TtsVoiceOut, TtsVoicesOut
 from core.store import TTS_VOICE_FILE, read_json, write_json
+from tts.piper import piper_command
 
 router = APIRouter()
 
-# Local neural TTS via Piper (same engine the Telegram voice path uses).
-# piper-tts must be installed and PIPER_MODEL must point at a .onnx voice;
-# the model file is used as-is, no lazy load needed since each call is a
-# subprocess. TTS_PIPER=0 disables the endpoint entirely.
+# Local neural TTS through a user-installed Piper binary or Python module.
+# PIPER_MODEL must point at a .onnx voice; TTS_PIPER=0 disables the endpoint.
 PIPER_MODEL = os.path.expanduser(os.getenv("PIPER_MODEL", "~/.local/share/piper/en_US-lessac-medium.onnx"))
 PIPER_NAME = Path(PIPER_MODEL).name.removesuffix(".onnx")
 PIPER_DIR = Path(PIPER_MODEL).parent
@@ -58,11 +55,7 @@ class TtsIn(BaseModel):
 
 
 def piper_available() -> bool:
-    return (
-        os.environ.get("TTS_PIPER", "1") != "0"
-        and importlib.util.find_spec("piper") is not None
-        and len(installed_voices()) > 0
-    )
+    return os.environ.get("TTS_PIPER", "1") != "0" and piper_command() is not None and len(installed_voices()) > 0
 
 
 @router.get("/api/tts/providers")
@@ -90,15 +83,16 @@ def tts(body: TtsIn):
     text = body.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="empty text")
+    command = piper_command()
+    if command is None:
+        raise HTTPException(status_code=503, detail="piper tts unavailable")
     with tempfile.TemporaryDirectory() as d:
         wav = Path(d) / "speech.wav"
         try:
             with _synth_lock:
                 subprocess.run(
                     [
-                        sys.executable,
-                        "-m",
-                        "piper",
+                        *command,
                         "--model",
                         str(voice_path(current_voice())),
                         "--output_file",

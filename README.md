@@ -102,6 +102,10 @@ scripts/bootstrap.sh
 - Creates `.venv`, installs Python dependencies, installs web dependencies, and installs Ruff pre-commit hooks when the local git hook path allows it.
 - Add keys to `.env.local`; never commit it.
 
+Optional Piper TTS is not installed by default because the `piper-tts` Python package declares GPL-3.0-or-later.
+To opt in locally, install a Piper binary so `piper` is on `PATH`, or run `uv pip install piper-tts` inside `.venv`, then set `PIPER_MODEL` to a local `.onnx` voice.
+The app uses browser speech when Piper is unavailable.
+
 ElevenLabs setup:
 
 ```sh
@@ -127,6 +131,8 @@ Common environment variables (full inventory: `.env.example`):
 | `WHISPER_MODEL`                       | Local faster-whisper model; default `base`.                                                                                          |
 | `TRANSCRIBE_MAX_UPLOAD_BYTES`         | Local transcription upload cap; default 25 MB.                                                                                       |
 | `TRANSCRIBE_MAX_AUDIO_SECONDS`        | Local transcription duration cap; default `600`.                                                                                     |
+| `PIPER_MODEL`                         | Optional local Piper `.onnx` voice path.                                                                                             |
+| `TTS_PIPER`                           | Set `0` to disable server-side Piper TTS.                                                                                            |
 
 Folder picker behavior:
 
