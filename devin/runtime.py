@@ -56,7 +56,8 @@ def _devin_bridge_for(cwd: str | None) -> AcpBridge:
                 if not resumed:
                     bridge.new_session()
                 bridge.resumed = resumed
-                _devin_remember(bridge)
+                if resumed:
+                    _devin_remember(bridge)
             except (AcpError, OSError) as e:
                 if bridge is not None:
                     bridge.close()

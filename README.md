@@ -124,9 +124,10 @@ Common environment variables (full inventory: `.env.example`):
 | `OUTBOX_POLL_SECONDS`                 | Approved-instruction polling interval; default `3`.                                                                                  |
 | `WHISPER_MODEL`                       | Local faster-whisper model; default `base`.                                                                                          |
 
-Repository picker behavior:
+Folder picker behavior:
 
-- Lists git repositories directly under `SESSION_VOICE_REPOS_ROOT`, plus this checkout.
+- Lists this checkout, git checkouts under `SESSION_VOICE_REPOS_ROOT`, saved session folders, and folders added with Choose folder.
+- Choose folder browses directories on the backend host and remembers picks in `data/devin-workdirs.json`.
 - Names are sorted alphabetically.
 - Queued instructions resolve their `session` field as a repository directory name under the same root, or as a live bridge with that directory name.
 
@@ -166,6 +167,35 @@ launchctl disable gui/$(id -u)/local.session-voice-tunnel
 - Re-enable: same commands with `enable` instead of `disable`, then `scripts/launchd.sh install`.
 - Local UI: http://localhost:4180.
 - `:8000`: API-only.
+
+Reset to a fresh checkout:
+
+```sh
+scripts/launchd.sh stop
+git clean -fdx -e data/ -e notes/ -e transcripts/ -e .env.local -e .impeccable/
+scripts/bootstrap.sh
+scripts/launchd.sh install
+```
+
+- Stop first: running services hold files open inside `.venv/` and `web/node_modules/`, so a clean under live processes leaves invalid directory husks that break `uv sync`.
+- `stop` unloads services, so bring-up is `install`; `restart` only works on loaded services.
+- `-e` flags preserve runtime state and local config; drop `-e .impeccable/` only when the design screenshots are disposable.
+- `bootstrap.sh` clears `VIRTUAL_ENV`/`UV_PYTHON` before `uv sync`, so a stale shell activation cannot steer interpreter selection; `requires-python` bounds the result to 3.12 or 3.13.
+
+Detailed refresh procedure:
+
+```bash
+scripts/launchd.sh stop
+mise deactivate
+git clean -fdx -e data/ -e notes/ -e transcripts/ -e .env.local -e .impeccable/
+rm -rf .venv web/node_modules
+uv sync
+eval "$(mise activate zsh)"
+(cd web && corepack pnpm install)
+scripts/launchd.sh install
+curl -s --retry 5 --retry-connrefused --retry-delay 1 localhost:8000/api/sessions
+make check
+```
 
 ## LAN access
 

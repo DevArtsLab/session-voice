@@ -1,4 +1,5 @@
 import hmac
+import json
 import os
 import shutil
 import subprocess
@@ -10,9 +11,25 @@ from pathlib import Path
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 
-from core.models import StatusOut, TelegramWebhookIn
+from core.models import (
+    DevinLoadIn,
+    DevinModelSetIn,
+    DevinStartIn,
+    StatusOut,
+    TelegramWebhookIn,
+    WorkdirAddIn,
+)
 from core.store import DATA_DIR, PERMISSION_MODE_FILE
-from devin.runtime import _devin_bridge_for
+from devin.api import (
+    devin_model,
+    devin_model_set,
+    devin_session_load,
+    devin_session_new,
+    devin_sessions,
+    devin_workdir_add,
+    devin_workdirs,
+)
+from devin.runtime import _devin_bridge_for, _devin_remember
 from outbox.api import VOICE_PREFIX
 from transcribe.api import _transcribe_bytes, whisper_available
 
@@ -23,6 +40,33 @@ TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 TELEGRAM_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET")
 TELEGRAM_CHATS = {int(x) for x in os.getenv("TELEGRAM_CHAT_IDS", "").split(",") if x.strip()}
 TELEGRAM_CWD = os.getenv("TELEGRAM_CWD")
+
+_CHAT_CWD_FILE = DATA_DIR / "telegram-cwd.json"
+
+
+def _chat_cwd_all() -> dict:
+    try:
+        return json.loads(_CHAT_CWD_FILE.read_text())
+    except Exception:
+        return {}
+
+
+def _chat_cwd_get(chat_id: int) -> str | None:
+    return _chat_cwd_all().get(str(chat_id))
+
+
+def _chat_cwd_set(chat_id: int, cwd: str) -> None:
+    all_cwds = _chat_cwd_all()
+    all_cwds[str(chat_id)] = cwd
+    try:
+        DATA_DIR.mkdir(exist_ok=True)
+        _CHAT_CWD_FILE.write_text(json.dumps(all_cwds))
+    except Exception:
+        pass
+
+
+def _cwd_for(chat_id: int) -> str | None:
+    return _chat_cwd_get(chat_id) or TELEGRAM_CWD
 
 
 def _tg(method: str, **payload) -> dict:
@@ -39,7 +83,35 @@ def _tg(method: str, **payload) -> dict:
 
 def _tg_say(chat_id: int, text: str) -> None:
     for i in range(0, max(len(text), 1), 3800):
-        _tg("sendMessage", chat_id=chat_id, text=text[i : i + 3800] or "…")
+        _tg("sendMessage", chat_id=chat_id, text=text[i : i + 3800] or "...")
+
+
+def _tg_keyboard(chat_id: int, text: str, buttons: list[list[tuple[str, str]]]) -> None:
+    """Send a message with inline buttons; buttons are (label, callback_data) rows."""
+    kb = [[{"text": label, "callback_data": cb} for label, cb in row] for row in buttons]
+    _tg("sendMessage", chat_id=chat_id, text=text, reply_markup={"inline_keyboard": kb})
+
+
+def _tg_edit(chat_id: int, message_id: int | None, text: str, buttons=None) -> None:
+    """Edit a picker message in place; falls back to a new message."""
+    kb = (
+        {"inline_keyboard": [[{"text": label, "callback_data": cb} for label, cb in row] for row in buttons]}
+        if buttons is not None
+        else {"inline_keyboard": []}
+    )
+    if message_id is None:
+        _tg_keyboard(chat_id, text, buttons or [])
+        return
+    try:
+        _tg(
+            "editMessageText",
+            chat_id=chat_id,
+            message_id=message_id,
+            text=text,
+            reply_markup=kb,
+        )
+    except Exception:
+        _tg_say(chat_id, text)
 
 
 def _tg_upload(method: str, field: str, path: Path, **payload) -> dict:
@@ -163,6 +235,366 @@ _MODE_COMMANDS = {
 }
 
 
+def _pick(items, arg: str):
+    """Resolve a 1-based index, exact match or substring pick; None if no match."""
+    arg = arg.strip()
+    if not arg:
+        return None
+    if arg.isdigit() and 1 <= int(arg) <= len(items):
+        return items[int(arg) - 1]
+    low = arg.lower()
+    exact = [x for x in items if low in (str(x).lower(),)]
+    if exact:
+        return exact[0]
+    return None
+
+
+def _dir_name(path: str) -> str:
+    return Path(path).name or path
+
+
+_PAGE = 12
+
+
+def _repo_picker(chat_id: int, page: int):
+    """One page of repo buttons for this chat plus prev/next navigation."""
+    dirs = devin_workdirs()
+    cwd = _cwd_for(chat_id)
+    start = page * _PAGE
+    chunk = dirs[start : start + _PAGE]
+    rows = [
+        [(d["name"] + (" - current" if d["path"] == cwd else ""), f"repo:{start + i + 1}")] for i, d in enumerate(chunk)
+    ]
+    nav = []
+    if start > 0:
+        nav.append(("< prev", f"reppg:{page - 1}"))
+    if start + _PAGE < len(dirs):
+        nav.append(("next >", f"reppg:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    rows.append([("+ Add folder", "repoadd")])
+    return rows, len(dirs)
+
+
+def _cmd_repo(chat_id: int, arg: str) -> bool:
+    dirs = devin_workdirs()
+    if not arg:
+        if not dirs:
+            _tg_say(chat_id, "no repos known - add one in the web app first")
+            return True
+        rows, total = _repo_picker(chat_id, 0)
+        _tg_keyboard(chat_id, f"Pick the repo to work in ({total}):", rows)
+        return True
+    if arg[:4].lower() == "add ":
+        try:
+            entry = devin_workdir_add(WorkdirAddIn(path=arg[4:].strip()))
+            _chat_cwd_set(chat_id, entry["path"])
+            _tg_say(chat_id, f"added and working in {entry['name']}")
+        except HTTPException as e:
+            _tg_say(chat_id, f"add failed: {_redact(e.detail)}")
+        except Exception as e:
+            _tg_say(chat_id, f"add failed: {_redact(e)}")
+        return True
+    pick = _pick([d["path"] for d in dirs], arg) or next(
+        (d["path"] for d in dirs if arg.lower() in d["name"].lower() or arg.lower() in d["path"].lower()), None
+    )
+    if not pick:
+        return False
+    _chat_cwd_set(chat_id, pick)
+    _tg_say(chat_id, f"working in {_dir_name(pick)}")
+    return True
+
+
+def _session_new(chat_id: int, cwd: str | None) -> None:
+    if not cwd:
+        _tg_say(chat_id, "pick a repo first")
+        return
+    try:
+        out = devin_session_new(DevinStartIn(cwd=cwd))
+        _tg_say(chat_id, f"new session ready: {out['sessionId'][:8]} in {_dir_name(out['cwd'] or cwd)}")
+    except HTTPException as e:
+        _tg_say(chat_id, f"new session failed: {_redact(e.detail)}")
+    except Exception as e:
+        _tg_say(chat_id, f"new session failed: {_redact(e)}")
+
+
+def _cmd_session(chat_id: int, arg: str) -> bool:
+    cwd = _cwd_for(chat_id)
+    if not cwd:
+        _tg_say(chat_id, "pick a repo first: repo <n>")
+        return True
+    try:
+        items = devin_sessions(cwd, limit=10)
+    except Exception:
+        items = []
+    if not arg:
+        if not items:
+            _tg_say(chat_id, f"no Devin sessions found for {_dir_name(cwd)}")
+            return True
+        rows = [[((s["title"] or s["sessionId"])[:40], f"sess:{s['sessionId']}")] for s in items]
+        rows.insert(0, [("+ New session", "sessnew")])
+        _tg_keyboard(chat_id, f"Sessions in {_dir_name(cwd)}:", rows)
+        return True
+    if arg.lower() == "new":
+        _session_new(chat_id, cwd)
+        return True
+    pick = _pick([s["sessionId"] for s in items], arg)
+    if not pick:
+        return False
+    try:
+        out = devin_session_load(DevinLoadIn(sessionId=pick, cwd=cwd))
+        _tg_say(chat_id, f"session ready: {out['sessionId'][:8]} in {_dir_name(out['cwd'] or cwd)}")
+    except HTTPException as e:
+        _tg_say(chat_id, f"session load failed: {_redact(e.detail)}")
+    except Exception as e:
+        _tg_say(chat_id, f"session load failed: {_redact(e)}")
+    return True
+
+
+def _model_picker(chat_id: int, page: int):
+    """One page of model buttons plus prev/next navigation."""
+    cwd = _cwd_for(chat_id)
+    info = devin_model(cwd)
+    options = info.get("options") or []
+    start = page * _PAGE
+    chunk = options[start : start + _PAGE]
+    rows = [
+        [
+            (
+                f"{o['name']}" + (" - current" if o["value"] == info.get("current") else ""),
+                f"model:{start + i + 1}",
+            )
+        ]
+        for i, o in enumerate(chunk)
+    ]
+    nav = []
+    if start > 0:
+        nav.append(("< prev", f"modpg:{page - 1}"))
+    if start + _PAGE < len(options):
+        nav.append(("next >", f"modpg:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    return rows, len(options), cwd
+
+
+def _cmd_model(chat_id: int, arg: str) -> bool:
+    cwd = _cwd_for(chat_id)
+    if not cwd:
+        _tg_say(chat_id, "pick a repo first: repo <n>")
+        return True
+    try:
+        info = devin_model(cwd)
+    except Exception as e:
+        _tg_say(chat_id, f"model info failed: {_redact(e)}")
+        return True
+    options = info.get("options") or []
+    if not arg:
+        cur = info.get("current") or info.get("name") or "?"
+        if not options:
+            _tg_say(chat_id, f"model: {cur} (no options listed yet - start a session first)")
+            return True
+        rows, total, _ = _model_picker(chat_id, 0)
+        _tg_keyboard(chat_id, f"Models for {_dir_name(cwd)} ({total}):", rows)
+        return True
+    pick = _pick([o["value"] for o in options], arg) or next(
+        (o["value"] for o in options if arg.lower() in o["name"].lower() or arg.lower() in o["value"].lower()), None
+    )
+    if not pick:
+        return False
+    try:
+        devin_model_set(DevinModelSetIn(cwd=cwd, value=pick))
+        _tg_say(chat_id, f"model set: {pick}")
+    except HTTPException as e:
+        _tg_say(chat_id, f"model change failed: {_redact(e.detail)}")
+    except Exception as e:
+        _tg_say(chat_id, f"model change failed: {_redact(e)}")
+    return True
+
+
+def _cmd_status(chat_id: int) -> None:
+    cwd = _cwd_for(chat_id)
+    lines = [f"repo: {_dir_name(cwd) if cwd else '(none)'}"]
+    if cwd:
+        try:
+            info = devin_model(cwd)
+            lines.append(f"model: {info.get('current') or info.get('name') or '?'}")
+        except Exception:
+            pass
+        try:
+            b = _devin_bridge_for(cwd)
+            lines.append(f"session: {(b.session_id or 'new')[:12]}")
+        except Exception:
+            pass
+    _tg_say(chat_id, "\n".join(lines))
+
+
+def _cmd_help(chat_id: int) -> None:
+    _tg_keyboard(
+        chat_id,
+        "Pick what to manage - anything else you send goes to Devin in the current repo:",
+        [
+            [("Repo", "menu:repo"), ("Session", "menu:sess")],
+            [("Model", "menu:model"), ("Status", "menu:status")],
+        ],
+    )
+
+
+_COMMANDS = {
+    "repo": _cmd_repo,
+    "repos": _cmd_repo,
+    "folder": _cmd_repo,
+    "session": _cmd_session,
+    "sessions": _cmd_session,
+    "model": _cmd_model,
+    "models": _cmd_model,
+}
+
+
+def _telegram_command(chat_id: int, text: str) -> bool:
+    """Handle picker commands; returns True when the message was a command."""
+    low = text.lower()
+    if low in ("help", "commands", "menu", "start"):
+        _cmd_help(chat_id)
+        return True
+    if low == "status":
+        _cmd_status(chat_id)
+        return True
+    first, _, rest = text.partition(" ")
+    first = first.lower()
+    # natural phrasing: "use repo 2", "switch to model 3" handled loosely
+    if first in ("use", "switch", "work") and rest:
+        noun, _, arg = rest.partition(" ")
+        if noun.lower() not in _COMMANDS:
+            noun, _, arg = arg.partition(" ")
+        first, rest = noun.lower(), arg
+    fn = _COMMANDS.get(first)
+    if not fn:
+        return False
+    # Unresolved args fall through so prompts like "session the login bug" reach Devin.
+    return fn(chat_id, rest)
+
+
+def _telegram_callback(chat_id: int, message_id: int | None, data: str) -> None:
+    """Button taps from inline keyboards; the picker message updates in place."""
+    kind, _, val = data.partition(":")
+    try:
+        if kind == "noop":
+            return
+        if kind == "menu":
+            if val == "repo":
+                rows, total = _repo_picker(chat_id, 0)
+                _tg_edit(chat_id, message_id, f"Pick the repo to work in ({total}):", rows)
+            elif val == "sess":
+                cwd0 = _cwd_for(chat_id)
+                items0 = devin_sessions(cwd0, limit=10) if cwd0 else []
+                if not items0:
+                    _tg_edit(
+                        chat_id,
+                        message_id,
+                        f"No Devin sessions found for {_dir_name(cwd0)}." if cwd0 else "Pick a repo first.",
+                        [[("Repos", "menu:repo")]],
+                    )
+                else:
+                    rows = [[((s["title"] or s["sessionId"])[:40], f"sess:{s['sessionId']}")] for s in items0]
+                    rows.insert(0, [("+ New session", "sessnew")])
+                    _tg_edit(chat_id, message_id, f"Sessions in {_dir_name(cwd0)}:", rows)
+            elif val == "model":
+                try:
+                    rows, total, cwd0 = _model_picker(chat_id, 0)
+                    _tg_edit(chat_id, message_id, f"Models for {_dir_name(cwd0)} ({total}):", rows)
+                except Exception as e:
+                    _tg_edit(chat_id, message_id, f"Failed: {_redact(e)}")
+            elif val == "status":
+                _cmd_status(chat_id)
+            return
+        if kind == "reppg":
+            rows, total = _repo_picker(chat_id, int(val) if val.isdigit() else 0)
+            _tg_edit(chat_id, message_id, f"Pick the repo to work in ({total}):", rows)
+            return
+        if kind == "repo":
+            dirs = devin_workdirs()
+            if val.isdigit() and 1 <= int(val) <= len(dirs):
+                pick = dirs[int(val) - 1]["path"]
+                _chat_cwd_set(chat_id, pick)
+                _tg_edit(
+                    chat_id,
+                    message_id,
+                    f"Working in {_dir_name(pick)} - anything you send now goes to Devin there.",
+                    [[("Sessions", "menu:sess"), ("Model", "menu:model"), ("Status", "menu:status")]],
+                )
+            else:
+                rows, total = _repo_picker(chat_id, 0)
+                _tg_edit(chat_id, message_id, f"Pick the repo to work in ({total}):", rows)
+            return
+        if kind == "repoadd":
+            _tg_edit(
+                chat_id,
+                message_id,
+                "Send me the full path of the folder to add, like:\nrepo add /path/to/your-repo",
+                [[("< back", "menu:repo")]],
+            )
+            return
+        if kind == "sessnew":
+            cwd0 = _cwd_for(chat_id)
+            if not cwd0:
+                _tg_edit(chat_id, message_id, "Pick a repo first.", [[("Repos", "menu:repo")]])
+                return
+            try:
+                out = devin_session_new(DevinStartIn(cwd=cwd0))
+                _tg_edit(
+                    chat_id,
+                    message_id,
+                    f"New session ready: {out['sessionId'][:8]} in {_dir_name(out['cwd'] or cwd0)}.",
+                    [[("Status", "menu:status")]],
+                )
+            except HTTPException as e:
+                _tg_edit(chat_id, message_id, f"New session failed: {_redact(e.detail)}")
+            except Exception as e:
+                _tg_edit(chat_id, message_id, f"New session failed: {_redact(e)}")
+            return
+        if kind == "sess":
+            cwd = _cwd_for(chat_id)
+            if not cwd:
+                _tg_edit(chat_id, message_id, "Pick a repo first.", [[("Repos", "menu:repo")]])
+                return
+            out = devin_session_load(DevinLoadIn(sessionId=val, cwd=cwd))
+            _tg_edit(
+                chat_id,
+                message_id,
+                f"Session ready: {out['sessionId'][:8]} in {_dir_name(out['cwd'] or cwd)}.",
+            )
+            return
+        if kind == "modpg":
+            try:
+                rows, total, cwd = _model_picker(chat_id, int(val) if val.isdigit() else 0)
+            except Exception as e:
+                _tg_edit(chat_id, message_id, f"Failed: {_redact(e)}")
+                return
+            _tg_edit(chat_id, message_id, f"Models for {_dir_name(cwd)} ({total}):", rows)
+            return
+        if kind == "model":
+            cwd = _cwd_for(chat_id)
+            if not cwd:
+                _tg_edit(chat_id, message_id, "Pick a repo first.", [[("Repos", "menu:repo")]])
+                return
+            opts = devin_model(cwd).get("options") or []
+            if val.isdigit() and 1 <= int(val) <= len(opts):
+                pick = opts[int(val) - 1]
+                devin_model_set(DevinModelSetIn(cwd=cwd, value=pick["value"]))
+                _tg_edit(chat_id, message_id, f"Model set: {pick['name']}.")
+            else:
+                try:
+                    rows, total, cwd2 = _model_picker(chat_id, 0)
+                    _tg_edit(chat_id, message_id, f"Models for {_dir_name(cwd2)} ({total}):", rows)
+                except Exception as e:
+                    _tg_edit(chat_id, message_id, f"Failed: {_redact(e)}")
+            return
+    except HTTPException as e:
+        _tg_edit(chat_id, message_id, f"Failed: {_redact(e.detail)}")
+    except Exception as e:
+        _tg_edit(chat_id, message_id, f"Failed: {_redact(e)}")
+
+
 def _telegram_handle(chat_id: int, msg: dict) -> None:
     try:
         text = (msg.get("text") or msg.get("caption") or "").strip()
@@ -189,9 +621,11 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
                 return
             _tg_say(chat_id, "a permission question is waiting - say yes or no")
             return
+        if _telegram_command(chat_id, text.strip().strip(".!,")):
+            return
         cmd = low.replace("-", " ")
         if cmd in _MODE_COMMANDS:
-            b = _devin_bridge_for(TELEGRAM_CWD)
+            b = _devin_bridge_for(_cwd_for(chat_id))
             b.permission_mode = _MODE_COMMANDS[cmd]
             b.permission_hook = _perm_hook
             try:
@@ -201,9 +635,10 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
                 pass
             _tg_say(chat_id, f"permission mode: {_MODE_COMMANDS[cmd]}")
             return
-        bridge = _devin_bridge_for(TELEGRAM_CWD)
+        bridge = _devin_bridge_for(_cwd_for(chat_id))
         _perm_mode_apply(bridge)
         reply = bridge.prompt(VOICE_PREFIX + text).get("reply", "").strip() or "(no reply)"
+        _devin_remember(bridge)
         try:
             _tg_voice(chat_id, reply)
         except Exception as ve:
@@ -227,6 +662,17 @@ async def telegram_webhook(request: Request):
     ):
         raise HTTPException(status_code=403, detail="forbidden")
     update = await request.json()
+    cb = update.get("callback_query")
+    if cb:
+        chat_id = ((cb.get("message") or {}).get("chat") or {}).get("id")
+        if chat_id in TELEGRAM_CHATS:
+            try:
+                _tg("answerCallbackQuery", callback_query_id=cb["id"])
+            except Exception:
+                pass
+            mid = (cb.get("message") or {}).get("message_id")
+            threading.Thread(target=_telegram_callback, args=(chat_id, mid, cb.get("data") or ""), daemon=True).start()
+        return {"status": "ok"}
     msg = update.get("message") or {}
     chat_id = (msg.get("chat") or {}).get("id")
     if chat_id not in TELEGRAM_CHATS:
@@ -249,6 +695,6 @@ def telegram_set_webhook(body: TelegramWebhookIn | None = None):
         "setWebhook",
         url=f"{base.rstrip('/')}/api/telegram/webhook",
         secret_token=TELEGRAM_SECRET,
-        allowed_updates=["message"],
+        allowed_updates=["message", "callback_query"],
     )
     return {"status": "ok" if r.get("ok") else r.get("description", "failed")}

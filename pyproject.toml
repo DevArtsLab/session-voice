@@ -14,7 +14,7 @@ ignore = ["E501"]
 name = "session-voice"
 version = "0.1.0"
 description = "Voice companion for long sessions: FastAPI backend, ElevenLabs ConvAI + Scribe STT, devin acp bridge"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.14"
 dependencies = [
     "fastapi",
     "uvicorn[standard]",

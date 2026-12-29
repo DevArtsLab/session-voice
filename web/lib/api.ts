@@ -7,6 +7,7 @@ import { schemas } from "@/lib/api.gen";
 export const SessionSchema = schemas.SessionOut;
 export const ProviderSchema = schemas.ProviderOut;
 export const WorkdirSchema = schemas.WorkdirOut;
+export const DirListSchema = schemas.DirListOut;
 export const DevinConversationSchema = schemas.DevinConversationOut;
 export const OutboxItemSchema = schemas.OutboxItem;
 export const QuotaSchema = schemas.QuotaOut;
@@ -17,6 +18,7 @@ export const TtsVoicesSchema = schemas.TtsVoicesOut;
 export type Session = z.infer<typeof SessionSchema>;
 export type Provider = z.infer<typeof ProviderSchema>;
 export type Workdir = z.infer<typeof WorkdirSchema>;
+export type DirList = z.infer<typeof DirListSchema>;
 export type DevinConversation = z.infer<typeof DevinConversationSchema>;
 export type OutboxItem = z.infer<typeof OutboxItemSchema>;
 export type Quota = z.infer<typeof QuotaSchema>;
@@ -78,6 +80,30 @@ export const api = {
       body: JSON.stringify({ llm }),
     }),
   workdirs: () => apiJson(z.array(WorkdirSchema), "/api/devin/workdirs"),
+  addWorkdir: async (path: string) => {
+    const res = await apiFetch("/api/devin/workdirs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    });
+    const data: unknown = await res.json();
+    if (!res.ok)
+      throw new Error(
+        (data as { detail?: string }).detail || `HTTP ${res.status}`,
+      );
+    return WorkdirSchema.parse(data);
+  },
+  dirs: async (path?: string) => {
+    const res = await apiFetch(
+      `/api/devin/dirs${path ? `?path=${encodeURIComponent(path)}` : ""}`,
+    );
+    const data: unknown = await res.json();
+    if (!res.ok)
+      throw new Error(
+        (data as { detail?: string }).detail || `HTTP ${res.status}`,
+      );
+    return DirListSchema.parse(data);
+  },
   devinSessions: (cwd: string | null) =>
     apiJson(
       z.array(DevinConversationSchema),

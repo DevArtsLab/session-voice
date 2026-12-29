@@ -17,16 +17,26 @@ from core.models import (
     DevinSessionOut,
     DevinStartIn,
     DevinStatusOut,
+    DirListOut,
     StatusOut,
+    WorkdirAddIn,
     WorkdirOut,
 )
-from core.store import APP_ROOT, DEVIN_SESSIONS_FILE, _repos_root, read_json, write_json
+from core.store import (
+    APP_ROOT,
+    DEVIN_SESSIONS_FILE,
+    DEVIN_WORKDIRS_FILE,
+    _repos_root,
+    read_json,
+    write_json,
+)
 from devin.bridge import AcpBridge, AcpError
 from devin.runtime import (
     _bridges_lock,
     _devin_bridge_for,
     _devin_bridges,
     _devin_db_query,
+    _devin_forget,
     _devin_remember,
     _devin_session_row,
     _same_dir,
@@ -145,12 +155,72 @@ def devin_model_set(body: DevinModelSetIn):
     }
 
 
+def _workdir_entry(p: Path, saved: dict, root: Path) -> dict:
+    root = root.resolve()
+    is_repo = (p / ".git").exists()
+    entry = saved.get(str(p))
+    return {
+        "path": str(p),
+        "name": f"{p.name} (workspace root)" if p == root else p.name,
+        "repo": is_repo,
+        "current": p == APP_ROOT,
+        "voiceCode": p == root or root in p.parents,
+        "sessionId": entry["sessionId"] if entry else None,
+    }
+
+
+@router.get("/api/devin/dirs", response_model=DirListOut)
+def devin_dirs(path: str | None = None):
+    base = Path(path).expanduser() if path else _repos_root()
+    resolved = base.resolve()
+    if not resolved.is_dir():
+        raise HTTPException(status_code=400, detail=f"not a directory: {resolved}")
+    parent = resolved.parent
+    dirs = []
+    try:
+        for p in resolved.iterdir():
+            try:
+                if p.is_dir() and not p.name.startswith("."):
+                    dirs.append({"path": str(p), "name": p.name, "repo": (p / ".git").exists()})
+            except OSError:
+                continue
+    except OSError as e:
+        raise HTTPException(status_code=502, detail=f"cannot list directory: {e}")
+    dirs.sort(key=lambda d: d["name"].casefold())
+    return {"path": str(resolved), "parent": str(parent) if parent != resolved else None, "dirs": dirs}
+
+
+@router.post("/api/devin/workdirs", status_code=201, response_model=WorkdirOut)
+def devin_workdir_add(body: WorkdirAddIn):
+    resolved = Path(body.path).expanduser().resolve()
+    if not resolved.is_dir():
+        raise HTTPException(status_code=400, detail=f"not a directory: {resolved}")
+    extra = read_json(DEVIN_WORKDIRS_FILE, [])
+    if not isinstance(extra, list):
+        extra = []
+    if str(resolved) not in extra:
+        extra.append(str(resolved))
+        write_json(DEVIN_WORKDIRS_FILE, extra)
+    return _workdir_entry(resolved, read_json(DEVIN_SESSIONS_FILE, {}), _repos_root())
+
+
 @router.get("/api/devin/workdirs", response_model=list[WorkdirOut])
 def devin_workdirs():
     cwd = APP_ROOT
     root = _repos_root()
     saved = read_json(DEVIN_SESSIONS_FILE, {})
+    extra = read_json(DEVIN_WORKDIRS_FILE, [])
+    if not isinstance(extra, list):
+        extra = []
     candidates = {cwd, root.resolve()}
+    known = set()
+    for key in [*saved.keys(), *extra]:
+        try:
+            resolved_key = Path(key).expanduser().resolve()
+        except OSError:
+            continue
+        known.add(str(resolved_key))
+        candidates.add(resolved_key)
     try:
         if root.is_dir():
             candidates.update(p.resolve() for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
@@ -158,20 +228,12 @@ def devin_workdirs():
         pass
     dirs = []
     for p in candidates:
-        is_repo = (p / ".git").exists()
-        entry = saved.get(str(p))
-        if p != cwd and not is_repo and not entry:
+        if not p.is_dir():
             continue
-        dirs.append(
-            {
-                "path": str(p),
-                "name": f"{p.name} (workspace root)" if p == root.resolve() else p.name,
-                "repo": is_repo,
-                "current": p == cwd,
-                "voiceCode": p == root or root in p.parents,
-                "sessionId": entry["sessionId"] if entry else None,
-            }
-        )
+        entry = _workdir_entry(p, saved, root)
+        if p != cwd and not entry["repo"] and not entry["sessionId"] and str(p) not in known:
+            continue
+        dirs.append(entry)
     dirs.sort(key=lambda d: (d["name"].casefold(), d["name"]))
     return dirs
 
@@ -287,7 +349,7 @@ def devin_session_new(body: DevinStartIn):
                 _devin_bridges[key] = bridge
             bridge.new_session()
             bridge.resumed = False
-            _devin_remember(bridge)
+            _devin_forget(key)
         except (AcpError, OSError) as e:
             raise HTTPException(status_code=502, detail=f"devin acp failed: {e}")
     return {

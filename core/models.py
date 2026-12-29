@@ -94,6 +94,22 @@ class WorkdirOut(BaseModel):
     sessionId: str | None = None
 
 
+class WorkdirAddIn(BaseModel):
+    path: str
+
+
+class DirEntryOut(BaseModel):
+    path: str
+    name: str
+    repo: bool
+
+
+class DirListOut(BaseModel):
+    path: str
+    parent: str | None
+    dirs: list[DirEntryOut]
+
+
 class DevinStatusOut(BaseModel):
     cwd: str
     sessionId: str
