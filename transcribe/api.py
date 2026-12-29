@@ -14,8 +14,11 @@ router = APIRouter()
 # Local transcription via faster-whisper (SYSTRAN/faster-whisper). The model
 # is lazy-loaded on first /api/transcribe call; WHISPER_MODEL picks the size.
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
+MAX_UPLOAD_BYTES = int(os.getenv("TRANSCRIBE_MAX_UPLOAD_BYTES", str(25 * 1024 * 1024)))
+MAX_AUDIO_SECONDS = float(os.getenv("TRANSCRIBE_MAX_AUDIO_SECONDS", "600"))
 _whisper_model = None
 _whisper_lock = threading.Lock()
+_transcription_lock = threading.Lock()
 
 
 def whisper_available() -> bool:
@@ -57,16 +60,42 @@ def transcribe_providers():
 
 
 def _transcribe_bytes(data: bytes, suffix: str) -> dict:
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp.write(data)
-        path = tmp.name
+    if not _transcription_lock.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="another transcription is already running")
     try:
-        return _transcribe_file(path)
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            tmp.write(data)
+            path = tmp.name
+        try:
+            return _transcribe_file(path)
+        finally:
+            Path(path).unlink(missing_ok=True)
     finally:
-        Path(path).unlink(missing_ok=True)
+        _transcription_lock.release()
+
+
+def _audio_seconds(path: str) -> float | None:
+    import av
+
+    with av.open(path) as container:
+        if container.duration:
+            return container.duration / 1_000_000
+        total = 0.0
+        for packet in container.demux(audio=0):
+            if packet.duration:
+                total += float(packet.duration * packet.time_base)
+        return total or None
 
 
 def _transcribe_file(path: str) -> dict:
+    try:
+        duration = _audio_seconds(path)
+        if duration and duration > MAX_AUDIO_SECONDS:
+            raise HTTPException(status_code=413, detail=f"audio exceeds {MAX_AUDIO_SECONDS:.0f} seconds")
+    except HTTPException:
+        raise
+    except Exception:
+        pass
     segments, info = _whisper().transcribe(path, vad_filter=True)
     segs = [{"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text} for s in segments]
     return {
@@ -84,6 +113,12 @@ async def transcribe(file: UploadFile = File(...)):
             status_code=503,
             detail="faster-whisper not installed: pip install faster-whisper",
         )
-    suffix = Path(file.filename or "audio.webm").suffix or ".webm"
-    data = await file.read()
-    return await asyncio.to_thread(_transcribe_bytes, data, suffix)
+    suffix = Path(file.filename or "audio.webm").suffix.lower()
+    if not suffix or len(suffix) > 10 or not suffix[1:].isalnum():
+        suffix = ".webm"
+    data = bytearray()
+    while chunk := await file.read(1024 * 1024):
+        if len(data) + len(chunk) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail=f"upload exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
+        data.extend(chunk)
+    return await asyncio.to_thread(_transcribe_bytes, bytes(data), suffix)

@@ -135,7 +135,8 @@ async def require_token(request: Request, call_next):
     # cloudflared dials from loopback, so tunnel traffic only shows via this header.
     # the web proxy re-sends stripped cf-* headers under x-sv-* names.
     via_cf = "cf-connecting-ip" in request.headers or "x-sv-cf-connecting-ip" in request.headers
-    local = client in _LOOPBACK and not via_cf
+    via_proxy = "x-sv-via-proxy" in request.headers
+    local = client in _LOOPBACK and not via_cf and not via_proxy
 
     if AUTH_MODE == "local":
         if local:

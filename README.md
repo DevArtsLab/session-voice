@@ -120,14 +120,19 @@ Common environment variables (full inventory: `.env.example`):
 | `AUTH_MODE`                           | `access` (Access JWT via tunnel), `token` (bearer), or `local` (loopback only); auto-detected when unset, missing config hard-fails. |
 | `SESSION_VOICE_ALLOWED_HOSTS`         | Comma-separated extra hostnames accepted in `access`/`local` mode, for custom tunnel or frontend hostnames.                          |
 | `SESSION_VOICE_REPOS_ROOT`            | Directory scanned for sibling git repositories; default is the checkout's parent directory.                                          |
-| `OUTBOX_TARGET_CWD`                   | Fallback repository path for queued instructions.                                                                                    |
+| `OUTBOX_TARGET_CWD`                   | Fallback repository path only for queued instructions with no named repository.                                                      |
 | `OUTBOX_POLL_SECONDS`                 | Approved-instruction polling interval; default `3`.                                                                                  |
+| `DEVIN_PERMISSION_MODE`               | Initial Devin tool-permission mode before the saved Telegram mode is read; default `ask`.                                             |
+| `DEVIN_MAX_BRIDGES`                   | Maximum live Devin agent subprocesses; default `8`.                                                                                  |
 | `WHISPER_MODEL`                       | Local faster-whisper model; default `base`.                                                                                          |
+| `TRANSCRIBE_MAX_UPLOAD_BYTES`         | Local transcription upload cap; default 25 MB.                                                                                       |
+| `TRANSCRIBE_MAX_AUDIO_SECONDS`        | Local transcription duration cap; default `600`.                                                                                     |
 
 Folder picker behavior:
 
 - Lists this checkout, git checkouts under `SESSION_VOICE_REPOS_ROOT`, saved session folders, and folders added with Choose folder.
 - Choose folder browses directories on the backend host and remembers picks in `data/devin-workdirs.json`.
+- Remembered picks form the explicit allowlist for agent folders outside the repository root.
 - Names are sorted alphabetically.
 - Queued instructions resolve their `session` field as a repository directory name under the same root, or as a live bridge with that directory name.
 

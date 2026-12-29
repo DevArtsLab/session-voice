@@ -32,13 +32,13 @@
 - Local STT: `POST /api/transcribe` (multipart audio) runs faster-whisper locally — lazy-loads `WHISPER_MODEL` (default `base`) on first call. `/api/transcribe/providers` reports availability; the transcribe page cycles MediaRecorder every 8s for near-realtime output
 - LLM providers: `openrouter` (env keys) and `ollama`. Ollama calls native `/api/chat` with `think:false` — skips chain-of-thought; the `/v1` route is ~25x slower. Providers hide Ollama models whose `/api/show` capabilities omit `tools`
 - `/api/llm/chat` with `tools:true` runs a read-only tool loop (max 6 rounds):
-  - `list_files` browses dirs; `read_file` is paged (`start_line`/`max_lines`); `search_files` is regex (skips .git/node_modules/dist/venvs, 100-match cap) under `SESSION_VOICE_REPOS_ROOT` only.
+  - `list_files` browses dirs; `read_file` is paged (`start_line`/`max_lines`); `search_files` runs regex in a timeout-bound worker process (skips .git/node_modules/dist/venvs, 100-match cap) under `SESSION_VOICE_REPOS_ROOT` only.
   - All writes and commands go through `send_instruction` to the outbox (still needs approval).
   - `tools:true` requires an explicit repo `cwd`; with a repo selected, the browser voice loop passes both so the talk model can browse and hand any change to Devin. No-repo chat passes no file tools.
-- `devin/bridge.py`: one `devin acp` subprocess per repo cwd, newline-delimited JSON-RPC on stdio.
+- `devin/bridge.py`: one `devin acp` subprocess per repo cwd, newline-delimited JSON-RPC on stdio; cwd must be this checkout, the repos root, a direct child of that root, or a saved explicit workdir, with at most `DEVIN_MAX_BRIDGES` live bridges (default 8).
   - Replies = concatenated `agent_message_chunk` session/updates; `agent_thought_chunk` is reasoning, never spoken.
   - Non-JSON log lines on stdout are skipped.
-  - `session/request_permission` is auto-answered with the first `allow*` option — without that the turn hangs silently.
+  - `session/request_permission` follows the effective permission mode: `readonly` rejects, `ask` uses the Telegram approval hook when attached and rejects otherwise, `auto` allows. The saved mode in `data/permission-mode.txt` is re-read before every prompt; default is `ask`.
   - Devin session history lives in Devin's own DB, not in `data/*.json`.
   - `bridge.prompt` is serialized per bridge (`_prompt_lock`): one ACP turn at a time.
 - Per-repo session continuity: `data/devin-sessions.json` maps abs cwd -> sessionId.
@@ -47,9 +47,9 @@
 - Folder picker: `GET /api/devin/dirs` browses backend directories; `POST /api/devin/workdirs` remembers picks in `data/devin-workdirs.json`, and `GET /api/devin/workdirs` includes them.
 - Outbox item lifecycle: `queued -> approved -> processing -> sent | failed`.
   - `queued` items never auto-deliver: a human must approve (`POST /api/outbox/{id}/approve`, the "Approve & send" button) before `_outbox_worker` dispatches.
-  - `POST /api/outbox/{id}/send` is direct manual dispatch.
+  - `POST /api/outbox/{id}/send` is direct manual dispatch only for `approved` or retried `failed` items; it always uses the item target and ignores caller-supplied cwd.
   - Restart requeues stale `processing` back to `approved`.
-  - Target repo: live bridge whose dirname matches `session`, else a directory named `session` under `SESSION_VOICE_REPOS_ROOT` (default: checkout parent), else `OUTBOX_TARGET_CWD`; named targets that resolve nowhere fail instead of falling back to this checkout.
+  - Target repo: live bridge whose dirname matches `session`, else a directory named `session` under `SESSION_VOICE_REPOS_ROOT` (default: checkout parent). Items without a session may use `OUTBOX_TARGET_CWD`; named targets that resolve nowhere fail instead of falling back.
   - Poll interval: `OUTBOX_POLL_SECONDS` (default 3).
 - Conversation transcripts save as `transcripts/YYYY-MM-DD_HH-MM-SS-conversation-<slug>.md`; STT saves as `...-live-transcript.md`; notes as `notes/YYYY-MM-DD_HH-MM-SS-<slug>.md` — all sort chronologically
 - Public access: `AUTH_MODE` (`access` | `token` | `local`, auto-detected when unset; missing config hard-fails).
