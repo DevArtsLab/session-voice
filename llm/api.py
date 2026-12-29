@@ -833,6 +833,7 @@ _SEARCH_TIMEOUT_SECONDS = float(os.getenv("LLM_SEARCH_TIMEOUT_SECONDS", "5"))
 _SEARCH_MAX_PATTERN_CHARS = 512
 _SEARCH_WORKER = (
     "import sys;"
+    f"sys.path.insert(0, {str(APP_ROOT)!r});"
     "from pathlib import Path;"
     "from llm.api import _search_files_local;"
     "print(_search_files_local(Path(sys.argv[1]), sys.argv[2]))"
@@ -855,7 +856,9 @@ def _search_files(root: Path, pattern: str) -> str:
     except OSError as e:
         return json.dumps({"error": f"search worker failed: {e}"})
     if proc.returncode != 0 or not proc.stdout.strip():
-        return json.dumps({"error": "search worker failed"})
+        err_lines = [line for line in proc.stderr.splitlines() if line.strip()]
+        tail = err_lines[-1] if err_lines else f"exit {proc.returncode}"
+        return json.dumps({"error": f"search worker failed: {tail}"})
     return proc.stdout.strip()
 
 

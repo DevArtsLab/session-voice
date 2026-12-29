@@ -34,6 +34,8 @@ from devin.bridge import AcpBridge, AcpError
 from devin.runtime import (
     _bridges_lock,
     _devin_bridge_for,
+    _devin_bridge_hold,
+    _devin_bridge_release,
     _devin_bridges,
     _devin_db_query,
     _devin_forget,
@@ -50,12 +52,15 @@ router = APIRouter()
 @router.post("/api/devin/session", status_code=201, response_model=DevinSessionOut)
 def devin_session(body: DevinStartIn):
     bridge = _devin_bridge_for(body.cwd)
-    return {
-        "sessionId": bridge.session_id,
-        "cwd": bridge.cwd,
-        "model": bridge.model,
-        "resumed": getattr(bridge, "resumed", False),
-    }
+    try:
+        return {
+            "sessionId": bridge.session_id,
+            "cwd": bridge.cwd,
+            "model": bridge.model,
+            "resumed": getattr(bridge, "resumed", False),
+        }
+    finally:
+        _devin_bridge_release(bridge)
 
 
 def _live_bridge(cwd: str | None):
@@ -64,7 +69,9 @@ def _live_bridge(cwd: str | None):
     key = str(Path(cwd).expanduser().resolve())
     with _bridges_lock:
         bridge = _devin_bridges.get(key)
-    return bridge if bridge and bridge.alive else None
+        if not bridge or not bridge.alive:
+            return None
+        return _devin_bridge_hold(bridge)
 
 
 _MODEL_OPTIONS_FILE = APP_ROOT / "data" / "devin-model-options.json"
@@ -124,37 +131,43 @@ def _free_first(options: list[dict]) -> list[dict]:
 @router.get("/api/devin/model", response_model=DevinModelOut)
 def devin_model(cwd: str | None = None):
     bridge = _live_bridge(cwd)
-    if bridge and bridge.session_id and bridge.model_options:
-        try:
-            write_json(_MODEL_OPTIONS_FILE, bridge.model_options)
-        except OSError:
-            pass
-        return {
-            "current": bridge._model_value,
-            "name": bridge.model,
-            "options": _free_first(bridge.model_options),
-        }
-    cached = read_json(_MODEL_OPTIONS_FILE, [])
-    current = bridge._model_value if bridge and bridge.session_id else None
-    name = bridge.model if bridge and bridge.session_id else None
-    return {"current": current, "name": name, "options": _free_first(cached)}
+    try:
+        if bridge and bridge.session_id and bridge.model_options:
+            try:
+                write_json(_MODEL_OPTIONS_FILE, bridge.model_options)
+            except OSError:
+                pass
+            return {
+                "current": bridge._model_value,
+                "name": bridge.model,
+                "options": _free_first(bridge.model_options),
+            }
+        cached = read_json(_MODEL_OPTIONS_FILE, [])
+        current = bridge._model_value if bridge and bridge.session_id else None
+        name = bridge.model if bridge and bridge.session_id else None
+        return {"current": current, "name": name, "options": _free_first(cached)}
+    finally:
+        _devin_bridge_release(bridge)
 
 
 @router.post("/api/devin/model", response_model=DevinModelOut)
 def devin_model_set(body: DevinModelSetIn):
     value = body.value
     bridge = _live_bridge(body.cwd)
-    if not bridge or not bridge.session_id:
-        raise HTTPException(status_code=409, detail="no live Devin session for this repo yet")
     try:
-        bridge.set_model(value)
-    except AcpError as e:
-        raise HTTPException(status_code=502, detail=f"set model failed: {e}")
-    return {
-        "current": bridge._model_value,
-        "name": bridge.model,
-        "options": _free_first(bridge.model_options),
-    }
+        if not bridge or not bridge.session_id:
+            raise HTTPException(status_code=409, detail="no live Devin session for this repo yet")
+        try:
+            bridge.set_model(value)
+        except AcpError as e:
+            raise HTTPException(status_code=502, detail=f"set model failed: {e}")
+        return {
+            "current": bridge._model_value,
+            "name": bridge.model,
+            "options": _free_first(bridge.model_options),
+        }
+    finally:
+        _devin_bridge_release(bridge)
 
 
 def _workdir_entry(p: Path, saved: dict, root: Path) -> dict:
@@ -382,8 +395,9 @@ def devin_chat(body: DevinChatIn):
         bridge = _devin_bridge_for(body.cwd)
     else:
         with _bridges_lock:
-            bridge = next(iter(_devin_bridges.values()), None)
+            bridge = _devin_bridge_hold(next(iter(_devin_bridges.values()), None))
         if not bridge or not bridge.alive:
+            _devin_bridge_release(bridge)
             raise HTTPException(
                 status_code=400,
                 detail="no live devin session; POST /api/devin/session first or pass cwd",
@@ -395,6 +409,8 @@ def devin_chat(body: DevinChatIn):
         return r
     except AcpError as e:
         raise HTTPException(status_code=502, detail=str(e))
+    finally:
+        _devin_bridge_release(bridge)
 
 
 @router.post("/api/devin/cancel", response_model=StatusOut)
@@ -402,10 +418,14 @@ def devin_cancel(body: DevinCancelIn):
     with _bridges_lock:
         if body.cwd:
             d = Path(body.cwd).expanduser().resolve()
-            bridge = _devin_bridges.get(str(d))
+            bridge = _devin_bridge_hold(_devin_bridges.get(str(d)))
         else:
-            bridge = next(iter(_devin_bridges.values()), None)
+            bridge = _devin_bridge_hold(next(iter(_devin_bridges.values()), None))
     if not bridge or not bridge.alive:
+        _devin_bridge_release(bridge)
         raise HTTPException(status_code=404, detail="no live devin session")
-    bridge.cancel()
+    try:
+        bridge.cancel()
+    finally:
+        _devin_bridge_release(bridge)
     return {"status": "cancel sent"}

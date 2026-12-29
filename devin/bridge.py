@@ -101,6 +101,7 @@ class AcpBridge:
         self._thought_level: str | None = None
         self.alive = True
         self.last_used = time.time()
+        self._users = 0
         self.permission_mode = _permission_mode()
         self.permission_hook = None
         self._ids = itertools.count(1)

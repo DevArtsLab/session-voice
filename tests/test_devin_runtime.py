@@ -131,8 +131,22 @@ def test_bridge_cap_evicts_idle_bridge(fake_runtime, tmp_path, monkeypatch):
     second.mkdir()
 
     first = devin_runtime._devin_bridge_for(str(fake_runtime))
+    devin_runtime._devin_bridge_release(first)
     second_bridge = devin_runtime._devin_bridge_for(str(second))
 
     assert first.closed
     assert second_bridge.alive
     assert list(devin_runtime._devin_bridges) == [str(second.resolve())]
+
+
+def test_bridge_cap_keeps_held_bridge(fake_runtime, tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVIN_MAX_BRIDGES", "1")
+    second = fake_runtime.parent / "repo-second"
+    second.mkdir()
+
+    first = devin_runtime._devin_bridge_for(str(fake_runtime))
+    with pytest.raises(HTTPException) as exc:
+        devin_runtime._devin_bridge_for(str(second))
+    assert exc.value.status_code == 429
+    assert not first.closed
+    devin_runtime._devin_bridge_release(first)

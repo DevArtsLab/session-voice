@@ -30,7 +30,7 @@ from devin.api import (
     devin_workdir_add,
     devin_workdirs,
 )
-from devin.runtime import _devin_bridge_for, _devin_remember
+from devin.runtime import _devin_bridge_for, _devin_bridge_release, _devin_remember
 from outbox.api import VOICE_PREFIX
 from transcribe.api import _transcribe_bytes, whisper_available
 
@@ -419,7 +419,10 @@ def _cmd_status(chat_id: int) -> None:
             pass
         try:
             b = _devin_bridge_for(cwd)
-            lines.append(f"session: {(b.session_id or 'new')[:12]}")
+            try:
+                lines.append(f"session: {(b.session_id or 'new')[:12]}")
+            finally:
+                _devin_bridge_release(b)
         except Exception:
             pass
     _tg_say(chat_id, "\n".join(lines))
@@ -623,8 +626,11 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
         cmd = low.replace("-", " ")
         if cmd in _MODE_COMMANDS:
             b = _devin_bridge_for(_cwd_for(chat_id))
-            b.permission_mode = _MODE_COMMANDS[cmd]
-            b.permission_hook = _perm_hook
+            try:
+                b.permission_mode = _MODE_COMMANDS[cmd]
+                b.permission_hook = _perm_hook
+            finally:
+                _devin_bridge_release(b)
             try:
                 DATA_DIR.mkdir(exist_ok=True)
                 PERMISSION_MODE_FILE.write_text(_MODE_COMMANDS[cmd])
@@ -633,9 +639,12 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
             _tg_say(chat_id, f"permission mode: {_MODE_COMMANDS[cmd]}")
             return
         bridge = _devin_bridge_for(_cwd_for(chat_id))
-        _perm_mode_apply(bridge)
-        reply = bridge.prompt(VOICE_PREFIX + text).get("reply", "").strip() or "(no reply)"
-        _devin_remember(bridge)
+        try:
+            _perm_mode_apply(bridge)
+            reply = bridge.prompt(VOICE_PREFIX + text).get("reply", "").strip() or "(no reply)"
+            _devin_remember(bridge)
+        finally:
+            _devin_bridge_release(bridge)
         try:
             _tg_voice(chat_id, reply)
         except Exception as ve:
@@ -687,6 +696,7 @@ def _webhook_base(value: str) -> str:
         parsed.scheme != "https"
         or not parsed.netloc
         or parsed.username
+        or parsed.password
         or parsed.path not in ("", "/")
         or parsed.query
         or parsed.fragment

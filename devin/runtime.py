@@ -60,6 +60,20 @@ def _bridge_busy(bridge: AcpBridge) -> bool:
     return bool(lock and lock.locked())
 
 
+def _devin_bridge_hold(bridge: AcpBridge | None) -> AcpBridge | None:
+    """Lease a bridge already selected under _bridges_lock; release with _devin_bridge_release."""
+    if bridge is not None:
+        bridge._users = getattr(bridge, "_users", 0) + 1
+    return bridge
+
+
+def _devin_bridge_release(bridge: AcpBridge | None) -> None:
+    if bridge is None:
+        return
+    with _bridges_lock:
+        bridge._users = max(0, getattr(bridge, "_users", 0) - 1)
+
+
 def _ensure_bridge_slot_locked() -> None:
     if len(_devin_bridges) < _max_bridges():
         return
@@ -68,7 +82,11 @@ def _ensure_bridge_slot_locked() -> None:
             bridge.close()
             _devin_bridges.pop(key, None)
             return
-    idle = [(key, bridge) for key, bridge in _devin_bridges.items() if not _bridge_busy(bridge)]
+    idle = [
+        (key, bridge)
+        for key, bridge in _devin_bridges.items()
+        if not _bridge_busy(bridge) and getattr(bridge, "_users", 0) <= 0
+    ]
     if not idle:
         raise HTTPException(status_code=429, detail="too many active Devin sessions")
     key, bridge = min(idle, key=lambda item: getattr(item[1], "last_used", 0))
@@ -126,6 +144,7 @@ def _devin_bridge_for(cwd: str | None) -> AcpBridge:
                     bridge.close()
                 raise HTTPException(status_code=502, detail=f"devin acp failed: {e}")
             _devin_bridges[key] = bridge
+        _devin_bridge_hold(bridge)
     return bridge
 
 
