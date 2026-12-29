@@ -276,15 +276,15 @@ def _repo_picker(chat_id: int, page: int):
     return rows, len(dirs)
 
 
-def _cmd_repo(chat_id: int, arg: str) -> None:
+def _cmd_repo(chat_id: int, arg: str) -> bool:
     dirs = devin_workdirs()
     if not arg:
         if not dirs:
             _tg_say(chat_id, "no repos known - add one in the web app first")
-            return
+            return True
         rows, total = _repo_picker(chat_id, 0)
         _tg_keyboard(chat_id, f"Pick the repo to work in ({total}):", rows)
-        return
+        return True
     if arg[:4].lower() == "add ":
         try:
             entry = devin_workdir_add(WorkdirAddIn(path=arg[4:].strip()))
@@ -294,15 +294,15 @@ def _cmd_repo(chat_id: int, arg: str) -> None:
             _tg_say(chat_id, f"add failed: {_redact(e.detail)}")
         except Exception as e:
             _tg_say(chat_id, f"add failed: {_redact(e)}")
-        return
+        return True
     pick = _pick([d["path"] for d in dirs], arg) or next(
         (d["path"] for d in dirs if arg.lower() in d["name"].lower() or arg.lower() in d["path"].lower()), None
     )
     if not pick:
-        _tg_say(chat_id, f"no repo matching '{arg}'")
-        return
+        return False
     _chat_cwd_set(chat_id, pick)
     _tg_say(chat_id, f"working in {_dir_name(pick)}")
+    return True
 
 
 def _session_new(chat_id: int, cwd: str | None) -> None:
@@ -318,11 +318,11 @@ def _session_new(chat_id: int, cwd: str | None) -> None:
         _tg_say(chat_id, f"new session failed: {_redact(e)}")
 
 
-def _cmd_session(chat_id: int, arg: str) -> None:
+def _cmd_session(chat_id: int, arg: str) -> bool:
     cwd = _cwd_for(chat_id)
     if not cwd:
         _tg_say(chat_id, "pick a repo first: repo <n>")
-        return
+        return True
     try:
         items = devin_sessions(cwd, limit=10)
     except Exception:
@@ -330,18 +330,17 @@ def _cmd_session(chat_id: int, arg: str) -> None:
     if not arg:
         if not items:
             _tg_say(chat_id, f"no Devin sessions found for {_dir_name(cwd)}")
-            return
+            return True
         rows = [[((s["title"] or s["sessionId"])[:40], f"sess:{s['sessionId']}")] for s in items]
         rows.insert(0, [("+ New session", "sessnew")])
         _tg_keyboard(chat_id, f"Sessions in {_dir_name(cwd)}:", rows)
-        return
+        return True
     if arg.lower() == "new":
         _session_new(chat_id, cwd)
-        return
+        return True
     pick = _pick([s["sessionId"] for s in items], arg)
     if not pick:
-        _tg_say(chat_id, f"no session matching '{arg}' - say 'session' to list")
-        return
+        return False
     try:
         out = devin_session_load(DevinLoadIn(sessionId=pick, cwd=cwd))
         _tg_say(chat_id, f"session ready: {out['sessionId'][:8]} in {_dir_name(out['cwd'] or cwd)}")
@@ -349,6 +348,7 @@ def _cmd_session(chat_id: int, arg: str) -> None:
         _tg_say(chat_id, f"session load failed: {_redact(e.detail)}")
     except Exception as e:
         _tg_say(chat_id, f"session load failed: {_redact(e)}")
+    return True
 
 
 def _model_picker(chat_id: int, page: int):
@@ -377,31 +377,30 @@ def _model_picker(chat_id: int, page: int):
     return rows, len(options), cwd
 
 
-def _cmd_model(chat_id: int, arg: str) -> None:
+def _cmd_model(chat_id: int, arg: str) -> bool:
     cwd = _cwd_for(chat_id)
     if not cwd:
         _tg_say(chat_id, "pick a repo first: repo <n>")
-        return
+        return True
     try:
         info = devin_model(cwd)
     except Exception as e:
         _tg_say(chat_id, f"model info failed: {_redact(e)}")
-        return
+        return True
     options = info.get("options") or []
     if not arg:
         cur = info.get("current") or info.get("name") or "?"
         if not options:
             _tg_say(chat_id, f"model: {cur} (no options listed yet - start a session first)")
-            return
+            return True
         rows, total, _ = _model_picker(chat_id, 0)
         _tg_keyboard(chat_id, f"Models for {_dir_name(cwd)} ({total}):", rows)
-        return
+        return True
     pick = _pick([o["value"] for o in options], arg) or next(
         (o["value"] for o in options if arg.lower() in o["name"].lower() or arg.lower() in o["value"].lower()), None
     )
     if not pick:
-        _tg_say(chat_id, f"no model matching '{arg}' - say 'model' to list")
-        return
+        return False
     try:
         devin_model_set(DevinModelSetIn(cwd=cwd, value=pick))
         _tg_say(chat_id, f"model set: {pick}")
@@ -409,6 +408,7 @@ def _cmd_model(chat_id: int, arg: str) -> None:
         _tg_say(chat_id, f"model change failed: {_redact(e.detail)}")
     except Exception as e:
         _tg_say(chat_id, f"model change failed: {_redact(e)}")
+    return True
 
 
 def _cmd_status(chat_id: int) -> None:
@@ -470,8 +470,8 @@ def _telegram_command(chat_id: int, text: str) -> bool:
     fn = _COMMANDS.get(first)
     if not fn:
         return False
-    fn(chat_id, rest)
-    return True
+    # Unresolved args fall through so prompts like "session the login bug" reach Devin.
+    return fn(chat_id, rest)
 
 
 def _telegram_callback(chat_id: int, message_id: int | None, data: str) -> None:
@@ -695,6 +695,6 @@ def telegram_set_webhook(body: TelegramWebhookIn | None = None):
         "setWebhook",
         url=f"{base.rstrip('/')}/api/telegram/webhook",
         secret_token=TELEGRAM_SECRET,
-        allowed_updates=["message"],
+        allowed_updates=["message", "callback_query"],
     )
     return {"status": "ok" if r.get("ok") else r.get("description", "failed")}
