@@ -39,6 +39,8 @@ from devin.runtime import (
     _devin_forget,
     _devin_remember,
     _devin_session_row,
+    _ensure_bridge_slot_locked,
+    _resolve_devin_cwd,
     _same_dir,
 )
 
@@ -289,9 +291,7 @@ def devin_sessions(cwd: str | None = None, limit: int = 50):
 def devin_session_load(body: DevinLoadIn):
     row = _devin_session_row(body.sessionId)
     base = (row[0] if row else None) or body.cwd
-    d = Path(base).expanduser().resolve() if base else APP_ROOT
-    if not d.is_dir():
-        raise HTTPException(status_code=400, detail=f"not a directory: {d}")
+    d = _resolve_devin_cwd(base)
     key = str(d)
     with _bridges_lock:
         bridge = _devin_bridges.get(key)
@@ -315,6 +315,7 @@ def devin_session_load(body: DevinLoadIn):
                     _devin_bridges.pop(key, None)
                     bridge = None
             if not bridge:
+                _ensure_bridge_slot_locked()
                 candidate = AcpBridge(key)
                 try:
                     candidate.load_session(body.sessionId)
@@ -337,14 +338,13 @@ def devin_session_load(body: DevinLoadIn):
 
 @router.post("/api/devin/session/new", status_code=201, response_model=DevinSessionOut)
 def devin_session_new(body: DevinStartIn):
-    d = Path(body.cwd).expanduser().resolve() if body.cwd else APP_ROOT
-    if not d.is_dir():
-        raise HTTPException(status_code=400, detail=f"not a directory: {d}")
+    d = _resolve_devin_cwd(body.cwd)
     key = str(d)
     with _bridges_lock:
         bridge = _devin_bridges.get(key)
         try:
             if not bridge or not bridge.alive:
+                _ensure_bridge_slot_locked()
                 bridge = AcpBridge(key)
                 _devin_bridges[key] = bridge
             bridge.new_session()

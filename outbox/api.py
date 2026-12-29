@@ -112,8 +112,6 @@ def _outbox_target(item: dict) -> str | None:
     sibling = _repos_root() / name
     if sibling.is_dir():
         return str(sibling.resolve())
-    if OUTBOX_TARGET_CWD:
-        return OUTBOX_TARGET_CWD
     raise HTTPException(status_code=404, detail=f"repository not found: {name}")
 
 
@@ -165,12 +163,12 @@ def outbox_send(item_id: str, body: OutboxSendIn):
         item = next((i for i in outbox if i["id"] == item_id), None)
         if not item:
             raise HTTPException(status_code=404, detail="not found")
-        if item["status"] in ("processing", "sent"):
-            raise HTTPException(status_code=409, detail=f"already {item['status']}")
+        if item["status"] not in ("approved", "failed"):
+            raise HTTPException(status_code=409, detail="approve the instruction before sending")
         item["status"] = "processing"
         write_json(OUTBOX_FILE, outbox)
     try:
-        bridge = _devin_bridge_for(body.cwd or _outbox_target(item))
+        bridge = _devin_bridge_for(_outbox_target(item))
         r = bridge.prompt(VOICE_PREFIX + item["instruction"])
         _devin_remember(bridge)
     except HTTPException as e:

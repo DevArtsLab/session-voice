@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -213,11 +214,7 @@ def _perm_hook(params, options):
 
 
 def _perm_mode_apply(b) -> None:
-    try:
-        saved = PERMISSION_MODE_FILE.read_text().strip()
-    except Exception:
-        saved = ""
-    b.permission_mode = saved or b.permission_mode
+    b.refresh_permission_mode()
     b.permission_hook = _perm_hook
 
 
@@ -681,19 +678,36 @@ async def telegram_webhook(request: Request):
     return {"status": "ok"}
 
 
+def _webhook_base(value: str) -> str:
+    raw = value.strip()
+    if "://" not in raw:
+        raw = f"https://{raw}"
+    parsed = urlsplit(raw)
+    if (
+        parsed.scheme != "https"
+        or not parsed.netloc
+        or parsed.username
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise HTTPException(status_code=400, detail="webhook base must be an HTTPS host")
+    return f"https://{parsed.netloc.lower()}"
+
+
 @router.post("/api/telegram/set-webhook", response_model=StatusOut)
 def telegram_set_webhook(body: TelegramWebhookIn | None = None):
     if not TELEGRAM_SECRET or not TELEGRAM_TOKEN:
         raise HTTPException(status_code=503, detail="telegram not configured")
-    base = (body.url if body else None) or os.getenv("SESSION_VOICE_PUBLIC_URL")
-    if not base:
-        raise HTTPException(
-            status_code=400,
-            detail="pass url or set SESSION_VOICE_PUBLIC_URL (the tunnel hostname)",
-        )
+    configured = os.getenv("SESSION_VOICE_PUBLIC_URL")
+    if not configured:
+        raise HTTPException(status_code=400, detail="set SESSION_VOICE_PUBLIC_URL (the tunnel hostname)")
+    base = _webhook_base(configured)
+    if body and body.url and _webhook_base(body.url) != base:
+        raise HTTPException(status_code=400, detail="webhook url must use SESSION_VOICE_PUBLIC_URL")
     r = _tg(
         "setWebhook",
-        url=f"{base.rstrip('/')}/api/telegram/webhook",
+        url=f"{base}/api/telegram/webhook",
         secret_token=TELEGRAM_SECRET,
         allowed_updates=["message", "callback_query"],
     )

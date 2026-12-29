@@ -9,6 +9,8 @@ import threading
 import time
 from pathlib import Path
 
+from core.store import PERMISSION_MODE_FILE
+
 
 class AcpError(Exception):
     pass
@@ -54,6 +56,22 @@ def _child_env() -> dict:
     return {k: v for k, v in os.environ.items() if not _SECRET_RE.search(k) or k in keep}
 
 
+_PERMISSION_MODES = {"auto", "ask", "readonly"}
+
+
+def _saved_permission_mode() -> str | None:
+    try:
+        mode = PERMISSION_MODE_FILE.read_text().strip()
+    except OSError:
+        return None
+    return mode if mode in _PERMISSION_MODES else None
+
+
+def _permission_mode() -> str:
+    configured = os.environ.get("DEVIN_PERMISSION_MODE", "").strip()
+    return _saved_permission_mode() or (configured if configured in _PERMISSION_MODES else "ask")
+
+
 def _devin_bin() -> str:
     return shutil.which("devin") or str(Path.home() / ".local/bin/devin")
 
@@ -82,7 +100,8 @@ class AcpBridge:
         self._model_name: str | None = None
         self._thought_level: str | None = None
         self.alive = True
-        self.permission_mode = os.environ.get("DEVIN_PERMISSION_MODE", "auto")
+        self.last_used = time.time()
+        self.permission_mode = _permission_mode()
         self.permission_hook = None
         self._ids = itertools.count(1)
         self._write_lock = threading.Lock()
@@ -260,13 +279,21 @@ class AcpBridge:
         )
         self._apply_config_options(result.get("configOptions", []))
 
+    def refresh_permission_mode(self) -> None:
+        self.permission_mode = _permission_mode()
+
     def prompt(self, text: str, timeout: float = 600) -> dict:
+        self.refresh_permission_mode()
         if not self.session_id:
             raise AcpError("no session; call new_session() first")
         lock_started = time.perf_counter()
         with self._prompt_lock:
+            self.last_used = time.time()
             lock_wait_ms = round((time.perf_counter() - lock_started) * 1000)
-            return self._prompt_turn(text, timeout, lock_wait_ms)
+            try:
+                return self._prompt_turn(text, timeout, lock_wait_ms)
+            finally:
+                self.last_used = time.time()
 
     def _prompt_turn(self, text: str, timeout: float, lock_wait_ms: int = 0) -> dict:
         started = time.perf_counter()

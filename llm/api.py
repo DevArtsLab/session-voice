@@ -2,6 +2,8 @@ import ast
 import json
 import os
 import re
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -9,7 +11,7 @@ import httpx
 from fastapi import APIRouter, HTTPException
 
 from core.models import ChatIn, LlmChatOut, ProviderOut
-from core.store import OUTBOX_FILE, _repos_root, read_json
+from core.store import APP_ROOT, OUTBOX_FILE, _repos_root, read_json
 from outbox.api import _outbox_enqueue
 
 router = APIRouter()
@@ -787,7 +789,7 @@ def _iter_search_files(root: Path):
             yield Path(dirpath) / fn
 
 
-def _search_files(root: Path, pattern: str) -> str:
+def _search_files_local(root: Path, pattern: str) -> str:
     try:
         rx = re.compile(pattern)
     except re.error as e:
@@ -825,6 +827,36 @@ def _search_files(root: Path, pattern: str) -> str:
             truncated = True
             break
     return json.dumps({"matches": matches, "truncated": truncated})
+
+
+_SEARCH_TIMEOUT_SECONDS = float(os.getenv("LLM_SEARCH_TIMEOUT_SECONDS", "5"))
+_SEARCH_MAX_PATTERN_CHARS = 512
+_SEARCH_WORKER = (
+    "import sys;"
+    "from pathlib import Path;"
+    "from llm.api import _search_files_local;"
+    "print(_search_files_local(Path(sys.argv[1]), sys.argv[2]))"
+)
+
+
+def _search_files(root: Path, pattern: str) -> str:
+    if len(pattern) > _SEARCH_MAX_PATTERN_CHARS:
+        return json.dumps({"error": "regex pattern too long"})
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", _SEARCH_WORKER, str(root), pattern],
+            cwd=APP_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=_SEARCH_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return json.dumps({"error": f"search timed out after {_SEARCH_TIMEOUT_SECONDS:.0f}s"})
+    except OSError as e:
+        return json.dumps({"error": f"search worker failed: {e}"})
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return json.dumps({"error": "search worker failed"})
+    return proc.stdout.strip()
 
 
 def _llm_tool_run(name: str, args: dict, base: Path) -> str:

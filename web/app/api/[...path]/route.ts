@@ -20,7 +20,15 @@ const HOP_BY_HOP = new Set([
 async function proxy(req: Request, ctx: RouteContext) {
   const { path } = await ctx.params;
   const url = new URL(req.url);
-  const target = `${env.API_ORIGIN}/api/${path.join("/")}${url.search}`;
+  const invalid = path.some(
+    (segment) =>
+      !segment || segment === "." || segment === ".." || segment.includes("/") || segment.includes("?") || segment.includes("#"),
+  );
+  if (invalid) {
+    return Response.json({ detail: "invalid api path" }, { status: 400 });
+  }
+  const encodedPath = path.map((segment) => encodeURIComponent(segment)).join("/");
+  const target = `${env.API_ORIGIN}/api/${encodedPath}${url.search}`;
 
   const headers = new Headers();
   req.headers.forEach((value, key) => {
@@ -29,6 +37,7 @@ async function proxy(req: Request, ctx: RouteContext) {
     }
   });
   headers.set("x-forwarded-host", url.host);
+  headers.set("x-sv-via-proxy", "1");
   // workerd strips cf-* headers on outbound subrequests; re-send under
   // custom names so the FastAPI auth layer can still see them.
   const cfIp = req.headers.get("cf-connecting-ip");
