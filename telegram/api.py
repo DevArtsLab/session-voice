@@ -83,7 +83,7 @@ def _tg(method: str, **payload) -> dict:
 
 def _tg_say(chat_id: int, text: str) -> None:
     for i in range(0, max(len(text), 1), 3800):
-        _tg("sendMessage", chat_id=chat_id, text=text[i : i + 3800] or "…")
+        _tg("sendMessage", chat_id=chat_id, text=text[i : i + 3800] or "...")
 
 
 def _tg_keyboard(chat_id: int, text: str, buttons: list[list[tuple[str, str]]]) -> None:
@@ -263,13 +263,13 @@ def _repo_picker(chat_id: int, page: int):
     start = page * _PAGE
     chunk = dirs[start : start + _PAGE]
     rows = [
-        [(d["name"] + (" · current" if d["path"] == cwd else ""), f"repo:{start + i + 1}")] for i, d in enumerate(chunk)
+        [(d["name"] + (" - current" if d["path"] == cwd else ""), f"repo:{start + i + 1}")] for i, d in enumerate(chunk)
     ]
     nav = []
     if start > 0:
-        nav.append(("« prev", f"reppg:{page - 1}"))
+        nav.append(("< prev", f"reppg:{page - 1}"))
     if start + _PAGE < len(dirs):
-        nav.append(("next »", f"reppg:{page + 1}"))
+        nav.append(("next >", f"reppg:{page + 1}"))
     if nav:
         rows.append(nav)
     rows.append([("+ Add folder", "repoadd")])
@@ -285,7 +285,7 @@ def _cmd_repo(chat_id: int, arg: str) -> None:
         rows, total = _repo_picker(chat_id, 0)
         _tg_keyboard(chat_id, f"Pick the repo to work in ({total}):", rows)
         return
-    if arg.startswith("add "):
+    if arg[:4].lower() == "add ":
         try:
             entry = devin_workdir_add(WorkdirAddIn(path=arg[4:].strip()))
             _chat_cwd_set(chat_id, entry["path"])
@@ -335,7 +335,7 @@ def _cmd_session(chat_id: int, arg: str) -> None:
         rows.insert(0, [("+ New session", "sessnew")])
         _tg_keyboard(chat_id, f"Sessions in {_dir_name(cwd)}:", rows)
         return
-    if arg == "new":
+    if arg.lower() == "new":
         _session_new(chat_id, cwd)
         return
     pick = _pick([s["sessionId"] for s in items], arg)
@@ -361,7 +361,7 @@ def _model_picker(chat_id: int, page: int):
     rows = [
         [
             (
-                f"{o['name']}" + (" · current" if o["value"] == info.get("current") else ""),
+                f"{o['name']}" + (" - current" if o["value"] == info.get("current") else ""),
                 f"model:{start + i + 1}",
             )
         ]
@@ -369,9 +369,9 @@ def _model_picker(chat_id: int, page: int):
     ]
     nav = []
     if start > 0:
-        nav.append(("« prev", f"modpg:{page - 1}"))
+        nav.append(("< prev", f"modpg:{page - 1}"))
     if start + _PAGE < len(options):
-        nav.append(("next »", f"modpg:{page + 1}"))
+        nav.append(("next >", f"modpg:{page + 1}"))
     if nav:
         rows.append(nav)
     return rows, len(options), cwd
@@ -450,20 +450,23 @@ _COMMANDS = {
 }
 
 
-def _telegram_command(chat_id: int, low: str) -> bool:
+def _telegram_command(chat_id: int, text: str) -> bool:
     """Handle picker commands; returns True when the message was a command."""
+    low = text.lower()
     if low in ("help", "commands", "menu", "start"):
         _cmd_help(chat_id)
         return True
     if low == "status":
         _cmd_status(chat_id)
         return True
-    first, _, rest = low.partition(" ")
-    # natural phrasing: "use repo 2", "switch to ollama" handled loosely
+    first, _, rest = text.partition(" ")
+    first = first.lower()
+    # natural phrasing: "use repo 2", "switch to model 3" handled loosely
     if first in ("use", "switch", "work") and rest:
-        _, _, rest = rest.partition(" ")
-        first = rest.split(" ", 1)[0] if rest else ""
-        rest = rest.partition(" ")[2]
+        noun, _, arg = rest.partition(" ")
+        if noun.lower() not in _COMMANDS:
+            noun, _, arg = arg.partition(" ")
+        first, rest = noun.lower(), arg
     fn = _COMMANDS.get(first)
     if not fn:
         return False
@@ -516,7 +519,7 @@ def _telegram_callback(chat_id: int, message_id: int | None, data: str) -> None:
                 _tg_edit(
                     chat_id,
                     message_id,
-                    f"Working in {_dir_name(pick)} — anything you send now goes to Devin there.",
+                    f"Working in {_dir_name(pick)} - anything you send now goes to Devin there.",
                     [[("Sessions", "menu:sess"), ("Model", "menu:model"), ("Status", "menu:status")]],
                 )
             else:
@@ -528,7 +531,7 @@ def _telegram_callback(chat_id: int, message_id: int | None, data: str) -> None:
                 chat_id,
                 message_id,
                 "Send me the full path of the folder to add, like:\nrepo add /path/to/your-repo",
-                [[("« back", "menu:repo")]],
+                [[("< back", "menu:repo")]],
             )
             return
         if kind == "sessnew":
@@ -618,7 +621,7 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
                 return
             _tg_say(chat_id, "a permission question is waiting - say yes or no")
             return
-        if _telegram_command(chat_id, low):
+        if _telegram_command(chat_id, text.strip().strip(".!,")):
             return
         cmd = low.replace("-", " ")
         if cmd in _MODE_COMMANDS:
