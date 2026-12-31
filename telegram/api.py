@@ -3,10 +3,10 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -29,9 +29,10 @@ from devin.api import (
     devin_workdir_add,
     devin_workdirs,
 )
-from devin.runtime import _devin_bridge_for, _devin_remember
+from devin.runtime import _devin_bridge_for, _devin_bridge_release, _devin_remember
 from outbox.api import VOICE_PREFIX
 from transcribe.api import _transcribe_bytes, whisper_available
+from tts.piper import piper_command
 
 router = APIRouter()
 
@@ -135,14 +136,15 @@ PIPER_MODEL = os.path.expanduser(os.getenv("PIPER_MODEL", "~/.local/share/piper/
 def _tg_voice(chat_id: int, text: str) -> None:
     if not TELEGRAM_VOICE or not TELEGRAM_TOKEN:
         return
-    if not (os.path.exists(PIPER_MODEL) and shutil.which("ffmpeg")):
+    command = piper_command()
+    if not command or not (os.path.exists(PIPER_MODEL) and shutil.which("ffmpeg")):
         return
     snippet = text[:_VOICE_MAX_CHARS]
     with tempfile.TemporaryDirectory() as d:
         wav = Path(d) / "reply.wav"
         ogg = Path(d) / "reply.ogg"
         subprocess.run(
-            [sys.executable, "-m", "piper", "--model", PIPER_MODEL, "--output_file", str(wav)],
+            [*command, "--model", PIPER_MODEL, "--output_file", str(wav)],
             input=snippet.encode(),
             check=True,
             timeout=120,
@@ -213,11 +215,7 @@ def _perm_hook(params, options):
 
 
 def _perm_mode_apply(b) -> None:
-    try:
-        saved = PERMISSION_MODE_FILE.read_text().strip()
-    except Exception:
-        saved = ""
-    b.permission_mode = saved or b.permission_mode
+    b.refresh_permission_mode()
     b.permission_hook = _perm_hook
 
 
@@ -422,7 +420,10 @@ def _cmd_status(chat_id: int) -> None:
             pass
         try:
             b = _devin_bridge_for(cwd)
-            lines.append(f"session: {(b.session_id or 'new')[:12]}")
+            try:
+                lines.append(f"session: {(b.session_id or 'new')[:12]}")
+            finally:
+                _devin_bridge_release(b)
         except Exception:
             pass
     _tg_say(chat_id, "\n".join(lines))
@@ -626,8 +627,11 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
         cmd = low.replace("-", " ")
         if cmd in _MODE_COMMANDS:
             b = _devin_bridge_for(_cwd_for(chat_id))
-            b.permission_mode = _MODE_COMMANDS[cmd]
-            b.permission_hook = _perm_hook
+            try:
+                b.permission_mode = _MODE_COMMANDS[cmd]
+                b.permission_hook = _perm_hook
+            finally:
+                _devin_bridge_release(b)
             try:
                 DATA_DIR.mkdir(exist_ok=True)
                 PERMISSION_MODE_FILE.write_text(_MODE_COMMANDS[cmd])
@@ -636,9 +640,12 @@ def _telegram_handle(chat_id: int, msg: dict) -> None:
             _tg_say(chat_id, f"permission mode: {_MODE_COMMANDS[cmd]}")
             return
         bridge = _devin_bridge_for(_cwd_for(chat_id))
-        _perm_mode_apply(bridge)
-        reply = bridge.prompt(VOICE_PREFIX + text).get("reply", "").strip() or "(no reply)"
-        _devin_remember(bridge)
+        try:
+            _perm_mode_apply(bridge)
+            reply = bridge.prompt(VOICE_PREFIX + text).get("reply", "").strip() or "(no reply)"
+            _devin_remember(bridge)
+        finally:
+            _devin_bridge_release(bridge)
         try:
             _tg_voice(chat_id, reply)
         except Exception as ve:
@@ -681,19 +688,37 @@ async def telegram_webhook(request: Request):
     return {"status": "ok"}
 
 
+def _webhook_base(value: str) -> str:
+    raw = value.strip()
+    if "://" not in raw:
+        raw = f"https://{raw}"
+    parsed = urlsplit(raw)
+    if (
+        parsed.scheme != "https"
+        or not parsed.netloc
+        or parsed.username
+        or parsed.password
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise HTTPException(status_code=400, detail="webhook base must be an HTTPS host")
+    return f"https://{parsed.netloc.lower()}"
+
+
 @router.post("/api/telegram/set-webhook", response_model=StatusOut)
 def telegram_set_webhook(body: TelegramWebhookIn | None = None):
     if not TELEGRAM_SECRET or not TELEGRAM_TOKEN:
         raise HTTPException(status_code=503, detail="telegram not configured")
-    base = (body.url if body else None) or os.getenv("SESSION_VOICE_PUBLIC_URL")
-    if not base:
-        raise HTTPException(
-            status_code=400,
-            detail="pass url or set SESSION_VOICE_PUBLIC_URL (the tunnel hostname)",
-        )
+    configured = os.getenv("SESSION_VOICE_PUBLIC_URL")
+    if not configured:
+        raise HTTPException(status_code=400, detail="set SESSION_VOICE_PUBLIC_URL (the tunnel hostname)")
+    base = _webhook_base(configured)
+    if body and body.url and _webhook_base(body.url) != base:
+        raise HTTPException(status_code=400, detail="webhook url must use SESSION_VOICE_PUBLIC_URL")
     r = _tg(
         "setWebhook",
-        url=f"{base.rstrip('/')}/api/telegram/webhook",
+        url=f"{base}/api/telegram/webhook",
         secret_token=TELEGRAM_SECRET,
         allowed_updates=["message", "callback_query"],
     )

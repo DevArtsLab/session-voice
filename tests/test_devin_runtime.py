@@ -42,7 +42,10 @@ def fake_runtime(monkeypatch, tmp_path):
     monkeypatch.setattr(devin_runtime, "AcpBridge", FakeBridge)
     monkeypatch.setattr(devin_runtime, "_devin_bridges", {})
     monkeypatch.setattr(devin_runtime, "DEVIN_SESSIONS_FILE", tmp_path / "devin-sessions.json")
-    repo = tmp_path / "repo"
+    monkeypatch.setattr(devin_runtime, "DEVIN_WORKDIRS_FILE", tmp_path / "devin-workdirs.json")
+    root = tmp_path.resolve()
+    monkeypatch.setattr(devin_runtime, "_repos_root", lambda: root)
+    repo = root / "repo"
     repo.mkdir()
     return repo.resolve()
 
@@ -98,3 +101,52 @@ def test_resumed_session_is_remembered(fake_runtime, tmp_path):
     assert bridge.loaded == ["saved-session"]
     assert bridge.created == 0
     assert json.loads(sessions_file.read_text())[key]["sessionId"] == "saved-session"
+
+
+def test_cwd_outside_repos_root_is_rejected(fake_runtime, tmp_path):
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    outside.mkdir()
+
+    with pytest.raises(HTTPException) as exc:
+        devin_runtime._devin_bridge_for(str(outside))
+
+    assert exc.value.status_code == 400
+
+
+def test_explicitly_saved_workdir_outside_repos_root_is_allowed(fake_runtime, tmp_path):
+    outside = tmp_path.parent / f"{tmp_path.name}-saved-outside"
+    outside.mkdir()
+    workdirs_file = tmp_path / "devin-workdirs.json"
+    workdirs_file.write_text(json.dumps([str(outside.resolve())]))
+
+    bridge = devin_runtime._devin_bridge_for(str(outside))
+
+    assert bridge.cwd == str(outside.resolve())
+    assert bridge.created == 1
+
+
+def test_bridge_cap_evicts_idle_bridge(fake_runtime, tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVIN_MAX_BRIDGES", "1")
+    second = fake_runtime.parent / "repo-second"
+    second.mkdir()
+
+    first = devin_runtime._devin_bridge_for(str(fake_runtime))
+    devin_runtime._devin_bridge_release(first)
+    second_bridge = devin_runtime._devin_bridge_for(str(second))
+
+    assert first.closed
+    assert second_bridge.alive
+    assert list(devin_runtime._devin_bridges) == [str(second.resolve())]
+
+
+def test_bridge_cap_keeps_held_bridge(fake_runtime, tmp_path, monkeypatch):
+    monkeypatch.setenv("DEVIN_MAX_BRIDGES", "1")
+    second = fake_runtime.parent / "repo-second"
+    second.mkdir()
+
+    first = devin_runtime._devin_bridge_for(str(fake_runtime))
+    with pytest.raises(HTTPException) as exc:
+        devin_runtime._devin_bridge_for(str(second))
+    assert exc.value.status_code == 429
+    assert not first.closed
+    devin_runtime._devin_bridge_release(first)

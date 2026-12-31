@@ -335,8 +335,19 @@
 
       const out = document.getElementById("console-out");
       const chip = document.getElementById("exit-chip");
-      const escapeHtml = (s) =>
-        s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const span = (className, text) => {
+        const el = document.createElement("span");
+        el.className = className;
+        el.textContent = text;
+        return el;
+      };
+      const renderOutput = (cmd, arg, body, resultClass, resultText) => {
+        out.replaceChildren(
+          span("cmd", `$ ${cmd} ${arg}`),
+          document.createTextNode(`\n\n${body}\n`),
+          span(resultClass, resultText),
+        );
+      };
 
       document.querySelectorAll(".ui-rail-btn[data-filter]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -358,9 +369,14 @@
       async function files() {
         const names = await (await fetch("/api/files")).json();
         for (const id of ["ink-file", "imp-file", "open-file"]) {
-          document.getElementById(id).innerHTML = names
-            .map((n) => `<option>${escapeHtml(n)}</option>`)
-            .join("");
+          document.getElementById(id).replaceChildren(
+            ...names.map((name) => {
+              const option = document.createElement("option");
+              option.value = name;
+              option.textContent = name;
+              return option;
+            }),
+          );
         }
       }
 
@@ -374,7 +390,7 @@
           btn.setAttribute("aria-busy", "true");
           chip.className = "ui-chip yellow";
           chip.textContent = "running";
-          out.innerHTML = `<span class="cmd">$ ${escapeHtml(cmd)} ${escapeHtml(arg)}</span>\n\nrunning...`;
+          out.replaceChildren(span("cmd", `$ ${cmd} ${arg}`), document.createTextNode("\n\nrunning..."));
           try {
             const r = await fetch("/api/run", {
               method: "POST",
@@ -388,11 +404,11 @@
             const ok = j.code === 0;
             chip.className = "ui-chip " + (ok ? "green" : "red");
             chip.textContent = "exit " + j.code;
-            out.innerHTML = `<span class="cmd">$ ${escapeHtml(cmd)} ${escapeHtml(arg)}</span>\n\n${escapeHtml(j.out || "(no output)")}\n<span class="${ok ? "ok" : "err"}">exit ${j.code}</span>`;
+            renderOutput(cmd, arg, j.out || "(no output)", ok ? "ok" : "err", `exit ${j.code}`);
           } catch (e) {
             chip.className = "ui-chip red";
             chip.textContent = "error";
-            out.innerHTML = `<span class="err">${escapeHtml(String(e))}</span>`;
+            out.replaceChildren(span("err", String(e)));
           }
           btn.disabled = false;
           btn.removeAttribute("aria-busy");
