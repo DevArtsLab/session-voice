@@ -79,7 +79,7 @@ jobs:
           )
 
           payload_missing=()
-          for f in "${files[@]}"; do
+          for f in "${files[@]}" workflows/fleet-sync.yml; do
             [ -s "$SKILL_DIR/$f" ] || payload_missing+=("$f")
           done
           if [ "${#payload_missing[@]}" -gt 0 ]; then
@@ -412,7 +412,7 @@ jobs:
               fi
             fi
 
-            if [ "$APPLY" = "true" ] && [ "$vis" = "private" ] \
+            if [ "$APPLY" = "true" ] && { [ "$vis" = "private" ] || [ "$vis" = "internal" ]; } \
                 && ! gh variable set AUTO_MERGE_DISMISS_REVIEWERS \
                 -R "$ORG/$repo" --body '["devin-ai-integration[bot]"]' >/dev/null 2>&1; then
               echo "WARN  $repo: could not set AUTO_MERGE_DISMISS_REVIEWERS (app needs Variables: write, or set manually)"
