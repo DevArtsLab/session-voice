@@ -257,7 +257,7 @@ importers:
         version: 2.2.3(@types/node@26.6.12)(vite@8.3.7(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))(workerd@1.20261006.1)
       '@cloudflare/workers-types':
         specifier: ^5.20261109.1
-        version: 5.20261208.1
+        version: 5.20261225.1
       '@tailwindcss/postcss':
         specifier: latest
         version: 4.3.5
@@ -546,11 +546,11 @@ packages:
     resolution: {integrity: sha512-fJ1oqoMXb0N+WygOd1+lzIEJFHkXqnzmNW+VRVuXYePJLdUuc0NOpgR1YwuVIjF1L6mibWBbOKT8Kytbn/QWqg==}
     engines: {node: '>=22'}
 
-  '@cloudflare/workers-types@5.20261208.1':
-    resolution: {integrity: sha512-ydbxtJZ76JPAYAOsziih9KRqm3V+e7/qdKwPu7hl3yaEbINqwM+QzdzT9Y1o5hhEgUEZANtF2BjCYrFJCZt38w==}
-
   '@cloudflare/workers-types@5.20261217.1':
     resolution: {integrity: sha512-0Mav2trcrOoKasQhMZ23WjvmwMMRGfM2obbKsn24dWEq6i/75pZHy/4qNLkqrPQZjNG1N02o3zZokwbw74Zdqg==}
+
+  '@cloudflare/workers-types@5.20261225.1':
+    resolution: {integrity: sha512-3c/yTUEo8Th4aKwTkBikA+Q00JJKyvAT94K6Akj3dsopC+x0buwN1znORnK9MxG7DCCTHDugozhUjRa/ej1SJg==}
 
   '@cspotcode/source-map-support@0.8.1':
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
@@ -4255,9 +4255,9 @@ snapshots:
 
   '@cloudflare/workers-response-store@1.2.1': {}
 
-  '@cloudflare/workers-types@5.20261208.1': {}
-
   '@cloudflare/workers-types@5.20261217.1': {}
+
+  '@cloudflare/workers-types@5.20261225.1': {}
 
   '@cspotcode/source-map-support@0.8.1':
     dependencies:
